@@ -27,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,6 +38,7 @@ final class ProcessManager {
     private static final String CONTAINER_IMAGE_PREFIX = "swust-mc-jre:";
     private static final String TEMURIN_IMAGE_PREFIX = "docker.m.daocloud.io/library/eclipse-temurin:";
     private static final String CONTAINER_LABEL = "swust.mc.managed";
+    private static final boolean ROOTLESS_DOCKER = "1".equals(System.getenv("SWUST_DOCKER_ROOTLESS"));
     private static final Pattern JOINED = Pattern.compile(":?\\s*([A-Za-z0-9_]{1,16}) joined the game");
     private static final Pattern LEFT = Pattern.compile(":?\\s*([A-Za-z0-9_]{1,16}) (?:left the game|lost connection)");
     private static final Pattern LIST = Pattern.compile(
@@ -47,6 +49,7 @@ final class ProcessManager {
     private final MinecraftConfig config;
     private final JavaManager java;
     private final Map<String, Runtime> runtimes = new ConcurrentHashMap<>();
+    private final Map<String, ReentrantLock> operationLocks = new ConcurrentHashMap<>();
     private volatile Boolean dockerReady;
     private volatile long dockerReadyAt;
 
@@ -75,7 +78,21 @@ final class ProcessManager {
         }
     }
 
-    synchronized Map<String, Object> start(InstanceStore.Instance instance) throws IOException {
+    ReentrantLock operationLock(String instanceId) {
+        return operationLocks.computeIfAbsent(instanceId, key -> new ReentrantLock());
+    }
+
+    Map<String, Object> start(InstanceStore.Instance instance) throws IOException {
+        ReentrantLock lock = operationLock(instance.id());
+        lock.lock();
+        try {
+            return startLocked(instance);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private synchronized Map<String, Object> startLocked(InstanceStore.Instance instance) throws IOException {
         Runtime existing = runtimes.get(instance.id());
         if (existing != null && existing.isAlive()) {
             throw new IllegalStateException("实例已经在运行");
@@ -136,6 +153,16 @@ final class ProcessManager {
     }
 
     Map<String, Object> stop(String instanceId) {
+        ReentrantLock lock = operationLock(instanceId);
+        lock.lock();
+        try {
+            return stopLocked(instanceId);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Map<String, Object> stopLocked(String instanceId) {
         Runtime runtime = requireRuntime(instanceId);
         if (!runtime.isAlive()) return runtime.status();
         stopGracefully(runtime);
@@ -166,6 +193,16 @@ final class ProcessManager {
     }
 
     Map<String, Object> restart(InstanceStore.Instance instance) throws IOException {
+        ReentrantLock lock = operationLock(instance.id());
+        lock.lock();
+        try {
+            return restartLocked(instance);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Map<String, Object> restartLocked(InstanceStore.Instance instance) throws IOException {
         Runtime runtime = runtimes.get(instance.id());
         if (runtime != null && runtime.isAlive()) {
             stopGracefully(runtime);
@@ -186,6 +223,16 @@ final class ProcessManager {
     }
 
     Map<String, Object> kill(String instanceId) {
+        ReentrantLock lock = operationLock(instanceId);
+        lock.lock();
+        try {
+            return killLocked(instanceId);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Map<String, Object> killLocked(String instanceId) {
         Runtime runtime = requireRuntime(instanceId);
         if (!runtime.isAlive()) return runtime.status();
         runtime.kill();
@@ -193,6 +240,16 @@ final class ProcessManager {
     }
 
     Map<String, Object> send(String instanceId, String command) {
+        ReentrantLock lock = operationLock(instanceId);
+        lock.lock();
+        try {
+            return sendLocked(instanceId, command);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Map<String, Object> sendLocked(String instanceId, String command) {
         Runtime runtime = requireRuntime(instanceId);
         if (!runtime.isAlive()) throw new IllegalStateException("实例未运行");
         String line = command == null ? "" : command.replace("\r", "").replace("\n", " ").trim();
@@ -338,10 +395,11 @@ final class ProcessManager {
         List<String> command = new ArrayList<>();
         command.add(dockerBinary());
         command.add("run");
+        // 分离模式保持容器 stdin 打开，控制台通过可重连的 docker attach 接管；
+        // 面板重启不会再把容器 stdin 一起关闭。
+        command.add("-d");
         command.add("--rm");
         command.add("-i");
-        // 站点服务被 systemd 停止时不要把它收到的 SIGTERM 转发给 Minecraft 容器。
-        command.add("--sig-proxy=false");
         command.add("--name");
         command.add(name);
         command.add("--hostname");
@@ -352,7 +410,12 @@ final class ProcessManager {
         command.add("swust.mc.instance=" + instance.id());
         command.add("--workdir");
         command.add("/server");
-        if (uid > 0) {
+        if (ROOTLESS_DOCKER) {
+            // Rootless Docker 中容器 root 映射到当前的 swustpanel 用户，
+            // 不能再用宿主机 UID/GID，否则会落到 subuid 范围导致实例目录不可写。
+            command.add("--user");
+            command.add("0:0");
+        } else if (uid > 0) {
             command.add("--user");
             command.add(uid + ":" + gid);
         }
@@ -415,11 +478,19 @@ final class ProcessManager {
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.redirectErrorStream(true);
         Process process = builder.start();
-        Runtime runtime = new Runtime(instance, process, name, false, System.currentTimeMillis());
-        runtimes.put(instance.id(), runtime);
-        runtime.begin();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
-        while (!runtime.isAlive() && System.nanoTime() < deadline) {
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+        int exit;
+        try {
+            exit = process.waitFor();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Docker 启动被中断", e);
+        }
+        if (exit != 0) {
+            throw new IOException("Docker 启动失败：" + (output.isEmpty() ? "退出码 " + exit : output));
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (!dockerRunning(name) && System.nanoTime() < deadline) {
             try {
                 Thread.sleep(100);
             } catch (InterruptedException e) {
@@ -427,8 +498,52 @@ final class ProcessManager {
                 break;
             }
         }
+        if (!dockerRunning(name)) {
+            String logs = dockerOutput("logs", "--tail", "50", name);
+            throw new IOException("Docker 容器未能启动：" + (logs.isBlank() ? "状态异常" : logs));
+        }
+        Runtime runtime = adopt(instance, name);
+        runtimes.put(instance.id(), runtime);
         context.info("实例 " + instance.name() + " 已启动，Docker 容器 " + name);
         return runtime.status();
+    }
+
+    /**
+     * Rootless Docker 的 docker run -d 客户端退出后会关闭容器 stdin；
+     * 用用户级 systemd 服务长期持有一个 attach 客户端，避免 Minecraft 因控制台 EOF 退出，
+     * 同时让面板重启后仍可重新接入控制台。
+     */
+    private void ensureStdinHolder(String name) {
+        if (!ROOTLESS_DOCKER) return;
+        String unit = "mc-stdin-user-" + name;
+        try {
+            Process active = new ProcessBuilder("systemctl", "--user", "is-active", "--quiet", unit)
+                    .redirectErrorStream(true)
+                    .start();
+            if (active.waitFor(3, TimeUnit.SECONDS) && active.exitValue() == 0) return;
+        } catch (Exception ignored) {
+        }
+        String docker = dockerBinary();
+        String shell = "exec tail -f /dev/null | " + docker + " attach --sig-proxy=false " + name + " >/dev/null 2>&1";
+        List<String> command = new ArrayList<>();
+        command.add("/usr/bin/systemd-run");
+        command.add("--user");
+        command.add("--unit=" + unit);
+        command.add("--collect");
+        String host = System.getenv("DOCKER_HOST");
+        if (host != null && !host.isBlank()) command.add("--setenv=DOCKER_HOST=" + host);
+        command.add("/bin/sh");
+        command.add("-c");
+        command.add(shell);
+        try {
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+            if (!process.waitFor(5, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                context.warn("创建 Rootless 控制台保持进程失败：" + (output.isEmpty() ? "超时" : output));
+            }
+        } catch (Exception e) {
+            context.warn("创建 Rootless 控制台保持进程失败：" + e.getMessage());
+        }
     }
 
     private Runtime adoptIfRunning(InstanceStore.Instance instance) {
@@ -444,6 +559,7 @@ final class ProcessManager {
     }
 
     private Runtime adopt(InstanceStore.Instance instance, String name) throws IOException {
+        ensureStdinHolder(name);
         long startedAt = System.currentTimeMillis();
         String started = dockerOutput("inspect", "--format", "{{.State.StartedAt}}", name);
         if (!started.isBlank()) {
@@ -452,7 +568,7 @@ final class ProcessManager {
             } catch (Exception ignored) {
             }
         }
-        Process attach = new ProcessBuilder(dockerBinary(), "attach", "--sig-proxy=false", "-i", name)
+        Process attach = new ProcessBuilder(dockerBinary(), "attach", "--sig-proxy=false", name)
                 .redirectErrorStream(true)
                 .start();
         Runtime runtime = new Runtime(instance, attach, name, true, startedAt);
@@ -462,6 +578,8 @@ final class ProcessManager {
         }
         runtime.loadPlayerHistory();
         runtime.begin();
+        // 面板重启接管运行中的服务器时，日志可能已经轮转，主动查询一次当前在线名单。
+        runtime.refreshPlayersSoon(2500);
         return runtime;
     }
 
@@ -846,22 +964,38 @@ final class ProcessManager {
             Path log = ProcessManager.this.store.dir(instance).resolve("logs").resolve("latest.log");
             if (!Files.isRegularFile(log)) return;
             try (BufferedReader reader = Files.newBufferedReader(log, StandardCharsets.UTF_8)) {
-                List<String> session = new ArrayList<>();
-                boolean started = false;
+                List<String> lines = new ArrayList<>();
                 String line;
                 while ((line = reader.readLine()) != null) {
+                    lines.add(line);
+                    // 单个 latest.log 可能跨多次启动；只保留最后一次启动之后的会话。
                     if (line.contains("Done (") || line.contains("For help, type")) {
-                        session.clear();
-                        started = true;
-                    } else if (started) {
-                        session.add(line);
+                        lines.clear();
                     }
                 }
-                if (!started) return;
+                // 日志轮转后 latest.log 可能没有启动完成标记，此时从头解析 join/leave。
                 players.clear();
-                for (String entry : session) parsePlayers(entry);
+                for (String entry : lines) parsePlayers(entry);
+                context.info("实例 " + instance.name() + " 从日志恢复在线玩家 " + players.size() + " 人");
             } catch (IOException ignored) {
             }
+        }
+
+        void refreshPlayersSoon(long delayMs) {
+            Thread.ofVirtual().name("mc-players-" + instance.id()).start(() -> {
+                try {
+                    Thread.sleep(delayMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (!isAlive()) return;
+                try {
+                    command("list");
+                } catch (Exception ignored) {
+                    // 控制台尚未就绪时忽略，后续玩家事件仍会正常更新。
+                }
+            });
         }
 
         void parsePlayers(String line) {

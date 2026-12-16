@@ -30,6 +30,8 @@ public final class McServerPanelPlugin implements SkinPlugin {
     private PortRegistry ports;
     private DomainChecker domains;
     private BackupService backups;
+    private ScheduleService schedules;
+    private IntegrationService integrations;
 
     @Override
     public void activate(PluginContext context) throws Exception {
@@ -46,6 +48,9 @@ public final class McServerPanelPlugin implements SkinPlugin {
         this.domains = new DomainChecker();
         this.backups = new BackupService(context, store);
         this.backups.start();
+        this.schedules = new ScheduleService(context, store, processes, backups);
+        this.schedules.start();
+        this.integrations = new IntegrationService(context, store);
 
         admin("GET", "/admin/instances", this::list);
         admin("POST", "/admin/instances", this::create);
@@ -68,11 +73,13 @@ public final class McServerPanelPlugin implements SkinPlugin {
         admin("POST", "/admin/addons/toggle", this::addonToggle);
         admin("POST", "/admin/addons/delete", this::addonDelete);
         admin("GET", "/admin/files", this::fileList);
+        admin("GET", "/admin/files/search", this::fileSearch);
         admin("GET", "/admin/files/read", this::fileRead);
         admin("PUT", "/admin/files/write", this::fileWrite);
         admin("POST", "/admin/files/mkdir", this::fileMkdir);
         admin("POST", "/admin/files/delete", this::fileDelete);
         admin("POST", "/admin/files/move", this::fileMove);
+        admin("POST", "/admin/files/rename", this::fileRename);
         admin("POST", "/admin/files/compress", this::fileCompress);
         admin("POST", "/admin/files/decompress", this::fileDecompress);
         admin("POST", "/admin/files/upload", this::fileUpload);
@@ -81,6 +88,14 @@ public final class McServerPanelPlugin implements SkinPlugin {
         admin("PUT", "/admin/backup/settings", this::backupSettings);
         admin("POST", "/admin/backup/run", this::backupRun);
         admin("GET", "/admin/backup/download", this::backupDownload);
+        admin("GET", "/admin/schedules", this::scheduleList);
+        admin("GET", "/admin/schedules/history", this::scheduleHistory);
+        admin("POST", "/admin/schedules", this::scheduleCreate);
+        admin("PUT", "/admin/schedules", this::scheduleUpdate);
+        admin("DELETE", "/admin/schedules", this::scheduleDelete);
+        admin("POST", "/admin/schedules/run", this::scheduleRun);
+        admin("GET", "/admin/integration", this::integrationStatus);
+        admin("POST", "/admin/integration/inject", this::integrationInject);
         admin("GET", "/admin/java", this::javaOverview);
         admin("POST", "/admin/java/manual", this::javaManual);
         admin("DELETE", "/admin/java/manual", this::javaRemoveManual);
@@ -97,9 +112,11 @@ public final class McServerPanelPlugin implements SkinPlugin {
 
     @Override
     public void deactivate() {
+        if (schedules != null) schedules.shutdown();
         if (processes != null) processes.shutdownAll();
         if (sftp != null) sftp.shutdown();
         if (backups != null) backups.shutdown();
+        schedules = null;
         processes = null;
         sftp = null;
         backups = null;
@@ -350,6 +367,12 @@ public final class McServerPanelPlugin implements SkinPlugin {
         return files.list(instance, request.query("path"));
     }
 
+    private Object fileSearch(PluginRequest request) throws IOException {
+        InstanceStore.Instance instance = instance(request);
+        int limit = Math.max(1, Math.min(500, number(request.query("limit"), 200)));
+        return files.search(instance, request.query("path"), text(request.query("q"), 200), limit);
+    }
+
     private Object fileRead(PluginRequest request) throws IOException {
         return files.read(instance(request), request.query("path"));
     }
@@ -374,6 +397,12 @@ public final class McServerPanelPlugin implements SkinPlugin {
     private Object fileMove(PluginRequest request) throws IOException {
         Map<String, Object> body = request.json();
         return files.move(instance(request, body), strings(body.get("paths")), text(body.get("target"), 1000));
+    }
+
+    private Object fileRename(PluginRequest request) throws IOException {
+        Map<String, Object> body = request.json();
+        return files.rename(instance(request, body), text(body.get("path"), 1000),
+                text(body.get("name"), 512));
     }
 
     private Object fileCompress(PluginRequest request) throws IOException {
@@ -419,6 +448,81 @@ public final class McServerPanelPlugin implements SkinPlugin {
 
     private Object backupDownload(PluginRequest request) throws IOException {
         return backups.download(instance(request), request.query("name"));
+    }
+
+    private Object scheduleList(PluginRequest request) {
+        InstanceStore.Instance instance = instance(request);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("items", schedules.list(instance.id()));
+        data.put("history", schedules.history(instance.id()));
+        data.put("running", processes.isRunning(instance.id()));
+        return data;
+    }
+
+    private Object scheduleHistory(PluginRequest request) {
+        return Map.of("items", schedules.history(instance(request).id()));
+    }
+
+    private Object scheduleCreate(PluginRequest request) throws IOException {
+        Map<String, Object> body = request.json();
+        InstanceStore.Instance instance = instance(request, body);
+        String user = request.user() == null ? "" : request.user().username;
+        return schedules.create(instance, body, user);
+    }
+
+    private Object scheduleUpdate(PluginRequest request) throws IOException {
+        Map<String, Object> body = request.json();
+        InstanceStore.Instance instance = instance(request, body);
+        return schedules.update(instance, body);
+    }
+
+    private Object scheduleDelete(PluginRequest request) throws IOException {
+        String queryInstance = request.query("instance");
+        if (queryInstance != null && !queryInstance.isBlank()) {
+            InstanceStore.Instance instance = instance(request);
+            schedules.delete(instance, text(request.query("id"), 80));
+        } else {
+            Map<String, Object> body = request.json();
+            InstanceStore.Instance instance = instance(request, body);
+            schedules.delete(instance, text(body.get("id"), 80));
+        }
+        return Map.of("deleted", true);
+    }
+
+    private Object scheduleRun(PluginRequest request) throws IOException {
+        Map<String, Object> body = request.json();
+        InstanceStore.Instance instance = instance(request, body);
+        return schedules.runNow(instance, text(body.get("id"), 80));
+    }
+
+    private Object integrationStatus(PluginRequest request) throws IOException {
+        return integrations.status(instance(request), yggdrasilUrl(request));
+    }
+
+    private Object integrationInject(PluginRequest request) throws IOException {
+        Map<String, Object> body = request.json();
+        return integrations.inject(instance(request, body), yggdrasilUrl(request));
+    }
+
+    /** 面板请求经过 Nginx 时使用转发头，直接访问时回退到 Host。 */
+    private String yggdrasilUrl(PluginRequest request) {
+        String proto = headerFirst(request, "X-Forwarded-Proto", "http").toLowerCase(Locale.ROOT);
+        if (!"https".equals(proto) && !"http".equals(proto)) proto = "http";
+        String host = headerFirst(request, "X-Forwarded-Host", "");
+        if (host.isBlank()) host = headerFirst(request, "Host", "");
+        if (!host.matches("(?i)[a-z0-9.-]+(?::\\d{1,5})?")) {
+            throw Web.badRequest("无法识别站点域名，请通过皮肤站域名访问面板");
+        }
+        return proto + "://" + host + "/api/yggdrasil";
+    }
+
+    private static String headerFirst(PluginRequest request, String name, String fallback) {
+        String value = request.header(name);
+        if (value == null) return fallback;
+        int comma = value.indexOf(',');
+        if (comma >= 0) value = value.substring(0, comma);
+        value = value.trim();
+        return value.isEmpty() ? fallback : value;
     }
 
     private Object javaOverview(PluginRequest request) {

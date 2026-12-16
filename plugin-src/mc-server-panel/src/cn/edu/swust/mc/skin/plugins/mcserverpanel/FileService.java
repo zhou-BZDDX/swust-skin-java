@@ -39,7 +39,7 @@ import java.util.zip.ZipOutputStream;
 /** 实例目录文件管理：浏览、上传、编辑、移动、压缩、解压与下载。 */
 final class FileService {
     static final long MAX_DOWNLOAD = 512L * 1024 * 1024;
-    static final long MAX_WEB_UPLOAD = 300L * 1024 * 1024;
+    static final long MAX_WEB_UPLOAD = 1024L * 1024 * 1024;
     private static final long MAX_EDIT = 2L * 1024 * 1024;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
             .withZone(ZoneId.systemDefault());
@@ -81,8 +81,83 @@ final class FileService {
         return data;
     }
 
-    Map<String, Object> read(InstanceStore.Instance instance, String relative) throws IOException {
+    /** 在指定目录下递归按文件名搜索，返回相对实例根目录的路径。 */
+    Map<String, Object> search(InstanceStore.Instance instance, String relative, String queryText, int limit) throws IOException {
         Path root = root(instance);
+        Path dir = resolve(root, relative, true);
+        if (!Files.isDirectory(dir)) throw Web.badRequest("目录不存在");
+        String base = root.relativize(dir).toString().replace('\\', '/');
+        String query = queryText == null ? "" : queryText.trim();
+        List<Map<String, Object>> entries = new ArrayList<>();
+        boolean truncated = false;
+        if (!query.isEmpty()) {
+            String needle = query.toLowerCase(Locale.ROOT);
+            int scanned = 0;
+            int maxScan = 200_000;
+            try (var stream = Files.walk(dir, 32)) {
+                var iterator = stream.iterator();
+                while (iterator.hasNext() && scanned++ < maxScan) {
+                    Path path = iterator.next();
+                    if (path.equals(dir)) continue;
+                    String name = path.getFileName().toString();
+                    if (name.startsWith(".upload-")) continue;
+                    if (!name.toLowerCase(Locale.ROOT).contains(needle)) continue;
+                    entries.add(entry(root, path));
+                    if (entries.size() >= 1000) break;
+                }
+            }
+            entries.sort(Comparator
+                    // 当前目录的直接子项优先，子目录里的结果排在后面；同层再按匹配度/路径排序
+                    .comparingInt((Map<String, Object> item) -> searchDepth(base, String.valueOf(item.get("path"))))
+                    .thenComparing(item -> !String.valueOf(item.get("name"))
+                            .toLowerCase(Locale.ROOT).equals(needle))
+                    .thenComparing(item -> !String.valueOf(item.get("name"))
+                            .toLowerCase(Locale.ROOT).startsWith(needle))
+                    .thenComparing(item -> String.valueOf(item.get("path")).toLowerCase(Locale.ROOT)));
+            if (entries.size() > limit) {
+                entries = new ArrayList<>(entries.subList(0, limit));
+                truncated = true;
+            }
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("path", base);
+        data.put("query", query);
+        data.put("entries", entries);
+        data.put("truncated", truncated);
+        return data;
+    }
+
+    /** 重命名当前目录下的文件或目录，只允许修改名称，不允许跨目录移动。 */
+    Map<String, Object> rename(InstanceStore.Instance instance, String relative, String nameText) throws IOException {
+        Path root = root(instance);
+        Path source = resolve(root, relative, false);
+        if (!Files.exists(source, LinkOption.NOFOLLOW_LINKS)) throw Web.badRequest("文件或目录不存在");
+        String name = nameText == null ? "" : nameText.trim();
+        if (name.isEmpty()) throw Web.badRequest("名称不能为空");
+        if (name.equals(".") || name.equals("..")) throw Web.badRequest("名称不合法");
+        if (name.contains("/") || name.contains("\\") || name.indexOf('\0') >= 0
+                || name.chars().anyMatch(ch -> ch < 32 || ch == 127)) {
+            throw Web.badRequest("名称不能包含路径分隔符或控制字符");
+        }
+        if (name.getBytes(StandardCharsets.UTF_8).length > 255) throw Web.badRequest("名称过长");
+        Path destination = source.getParent().resolve(name).normalize();
+        if (!destination.startsWith(root)) throw Web.badRequest("路径越界");
+        if (destination.equals(source)) {
+            return Map.of("renamed", false, "path", root.relativize(source).toString().replace('\\', '/'));
+        }
+        if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
+            throw Web.conflict("目标已存在：" + root.relativize(destination));
+        }
+        try {
+            Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE);
+        } catch (Exception e) {
+            Files.move(source, destination);
+        }
+        if (MinecraftConfig.FILE_NAME.equals(destination.getFileName().toString())) config.enforcePort(instance);
+        return Map.of("renamed", true, "path", root.relativize(destination).toString().replace('\\', '/'));
+    }
+
+    Map<String, Object> read(InstanceStore.Instance instance, String relative) throws IOException {        Path root = root(instance);
         Path file = resolve(root, relative, false);
         if (!Files.isRegularFile(file)) throw Web.badRequest("文件不存在");
         long size = Files.size(file);
@@ -287,7 +362,7 @@ final class FileService {
             long declared = request.contentLength();
             if (declared > MAX_WEB_UPLOAD) {
                 throw new Web.HttpError(413, "payload_too_large",
-                        "网页面板上传上限为 300 MB，大文件请使用 SFTP");
+                        "网页面板上传上限为 1 GB，大文件请使用 SFTP");
             }
             temp = dir.resolve(".upload-" + System.nanoTime() + ".tmp");
             long written = 0;
@@ -299,7 +374,7 @@ final class FileService {
                     written += read;
                     if (written > MAX_WEB_UPLOAD) {
                         throw new Web.HttpError(413, "payload_too_large",
-                                "网页面板上传上限为 300 MB，大文件请使用 SFTP");
+                                "网页面板上传上限为 1 GB，大文件请使用 SFTP");
                     }
                     output.write(buffer, 0, read);
                 }
@@ -342,6 +417,17 @@ final class FileService {
             if (!realParent.startsWith(root)) throw Web.badRequest("路径越界");
         }
         return target;
+    }
+
+    /** 搜索结果相对当前目录的深度：0 表示当前目录的直接子项。 */
+    private static int searchDepth(String base, String path) {
+        String relative = base.isEmpty() ? path
+                : (path.startsWith(base + "/") ? path.substring(base.length() + 1) : path);
+        int depth = 0;
+        for (int i = 0; i < relative.length(); i++) {
+            if (relative.charAt(i) == '/') depth++;
+        }
+        return depth;
     }
 
     private Map<String, Object> entry(Path root, Path path) throws IOException {

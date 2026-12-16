@@ -4,6 +4,8 @@ import { openConfig } from './config.mjs';
 import { openInstanceSettings } from './settings.mjs';
 import { openJavaManager } from './java.mjs';
 import { openSftpSettings, openSftpToken } from './sftp.mjs';
+import { openSchedules } from './schedules.mjs';
+import { openInjection } from './injection.mjs';
 
 const CONSOLE_INTERVAL = 1500;
 const HOME_INTERVAL = 5000;
@@ -95,6 +97,7 @@ export async function mount(root, ctx) {
   let homeTimer = null;
   let homeLoading = false;
   let logLines = [];
+  let consoleReady = false;
   let generation = 0;
   let subpageCleanup = null;
   const commandHistory = new Map();
@@ -228,6 +231,7 @@ export async function mount(root, ctx) {
       detailId = id;
       mode = 'detail';
       consoleAfter = 0;
+      consoleReady = false;
       logLines = [];
       historyIndex = -1;
       historyDraft = '';
@@ -347,6 +351,16 @@ export async function mount(root, ctx) {
             <div><strong>模组 / 插件</strong><small>查看实例 plugins 与 mods 目录中已安装内容</small></div>
             ${ctx.icon('chevron')}
           </button>
+          <button class="mcp-feature-card" data-feature="schedules">
+            <span>${ctx.icon('clock')}</span>
+            <div><strong>定时计划</strong><small>定时启动、停止、重启、备份或发送控制台指令</small></div>
+            ${ctx.icon('chevron')}
+          </button>
+          <button class="mcp-feature-card" data-feature="inject">
+            <span>${ctx.icon('shield')}</span>
+            <div><strong>一键注入</strong><small>注入皮肤站验证与在线时长上报，自动识别服务端</small></div>
+            ${ctx.icon('chevron')}
+          </button>
         </div>
         <div class="mcp-detail-foot">
           <span>实例目录：<code>${esc(instance.directory || '')}</code></span>
@@ -364,6 +378,8 @@ export async function mount(root, ctx) {
     box.innerHTML = '';
     for (const line of logLines) appendLogLine(box, line, false);
     scrollConsole(true);
+    // 刚渲染完时滚动容器可能还没完成布局，等一帧后再钉到底部。
+    requestAnimationFrame(() => scrollConsole(true));
   }
 
   function startConsole() {
@@ -402,7 +418,9 @@ export async function mount(root, ctx) {
         // 控制台响应外层只有 running/players，CPU、内存、运行时长在 status 子对象里。
         applyRuntime(data.status || data);
         renderPlayers(data.players || []);
-        scrollConsole();
+        const firstLoad = !consoleReady;
+        consoleReady = true;
+        scrollConsole(firstLoad || Boolean(data.truncated));
       } catch (error) {
         if (token !== consoleToken) return;
         const empty = root.querySelector('.mcp-console-empty');
@@ -754,6 +772,16 @@ export async function mount(root, ctx) {
         eyebrow: 'ADDONS',
         description: '查看实例 plugins 与 mods 目录中已安装的插件和模组。',
       },
+      schedules: {
+        title: '定时计划',
+        eyebrow: 'SCHEDULED TASKS',
+        description: '按固定间隔、每天、每周或皮肤站启动时自动执行面板动作与控制台指令。',
+      },
+      inject: {
+        title: '一键注入',
+        eyebrow: 'SITE INTEGRATION',
+        description: '向实例写入 authlib 验证，并自动识别服务端安装在线时长上报插件或模组。',
+      },
     }[feature];
     if (!meta) return;
     stopConsole();
@@ -771,7 +799,7 @@ export async function mount(root, ctx) {
           </div>
           <span class="mcp-port-badge">${ctx.icon('server')}${esc(instance.name)} · <code>${instance.port}</code></span>
         </header>
-        <div class="mcp-subpage-body" data-subpage-body></div>
+        <div class="mcp-subpage-body${feature === 'files' ? ' is-file-manager' : ''}" data-subpage-body></div>
       </section>`;
     const body = root.querySelector('[data-subpage-body]');
     try {
@@ -790,6 +818,10 @@ export async function mount(root, ctx) {
         }, body);
       } else if (feature === 'addons') {
         await openAddons(instance, body);
+      } else if (feature === 'schedules') {
+        cleanup = await openSchedules(ctx, instance, body);
+      } else if (feature === 'inject') {
+        cleanup = await openInjection(ctx, instance, body);
       }
       subpageCleanup = typeof cleanup === 'function' ? cleanup : null;
     } catch (error) {
