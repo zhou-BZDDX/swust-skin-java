@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.Set;
 
 public final class Users {
-    private static final Map<String, Integer> PROFILE_FIELDS = Map.of(
+    public static final Map<String, Integer> PROFILE_FIELDS = Map.of(
             "school", 80,
             "college", 80,
             "major", 80,
@@ -17,6 +17,19 @@ public final class Users {
             "studentId", 40);
 
     private Users() {
+    }
+
+    /** 提取站点用户资料中允许插件读取的学籍字段，过滤迁移数据等私有内容。 */
+    public static Map<String, Object> profileFields(Object value) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (!(value instanceof Map<?, ?> fields)) return result;
+        for (Map.Entry<String, Integer> entry : PROFILE_FIELDS.entrySet()) {
+            Object raw = fields.get(entry.getKey());
+            if (raw == null) continue;
+            String text = Security.sanitize(Authz.str(raw), entry.getValue()).trim();
+            if (!text.isEmpty()) result.put(entry.getKey(), text);
+        }
+        return result;
     }
 
     public static AuthUser authUser(Database db, String id) {
@@ -45,6 +58,11 @@ public final class Users {
         if (roleId != null && !roleId.isBlank()) {
             conditions.add("EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role_id = ?)");
             params.add(roleId);
+        }
+        String excludeRoleId = query.get("excludeRoleId");
+        if (excludeRoleId != null && !excludeRoleId.isBlank()) {
+            conditions.add("NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role_id = ?)");
+            params.add(excludeRoleId);
         }
         String deptId = query.get("deptId");
         if (deptId != null && !deptId.isBlank()) {
@@ -230,6 +248,7 @@ public final class Users {
                 throw Web.conflict("至少保留一名可用的管理员");
             }
             Authz.assignRoles(db, user.id, nextRoles, true);
+            Authz.syncUserDeptsWithRoles(db, user.id);
         }
         return Authz.authUser(db, db.one("SELECT * FROM users WHERE id = ?", user.id));
     }

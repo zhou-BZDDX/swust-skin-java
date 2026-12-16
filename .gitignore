@@ -11,3 +11,6 @@ game-integrations/**/run/
 game-integrations/**/target/
 
 local-test/
+
+plugins/activity/cn/
+plugins/material/cn/

@@ -1,6 +1,7 @@
 package cn.edu.swust.mc.skin.plugin;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -49,6 +50,17 @@ public interface PluginContext {
      * 按游戏 UUID 优先、角色名兜底匹配站点角色；未匹配返回 null。
      */
     Map<String, Object> findPlayer(String uuid, String name);
+
+    /**
+     * 读取站点用户资料：id、username、nickname、status、updateTime 以及未在公开页面展示的学籍字段
+     * （school / college / major / className / realName / studentId）。用户不存在时返回 null。
+     */
+    Map<String, Object> findUserProfile(String userId);
+
+    /**
+     * 列出全部启用用户的资料摘要，字段与 {@link #findUserProfile(String)} 一致，按用户名排序。
+     */
+    List<Map<String, Object>> listUserProfiles();
 
     /** 校验 authlib/Yggdrasil accessToken，返回对应站点用户 ID；无效返回 null。 */
     String siteUserIdByYggdrasilToken(String accessToken);

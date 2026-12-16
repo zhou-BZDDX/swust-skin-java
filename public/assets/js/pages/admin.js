@@ -15,26 +15,141 @@ import { renderApiKeys } from './admin-api-keys.js';
 import { renderMinecraftServers } from './admin-minecraft-servers.js';
 import { render as renderMonitor } from './admin-monitor.js';
 import { renderLogs } from './admin-logs.js';
+import { renderMenus } from './admin-menus.js';
 
 const SIDEBAR_GROUPS_KEY = 'swust.admin.sidebar.groups';
-
-const SECTIONS = [
-  { key: '', label: '概览', icon: 'layers', category: '工作台' },
-  { key: 'users', label: '用户管理', icon: 'users', permission: 'system:user:view', category: '用户与权限' },
-  { key: 'roles', label: '角色管理', icon: 'shield', permission: 'system:role:view', category: '用户与权限' },
-  { key: 'players', label: '角色档案', icon: 'user', permission: 'skin:player:view', category: '皮肤站' },
-  { key: 'textures', label: '材质管理', icon: 'image', permission: 'skin:texture:view', category: '皮肤站' },
-  { key: 'minecraft-servers', label: 'MC 服务器', icon: 'server', permission: 'plugin:minecraft-server:use', category: '社团服务' },
-  { key: 'plugins', label: '插件管理', icon: 'plugin', permission: 'skin:plugin:view', category: '插件与扩展' },
-  { key: 'api-keys', label: 'API 密钥', icon: 'key', permission: 'system:user:view', category: '插件与扩展' },
-  { key: 'settings', label: '站点设置', icon: 'settings', permission: 'system:setting:view', category: '系统' },
-  { key: 'monitor', label: '服务器监控', icon: 'cpu', permission: 'system:setting:view', category: '系统' },
-  { key: 'logs', label: '系统日志', icon: 'terminal', permission: 'system:setting:view', category: '系统' },
-];
 
 function can(user, code) {
   if (!user?.isAdmin) return false;
   return Boolean(user.wildcard || user.permissions?.includes('*') || user.permissions?.includes(code));
+}
+
+function pathMatches(itemPath, currentPath, currentQuery) {
+  const raw = String(itemPath || '');
+  const [pathPart, queryPart = ''] = raw.split('?');
+  if (pathPart !== currentPath) return false;
+  if (!queryPart) return true;
+  return queryPart === currentQuery;
+}
+
+function menuHref(path) {
+  const raw = String(path || '').trim();
+  if (!raw) return '#/admin';
+  return raw.startsWith('#') ? raw : `#${raw}`;
+}
+
+function buildAdminNav(ctx, currentPath, currentQuery) {
+  const entries = [];
+  const canSee = (item) => !item.permission || can(ctx.user, item.permission);
+  const managed = Array.isArray(ctx.adminMenus) ? ctx.adminMenus : [];
+
+  for (const item of managed) {
+    const children = Array.isArray(item.children) ? item.children : [];
+    const permission = item.permission || '';
+    if (children.length) {
+      entries.push({
+        type: 'group',
+        key: item.label,
+        label: item.label,
+        icon: item.icon || 'layers',
+        permission,
+        items: children.map((child) => ({
+          type: 'link',
+          href: menuHref(child.path),
+          key: child.path,
+          label: child.label,
+          icon: child.icon || 'star',
+          permission: child.permission || '',
+        })),
+      });
+    } else if (item.path) {
+      entries.push({
+        type: 'link',
+        href: menuHref(item.path),
+        key: item.path,
+        label: item.label,
+        icon: item.icon || 'star',
+        permission,
+      });
+    }
+  }
+
+  for (const plugin of ctx.plugins || []) {
+    const pluginEntries = Array.isArray(plugin.adminNav) && plugin.adminNav.length
+      ? plugin.adminNav
+      : plugin.nav
+        ? [{
+            title: plugin.nav.title,
+            category: '插件页面',
+            icon: plugin.nav.icon,
+            path: `#/plugin/${encodeURIComponent(plugin.id)}`,
+          }]
+        : [];
+    for (const entry of pluginEntries) {
+      const insideAdmin = Boolean(plugin.clientUrl) && Array.isArray(plugin.adminNav) && plugin.adminNav.length > 0;
+      const rawPath = String(entry.path || '');
+      const [pathPartRaw, queryPart = ''] = rawPath.split('?');
+      let routePath;
+      if (insideAdmin) {
+        routePath = `/admin/plugin/${plugin.id}${queryPart ? `?${queryPart}` : ''}`;
+      } else {
+        let path = pathPartRaw.startsWith('#') ? pathPartRaw.slice(1) : pathPartRaw;
+        if (!path) path = `/plugin/${plugin.id}`;
+        routePath = `${path}${queryPart ? `?${queryPart}` : ''}`;
+      }
+      const category = entry.category || '插件页面';
+      let group = entries.find((item) => item.type === 'group' && item.label === category);
+      if (!group) {
+        group = {
+          type: 'group',
+          key: category,
+          label: category,
+          icon: entry.icon || 'plugin',
+          items: [],
+        };
+        entries.push(group);
+      }
+      group.items.push({
+        type: 'link',
+        href: menuHref(routePath),
+        key: routePath,
+        label: entry.title || plugin.name,
+        icon: entry.icon || plugin.nav?.icon || 'plugin',
+        permission: plugin.permission || '',
+      });
+    }
+  }
+
+  let activeItem = null;
+  let activeGroup = null;
+  for (const entry of entries) {
+    if (entry.type === 'group') {
+      const hit = entry.items.find((item) => pathMatches(item.key, currentPath, currentQuery));
+      if (hit) {
+        activeItem = hit;
+        activeGroup = entry;
+        break;
+      }
+    } else if (pathMatches(entry.key, currentPath, currentQuery)) {
+      activeItem = entry;
+      break;
+    }
+  }
+
+  const visibleEntries = [];
+  for (const entry of entries) {
+    if (entry.type === 'group') {
+      if (entry.permission && !canSee(entry)) continue;
+      const items = entry.items.filter(canSee);
+      if (!items.length) continue;
+      visibleEntries.push({ ...entry, items });
+    } else if (canSee(entry)) {
+      visibleEntries.push(entry);
+    }
+  }
+
+  const allowed = activeItem ? canSee(activeItem) : true;
+  return { entries: visibleEntries, activeItem, activeGroup, allowed };
 }
 
 function displayName(user) {
@@ -81,26 +196,11 @@ export async function render(root, ctx) {
   const pluginAdmin = pluginAdminId
     ? (ctx.plugins || []).find((item) => item.id === pluginAdminId && item.clientUrl)
     : null;
-  const activeQuery = new URLSearchParams(ctx.query || {}).toString();
-  const active = pluginAdmin
-    ? `plugin/${pluginAdmin.id}${activeQuery ? `?${activeQuery}` : ''}`
-    : SECTIONS.some((item) => item.key === section)
-      ? section
-      : '';
-  const visibleSections = SECTIONS.filter(
-    (item) => !item.permission || can(ctx.user, item.permission)
-  );
-  const pluginAdminNav = pluginAdmin ? (pluginAdmin.adminNav || [])[0] || null : null;
-  const activeSection = pluginAdmin
-    ? {
-        key: active,
-        label: pluginAdminNav?.title || pluginAdmin.name,
-        icon: pluginAdminNav?.icon || pluginAdmin.nav?.icon || 'plugin',
-        permission: pluginAdmin.permission,
-      }
-    : SECTIONS.find((item) => item.key === active);
-  const activeLabel = activeSection?.label || '概览';
-  const allowed = !activeSection?.permission || can(ctx.user, activeSection.permission);
+  const currentQuery = new URLSearchParams(ctx.query || {}).toString();
+  const nav = buildAdminNav(ctx, ctx.path, currentQuery);
+  const activeLabel =
+    nav.activeItem?.label || (pluginAdmin ? (pluginAdmin.adminNav || [])[0]?.title || pluginAdmin.name : '概览');
+  const allowed = nav.allowed;
   const roleLabel = (ctx.user.roleNames || []).join(' / ') || '管理员';
   const collapsedGroups = new Set();
   try {
@@ -111,68 +211,56 @@ export async function render(root, ctx) {
   } catch {
     // 忽略损坏的本地状态
   }
-  const navGroups = [];
-  for (const item of visibleSections) {
-    let group = navGroups.find((entry) => entry.category === item.category);
-    if (!group) {
-      group = { category: item.category, items: [] };
-      navGroups.push(group);
-    }
-    group.items.push({
-      href: `#/admin${item.key ? `/${item.key}` : ''}`,
-      label: item.label,
-      icon: item.icon,
-      key: item.key,
-    });
-  }
-  for (const plugin of ctx.plugins || []) {
-    if (!can(ctx.user, plugin.permission)) continue;
-    const entries = Array.isArray(plugin.adminNav) && plugin.adminNav.length
-      ? plugin.adminNav
-      : plugin.nav
-        ? [{
-            title: plugin.nav.title,
-            category: '插件页面',
-            icon: plugin.nav.icon,
-            path: `#/plugin/${encodeURIComponent(plugin.id)}`,
-          }]
-        : [];
-    for (const entry of entries) {
-      const insideAdmin = Boolean(plugin.clientUrl) && Array.isArray(plugin.adminNav) && plugin.adminNav.length > 0;
-      const entryQuery = String(entry.path || '').split('?')[1] || '';
-      const category = entry.category || '插件页面';
-      let group = navGroups.find((item) => item.category === category);
-      if (!group) {
-        group = { category, items: [] };
-        navGroups.push(group);
-      }
-      group.items.push({
-        href: insideAdmin
-          ? `#/admin/plugin/${encodeURIComponent(plugin.id)}${entryQuery ? `?${entryQuery}` : ''}`
-          : entry.path || `#/plugin/${encodeURIComponent(plugin.id)}`,
-        label: entry.title || plugin.name,
-        icon: entry.icon || 'plugin',
-        key: insideAdmin ? `plugin/${plugin.id}${entryQuery ? `?${entryQuery}` : ''}` : undefined,
-      });
-    }
-  }
+  const activeGroup = nav.activeGroup;
+  if (activeGroup) collapsedGroups.delete(activeGroup.key);
 
-  const activeGroup = navGroups.find((group) => group.items.some((item) => item.key === active));
-  if (activeGroup) collapsedGroups.delete(activeGroup.category);
+  const linkHtml = (item) => {
+    const isActive = pathMatches(item.key, ctx.path, currentQuery);
+    return `
+      <a href="${ui.escapeHtml(item.href)}" class="${isActive ? 'is-active' : ''}" data-nav-key="${ui.escapeHtml(
+        item.key
+      )}" title="${ui.escapeHtml(item.label)}">
+        ${icon(item.icon)}
+        <span>${ui.escapeHtml(item.label)}</span>
+      </a>
+    `;
+  };
+  const navHtml = nav.entries
+    .map((entry) => {
+      if (entry.type === 'link') return linkHtml(entry);
+      const collapsed = collapsedGroups.has(entry.key);
+      return `
+        <div class="yd-admin-menu-group${collapsed ? ' is-collapsed' : ''}">
+          <button class="yd-admin-menu-label" type="button" data-group-toggle="${ui.escapeHtml(
+            entry.key
+          )}" aria-expanded="${collapsed ? 'false' : 'true'}">
+            <span class="yd-admin-menu-label-text">${icon(entry.icon, 'group-icon')}<span>${ui.escapeHtml(
+              entry.label
+            )}</span></span>
+            ${icon('chevron', 'group-chevron')}
+          </button>
+          <div class="yd-admin-menu-items">
+            <div class="yd-admin-menu-items-inner">
+              ${entry.items.map((item) => linkHtml(item)).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
 
   const existingShell = root.querySelector('.yd-admin');
   if (existingShell) {
     const main = existingShell.querySelector('[data-admin-main]');
-    const activeHref = `#/admin${active ? `/${active}` : ''}`;
-    existingShell.querySelectorAll('.yd-admin-menu a').forEach((link) => {
-      link.classList.toggle('is-active', link.getAttribute('href') === activeHref);
+    existingShell.querySelectorAll('.yd-admin-menu a[data-nav-key]').forEach((link) => {
+      link.classList.toggle('is-active', pathMatches(link.dataset.navKey || '', ctx.path, currentQuery));
     });
     revealActiveAdminMenu(existingShell);
     const breadcrumb = existingShell.querySelector('.yd-admin-breadcrumb strong');
     if (breadcrumb) breadcrumb.textContent = activeLabel;
     if (activeGroup) {
       existingShell.querySelectorAll('[data-group-toggle]').forEach((button) => {
-        if (button.dataset.groupToggle !== activeGroup.category) return;
+        if (button.dataset.groupToggle !== activeGroup.key) return;
         const group = button.closest('.yd-admin-menu-group');
         if (!group) return;
         group.classList.remove('is-collapsed');
@@ -183,7 +271,7 @@ export async function render(root, ctx) {
     }
     if (main) {
       main.classList.remove('admin-section-enter');
-      const cleanup = await renderAdminSection(main, ctx, active, activeSection, allowed);
+      const cleanup = await renderAdminSection(main, ctx, activeLabel, allowed, nav.activeItem);
       main.classList.add('admin-section-enter');
       if (
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches &&
@@ -207,36 +295,7 @@ export async function render(root, ctx) {
           </span>
         </a>
         <nav class="yd-admin-menu" aria-label="管理后台导航">
-          ${navGroups
-            .map(
-              (group) => `
-            <div class="yd-admin-menu-group${collapsedGroups.has(group.category) ? ' is-collapsed' : ''}">
-              <button class="yd-admin-menu-label" type="button" data-group-toggle="${ui.escapeHtml(
-                group.category
-              )}" aria-expanded="${collapsedGroups.has(group.category) ? 'false' : 'true'}">
-                <span>${ui.escapeHtml(group.category)}</span>
-                ${icon('chevron', 'group-chevron')}
-              </button>
-              <div class="yd-admin-menu-items">
-                <div class="yd-admin-menu-items-inner">
-                  ${group.items
-                    .map(
-                      (item) => `
-                    <a href="${ui.escapeHtml(item.href)}" class="${item.key === active ? 'is-active' : ''}" title="${ui.escapeHtml(
-                      item.label
-                    )}">
-                      ${icon(item.icon)}
-                      <span>${ui.escapeHtml(item.label)}</span>
-                    </a>
-                  `
-                    )
-                    .join('')}
-                </div>
-              </div>
-            </div>
-          `
-            )
-            .join('')}
+          ${navHtml}
         </nav>
         <div class="yd-admin-side-foot">
           <a href="#/">${icon('arrow')}<span>返回站点</span></a>
@@ -317,24 +376,24 @@ export async function render(root, ctx) {
   });
 
   const main = root.querySelector('[data-admin-main]');
-  return renderAdminSection(main, ctx, active, activeSection, allowed);
+  return renderAdminSection(main, ctx, activeLabel, allowed, nav.activeItem);
 }
 
-async function renderAdminSection(main, ctx, active, activeSection, allowed) {
+async function renderAdminSection(main, ctx, activeLabel, allowed, activeItem) {
   if (!allowed) {
     main.innerHTML = `
       <section class="page-error">
         <span class="empty-icon">${icon('shield')}</span>
         <h1>没有访问权限</h1>
-        <p>当前角色缺少 ${ui.escapeHtml(activeSection?.permission || '')} 权限。</p>
+        <p>当前角色缺少 ${ui.escapeHtml(activeItem?.permission || '')} 权限。</p>
         <a class="btn btn-primary" href="#/admin">返回概览</a>
       </section>
     `;
     return;
   }
 
-  if (active.startsWith('plugin/')) {
-    const pluginId = active.slice('plugin/'.length).split('?')[0];
+  if (ctx.path.startsWith('/admin/plugin/')) {
+    const pluginId = ctx.path.slice('/admin/plugin/'.length).split('/')[0];
     const plugin = (ctx.plugins || []).find((item) => item.id === pluginId);
     if (!plugin || !plugin.clientUrl) {
       main.innerHTML = `
@@ -349,16 +408,19 @@ async function renderAdminSection(main, ctx, active, activeSection, allowed) {
     }
     return renderPluginAdmin(main, ctx, plugin);
   }
-  if (active === 'users') return renderUsers(main, ctx);
-  if (active === 'roles') return renderRoles(main, ctx);
-  if (active === 'players') return renderPlayers(main, ctx);
-  if (active === 'textures') return renderTextures(main, ctx);
-  if (active === 'minecraft-servers') return renderMinecraftServers(main, ctx);
-  if (active === 'plugins') return renderPlugins(main, ctx);
-  if (active === 'api-keys') return renderApiKeys(main, ctx);
-  if (active === 'settings') return renderSettings(main, ctx);
-  if (active === 'monitor') return renderMonitor(main, ctx);
-  if (active === 'logs') return renderLogs(main, ctx);
+  const parts = ctx.path.split('/').filter(Boolean);
+  const section = parts[1] || '';
+  if (section === 'users') return renderUsers(main, ctx);
+  if (section === 'roles') return renderRoles(main, ctx);
+  if (section === 'players') return renderPlayers(main, ctx);
+  if (section === 'textures') return renderTextures(main, ctx);
+  if (section === 'minecraft-servers') return renderMinecraftServers(main, ctx);
+  if (section === 'plugins') return renderPlugins(main, ctx);
+  if (section === 'api-keys') return renderApiKeys(main, ctx);
+  if (section === 'settings') return renderSettings(main, ctx);
+  if (section === 'monitor') return renderMonitor(main, ctx);
+  if (section === 'logs') return renderLogs(main, ctx);
+  if (section === 'menus') return renderMenus(main, ctx);
   return renderOverview(main, ctx);
 }
 

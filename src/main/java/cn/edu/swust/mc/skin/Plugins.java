@@ -418,7 +418,7 @@ public final class Plugins {
         }
     }
 
-    public synchronized boolean handle(Web.Ctx ctx) {
+    public boolean handle(Web.Ctx ctx) {
         String prefix = "/api/plugins/";
         if (!ctx.path.startsWith(prefix)) return false;
         String rest = ctx.path.substring(prefix.length());
@@ -426,20 +426,29 @@ public final class Plugins {
         String id = slash < 0 ? rest : rest.substring(0, slash);
         String path = slash < 0 ? "/" : rest.substring(slash);
         if (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
-        Record record = records.get(id);
-        if (record == null || !record.loaded) return false;
+        Record record;
+        java.util.List<PluginRoute> routes;
+        java.util.Map<String, Object> manifest;
+        // 只在查找/复制路由时持有插件表锁；插件处理期间不锁，避免慢请求（如媒体下载）
+        // 阻塞其他插件的所有路由。
+        synchronized (this) {
+            record = records.get(id);
+            if (record == null || !record.loaded) return false;
+            routes = new java.util.ArrayList<>(record.routes);
+            manifest = record.manifest;
+        }
         // 启动器读取域清单/更新清单不经过站点登录；域页面/前端资源仍受插件权限控制。
         boolean publicLauncherRoute = ("launcher-domain".equals(id) || "launcher-update".equals(id))
                 && "GET".equals(ctx.method)
                 && "/manifest".equals(path);
         if (!publicLauncherRoute && !canUse(ctx.user, id)) throw Web.forbidden("没有权限使用该插件");
-        for (PluginRoute route : record.routes) {
+        for (PluginRoute route : routes) {
             if (!route.method.equals(ctx.method)) continue;
             if (!route.path.equals(path)) continue;
             if (route.admin && ctx.user == null) throw Web.unauthorized("请先登录");
             if (route.admin && !ctx.user.admin) throw Web.forbidden("没有权限执行此操作");
             try {
-                Object result = route.handler.handle(new PluginRequest(ctx, record.manifest));
+                Object result = route.handler.handle(new PluginRequest(ctx, manifest));
                 if (result instanceof cn.edu.swust.mc.skin.plugin.PluginResponse response) {
                     response.write(ctx);
                 } else {
@@ -750,6 +759,39 @@ public final class Plugins {
                     : null;
             if (row == null) row = Players.byName(db, name);
             return row == null ? null : Players.serialize(row, null);
+        }
+
+        @Override
+        public Map<String, Object> findUserProfile(String userId) {
+            if (userId == null || userId.isBlank()) return null;
+            Map<String, Object> row = db.one("""
+                    SELECT id, username, nickname, fields, status, update_time
+                    FROM users WHERE id = ?
+                    """, userId);
+            return row == null ? null : userProfile(row);
+        }
+
+        @Override
+        public List<Map<String, Object>> listUserProfiles() {
+            List<Map<String, Object>> rows = db.query("""
+                    SELECT id, username, nickname, fields, status, update_time
+                    FROM users WHERE status = 'ACTIVE'
+                    ORDER BY username COLLATE NOCASE ASC
+                    """);
+            List<Map<String, Object>> profiles = new ArrayList<>(rows.size());
+            for (Map<String, Object> row : rows) profiles.add(userProfile(row));
+            return profiles;
+        }
+
+        private static Map<String, Object> userProfile(Map<String, Object> row) {
+            Map<String, Object> profile = new LinkedHashMap<>();
+            profile.put("id", Authz.str(row.get("id")));
+            profile.put("username", Authz.str(row.get("username")));
+            profile.put("nickname", Authz.str(row.get("nickname")));
+            profile.put("status", Authz.str(row.get("status")));
+            profile.put("updateTime", Authz.str(row.get("update_time")));
+            profile.put("fields", Users.profileFields(Authz.parseJson(row.get("fields"), Map.of())));
+            return profile;
         }
 
         @Override

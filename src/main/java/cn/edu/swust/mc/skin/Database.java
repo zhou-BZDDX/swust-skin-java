@@ -242,6 +242,7 @@ public final class Database implements AutoCloseable {
     public void bootstrap() {
         Settings.seed(this);
         Authz.seed(this, config);
+        Menus.seed(this);
         ensureAdmin();
         migratePlayerUuids();
     }

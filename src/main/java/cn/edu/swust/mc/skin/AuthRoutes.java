@@ -8,14 +8,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class AuthRoutes {
-    private static final Map<String, Integer> PROFILE_FIELDS = Map.of(
-            "school", 80,
-            "college", 80,
-            "major", 80,
-            "className", 80,
-            "realName", 40,
-            "studentId", 40);
-
     private AuthRoutes() {
     }
 
@@ -365,7 +357,7 @@ public final class AuthRoutes {
                 if (!(body.get("fields") instanceof Map<?, ?> patchFields)) {
                     throw Web.badRequest("资料字段格式不正确");
                 }
-                for (Map.Entry<String, Integer> entry : PROFILE_FIELDS.entrySet()) {
+                for (Map.Entry<String, Integer> entry : Users.PROFILE_FIELDS.entrySet()) {
                     if (!patchFields.containsKey(entry.getKey())) continue;
                     String value = Security.sanitize(Authz.str(patchFields.get(entry.getKey())), entry.getValue()).trim();
                     if (value.isEmpty()) fields.remove(entry.getKey());

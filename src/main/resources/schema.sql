@@ -158,6 +158,23 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS menus (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  parent_id TEXT,
+  label TEXT NOT NULL,
+  icon TEXT NOT NULL DEFAULT 'star',
+  path TEXT NOT NULL DEFAULT '',
+  permission TEXT NOT NULL DEFAULT '',
+  auth_required INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  visible INTEGER NOT NULL DEFAULT 1,
+  create_time TEXT NOT NULL,
+  update_time TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_menus_scope ON menus(scope, visible, sort_order);
+CREATE INDEX IF NOT EXISTS idx_menus_parent ON menus(parent_id);
+
 CREATE TABLE IF NOT EXISTS plugins (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

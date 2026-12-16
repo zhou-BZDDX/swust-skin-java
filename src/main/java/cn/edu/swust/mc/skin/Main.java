@@ -25,6 +25,7 @@ public final class Main {
             "connect-src 'self'",
             "font-src 'self' data:",
             "media-src 'self'",
+            "frame-src 'self' https://view.officeapps.live.com https://docs.google.com",
             "object-src 'none'",
             "base-uri 'self'",
             "form-action 'self'",
@@ -51,6 +52,7 @@ public final class Main {
         Monitor.register(app);
         SkinRoutes.register(app);
         AdminRoutes.register(app);
+        MenuRoutes.register(app);
         ApiKeyRoutes.register(app);
         LogRoutes.register(app);
         PluginRoutes.register(app);

@@ -374,7 +374,7 @@ export async function renderUsers(main, ctx) {
         <div class="field">
           <span>角色</span>
           ${roleCheckboxes(selectedRoles, { allowAll: ctx.user.wildcard })}
-          <small class="field-hint">角色所需的部门会自动加入用户部门；当前部门：${ui.escapeHtml(
+          <small class="field-hint">角色所需的部门会自动加入用户部门；不再拥有任何角色的部门会自动退出。当前部门：${ui.escapeHtml(
             user?.deptNames?.join(' / ') || '根部门（新建时）'
           )}</small>
         </div>

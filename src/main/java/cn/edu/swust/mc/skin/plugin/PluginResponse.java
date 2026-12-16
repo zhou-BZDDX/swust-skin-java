@@ -24,18 +24,25 @@ public final class PluginResponse {
 
     private final Path file;
     private final String contentType;
+    private final String filename;
     private final String etag;
     private final String cacheControl;
 
-    private PluginResponse(Path file, String contentType, String etag, String cacheControl) {
+    private PluginResponse(Path file, String contentType, String filename, String etag, String cacheControl) {
         this.file = file;
         this.contentType = contentType == null || contentType.isBlank() ? "application/octet-stream" : contentType;
+        this.filename = filename == null ? "" : filename.trim();
         this.etag = etag == null ? "" : etag;
         this.cacheControl = cacheControl == null ? "no-store" : cacheControl;
     }
 
+    public static PluginResponse file(Path file, String contentType, String filename, String etag,
+                                      String cacheControl) {
+        return new PluginResponse(file, contentType, filename, etag, cacheControl);
+    }
+
     public static PluginResponse file(Path file, String contentType, String etag, String cacheControl) {
-        return new PluginResponse(file, contentType, etag, cacheControl);
+        return new PluginResponse(file, contentType, "", etag, cacheControl);
     }
 
     public static PluginResponse file(Path file, String contentType, String etag) {
@@ -53,6 +60,10 @@ public final class PluginResponse {
         exchange.getResponseHeaders().set("Cache-Control", cacheControl);
         exchange.getResponseHeaders().set("Accept-Ranges", "bytes");
         exchange.getResponseHeaders().set("Content-Type", contentType);
+        if (!filename.isEmpty()) {
+            exchange.getResponseHeaders().set("Content-Disposition",
+                    "attachment; filename*=UTF-8''" + Web.encodePath(filename));
+        }
         if (!etag.isEmpty() && etag.equals(ifNoneMatch)) {
             exchange.sendResponseHeaders(304, -1);
             exchange.close();

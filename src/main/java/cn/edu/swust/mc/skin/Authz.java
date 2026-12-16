@@ -59,6 +59,10 @@ public final class Authz {
             new Permission("system:dept:view", "查看部门", "系统管理", "查看部门列表"),
             new Permission("system:setting:view", "查看系统设置", "系统管理", "查看站点设置"),
             new Permission("system:setting:edit", "编辑系统设置", "系统管理", "编辑站点设置"),
+            new Permission("system:menu:view", "查看菜单", "系统管理", "查看站点与后台菜单配置"),
+            new Permission("system:menu:create", "新增菜单", "系统管理", "新建站点或后台菜单"),
+            new Permission("system:menu:edit", "编辑菜单", "系统管理", "修改菜单名称、图标、路径与排序"),
+            new Permission("system:menu:delete", "删除菜单", "系统管理", "删除站点或后台菜单"),
             new Permission("skin:player:view", "查看角色档案", "皮肤站管理", "查看全部游戏角色"),
             new Permission("skin:player:edit", "编辑角色档案", "皮肤站管理", "改名与转让角色"),
             new Permission("skin:player:delete", "删除角色档案", "皮肤站管理", "删除游戏角色"),
@@ -372,6 +376,48 @@ public final class Authz {
             if (autoAddDepts && role.get("dept_id") != null) {
                 ensureUserDept(db, userId, str(role.get("dept_id")), false);
             }
+        }
+    }
+
+    /** 角色调整后，退出已不再拥有任何角色的所属部门；彻底无部门时回退到根部门。 */
+    public static void syncUserDeptsWithRoles(Database db, String userId) {
+        Set<String> roleDeptIds = new LinkedHashSet<>();
+        for (Map<String, Object> row : db.query("""
+                SELECT DISTINCT r.dept_id
+                FROM user_roles ur
+                JOIN roles r ON r.id = ur.role_id
+                WHERE ur.user_id = ? AND r.status = 'ACTIVE' AND r.dept_id IS NOT NULL
+                """, userId)) {
+            roleDeptIds.add(str(row.get("dept_id")));
+        }
+        List<Map<String, Object>> userDepts = db.query("""
+                SELECT ud.dept_id, ud.is_default
+                FROM user_depts ud
+                LEFT JOIN departments d ON d.id = ud.dept_id
+                WHERE ud.user_id = ?
+                ORDER BY ud.is_default DESC, d.sort_order ASC, ud.dept_id ASC
+                """, userId);
+        for (Map<String, Object> userDept : userDepts) {
+            String deptId = str(userDept.get("dept_id"));
+            if (!roleDeptIds.contains(deptId)) {
+                db.update("DELETE FROM user_depts WHERE user_id = ? AND dept_id = ?", userId, deptId);
+            }
+        }
+        List<Map<String, Object>> remaining = db.query("""
+                SELECT ud.dept_id, ud.is_default
+                FROM user_depts ud
+                LEFT JOIN departments d ON d.id = ud.dept_id
+                WHERE ud.user_id = ?
+                ORDER BY ud.is_default DESC, d.sort_order ASC, ud.dept_id ASC
+                """, userId);
+        if (remaining.isEmpty()) {
+            ensureUserDept(db, userId, ROOT_DEPT, true);
+            return;
+        }
+        boolean hasDefault = remaining.stream().anyMatch(row -> num(row.get("is_default")) != 0);
+        if (!hasDefault) {
+            db.update("UPDATE user_depts SET is_default = 1 WHERE user_id = ? AND dept_id = ?",
+                    userId, str(remaining.get(0).get("dept_id")));
         }
     }
 
