@@ -169,6 +169,10 @@ CREATE TABLE IF NOT EXISTS menus (
   auth_required INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL DEFAULT 0,
   visible INTEGER NOT NULL DEFAULT 1,
+  is_group INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'core',
+  plugin_id TEXT,
+  plugin_key TEXT,
   create_time TEXT NOT NULL,
   update_time TEXT NOT NULL
 );

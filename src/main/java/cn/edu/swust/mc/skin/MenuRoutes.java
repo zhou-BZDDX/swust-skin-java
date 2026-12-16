@@ -13,14 +13,14 @@ public final class MenuRoutes {
 
         router.get("/api/admin/menus/nav", ctx -> {
             AuthUser user = Auth.requireAdmin(ctx);
-            ctx.ok(Map.of("items", Menus.visibleTree(app.db, Menus.SCOPE_ADMIN, user)));
+            ctx.ok(Map.of("items", Menus.visibleTree(app, Menus.SCOPE_ADMIN, user)));
         });
 
         router.get("/api/admin/menus", ctx -> {
             Auth.requirePermission(ctx, "system:menu:view");
             Map<String, Object> menus = new LinkedHashMap<>();
-            menus.put(Menus.SCOPE_SITE, Menus.allTree(app.db, Menus.SCOPE_SITE));
-            menus.put(Menus.SCOPE_ADMIN, Menus.allTree(app.db, Menus.SCOPE_ADMIN));
+            menus.put(Menus.SCOPE_SITE, Menus.allTree(app, Menus.SCOPE_SITE));
+            menus.put(Menus.SCOPE_ADMIN, Menus.allTree(app, Menus.SCOPE_ADMIN));
             List<Map<String, Object>> permissions = Roles.permissions(app.db).stream().map(row -> {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("code", Authz.str(row.get("code")));

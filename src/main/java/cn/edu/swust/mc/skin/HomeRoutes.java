@@ -28,7 +28,7 @@ public final class HomeRoutes {
             data.put("featured", Textures.list(app.db, ctx.user, featuredQuery).get("items"));
             data.put("yggdrasilUrl", app.config.baseUrl + "/api/yggdrasil");
             data.put("plugins", app.plugins.publicPlugins(ctx.user));
-            data.put("menus", Menus.visibleTree(app.db, Menus.SCOPE_SITE, ctx.user));
+            data.put("menus", Menus.visibleTree(app, Menus.SCOPE_SITE, ctx.user));
             ctx.ok(data);
         });
 

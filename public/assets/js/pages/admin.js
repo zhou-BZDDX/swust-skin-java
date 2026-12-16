@@ -43,24 +43,31 @@ function buildAdminNav(ctx, currentPath, currentQuery) {
   const canSee = (item) => !item.permission || can(ctx.user, item.permission);
   const managed = Array.isArray(ctx.adminMenus) ? ctx.adminMenus : [];
 
+  const mapItem = (item) => {
+    const children = Array.isArray(item.children) ? item.children : [];
+    return {
+      type: 'link',
+      href: menuHref(item.path),
+      key: item.path,
+      label: item.label,
+      icon: item.icon || 'star',
+      permission: item.permission || '',
+      children: children.map(mapItem),
+    };
+  };
+
   for (const item of managed) {
     const children = Array.isArray(item.children) ? item.children : [];
     const permission = item.permission || '';
     if (children.length) {
       entries.push({
         type: 'group',
-        key: item.label,
+        key: `${item.id}:${item.label}`,
         label: item.label,
-        icon: item.icon || 'layers',
+        // 后台一级菜单是分组标题，不展示图标。
+        icon: '',
         permission,
-        items: children.map((child) => ({
-          type: 'link',
-          href: menuHref(child.path),
-          key: child.path,
-          label: child.label,
-          icon: child.icon || 'star',
-          permission: child.permission || '',
-        })),
+        items: children.map(mapItem),
       });
     } else if (item.path) {
       entries.push({
@@ -68,63 +75,29 @@ function buildAdminNav(ctx, currentPath, currentQuery) {
         href: menuHref(item.path),
         key: item.path,
         label: item.label,
-        icon: item.icon || 'star',
+        // 后台一级菜单不展示图标。
+        icon: '',
         permission,
       });
     }
   }
 
-  for (const plugin of ctx.plugins || []) {
-    const pluginEntries = Array.isArray(plugin.adminNav) && plugin.adminNav.length
-      ? plugin.adminNav
-      : plugin.nav
-        ? [{
-            title: plugin.nav.title,
-            category: '插件页面',
-            icon: plugin.nav.icon,
-            path: `#/plugin/${encodeURIComponent(plugin.id)}`,
-          }]
-        : [];
-    for (const entry of pluginEntries) {
-      const insideAdmin = Boolean(plugin.clientUrl) && Array.isArray(plugin.adminNav) && plugin.adminNav.length > 0;
-      const rawPath = String(entry.path || '');
-      const [pathPartRaw, queryPart = ''] = rawPath.split('?');
-      let routePath;
-      if (insideAdmin) {
-        routePath = `/admin/plugin/${plugin.id}${queryPart ? `?${queryPart}` : ''}`;
-      } else {
-        let path = pathPartRaw.startsWith('#') ? pathPartRaw.slice(1) : pathPartRaw;
-        if (!path) path = `/plugin/${plugin.id}`;
-        routePath = `${path}${queryPart ? `?${queryPart}` : ''}`;
+  const findActiveInItems = (items) => {
+    for (const item of items || []) {
+      if (item.key && pathMatches(item.key, currentPath, currentQuery)) return item;
+      if (item.children?.length) {
+        const hit = findActiveInItems(item.children);
+        if (hit) return hit;
       }
-      const category = entry.category || '插件页面';
-      let group = entries.find((item) => item.type === 'group' && item.label === category);
-      if (!group) {
-        group = {
-          type: 'group',
-          key: category,
-          label: category,
-          icon: entry.icon || 'plugin',
-          items: [],
-        };
-        entries.push(group);
-      }
-      group.items.push({
-        type: 'link',
-        href: menuHref(routePath),
-        key: routePath,
-        label: entry.title || plugin.name,
-        icon: entry.icon || plugin.nav?.icon || 'plugin',
-        permission: plugin.permission || '',
-      });
     }
-  }
+    return null;
+  };
 
   let activeItem = null;
   let activeGroup = null;
   for (const entry of entries) {
     if (entry.type === 'group') {
-      const hit = entry.items.find((item) => pathMatches(item.key, currentPath, currentQuery));
+      const hit = findActiveInItems(entry.items);
       if (hit) {
         activeItem = hit;
         activeGroup = entry;
@@ -136,11 +109,19 @@ function buildAdminNav(ctx, currentPath, currentQuery) {
     }
   }
 
+  const filterItem = (item) => {
+    if (!canSee(item)) return null;
+    const hasChildren = item.children?.length > 0;
+    const children = (item.children || []).map(filterItem).filter(Boolean);
+    if (hasChildren && !children.length) return null;
+    return { ...item, children };
+  };
+
   const visibleEntries = [];
   for (const entry of entries) {
     if (entry.type === 'group') {
       if (entry.permission && !canSee(entry)) continue;
-      const items = entry.items.filter(canSee);
+      const items = entry.items.map(filterItem).filter(Boolean);
       if (!items.length) continue;
       visibleEntries.push({ ...entry, items });
     } else if (canSee(entry)) {
@@ -220,9 +201,31 @@ export async function render(root, ctx) {
       <a href="${ui.escapeHtml(item.href)}" class="${isActive ? 'is-active' : ''}" data-nav-key="${ui.escapeHtml(
         item.key
       )}" title="${ui.escapeHtml(item.label)}">
-        ${icon(item.icon)}
+        ${item.icon ? icon(item.icon) : ''}
         <span>${ui.escapeHtml(item.label)}</span>
       </a>
+    `;
+  };
+  const itemActive = (item) =>
+    Boolean(
+      (item.key && pathMatches(item.key, ctx.path, currentQuery)) ||
+        (item.children || []).some(itemActive)
+    );
+  const nestedItemHtml = (item) => {
+    const children = item.children || [];
+    if (!children.length) return linkHtml(item);
+    const open = itemActive(item);
+    return `
+      <div class="yd-admin-menu-subgroup${open ? ' is-open' : ''}">
+        <button class="yd-admin-menu-sublabel" type="button" data-subgroup-toggle aria-expanded="${open ? 'true' : 'false'}">
+          ${item.icon ? icon(item.icon, 'subgroup-icon') : ''}
+          <span>${ui.escapeHtml(item.label)}</span>
+          ${icon('chevron', 'subgroup-chevron')}
+        </button>
+        <div class="yd-admin-menu-subitems">
+          ${children.map(nestedItemHtml).join('')}
+        </div>
+      </div>
     `;
   };
   const navHtml = nav.entries
@@ -234,14 +237,12 @@ export async function render(root, ctx) {
           <button class="yd-admin-menu-label" type="button" data-group-toggle="${ui.escapeHtml(
             entry.key
           )}" aria-expanded="${collapsed ? 'false' : 'true'}">
-            <span class="yd-admin-menu-label-text">${icon(entry.icon, 'group-icon')}<span>${ui.escapeHtml(
-              entry.label
-            )}</span></span>
+            <span class="yd-admin-menu-label-text"><span>${ui.escapeHtml(entry.label)}</span></span>
             ${icon('chevron', 'group-chevron')}
           </button>
           <div class="yd-admin-menu-items">
             <div class="yd-admin-menu-items-inner">
-              ${entry.items.map((item) => linkHtml(item)).join('')}
+              ${entry.items.map(nestedItemHtml).join('')}
             </div>
           </div>
         </div>
@@ -254,6 +255,11 @@ export async function render(root, ctx) {
     const main = existingShell.querySelector('[data-admin-main]');
     existingShell.querySelectorAll('.yd-admin-menu a[data-nav-key]').forEach((link) => {
       link.classList.toggle('is-active', pathMatches(link.dataset.navKey || '', ctx.path, currentQuery));
+    });
+    existingShell.querySelectorAll('.yd-admin-menu-subgroup').forEach((subgroup) => {
+      const open = Boolean(subgroup.querySelector('a.is-active'));
+      subgroup.classList.toggle('is-open', open);
+      subgroup.querySelector(':scope > .yd-admin-menu-sublabel')?.setAttribute('aria-expanded', String(open));
     });
     revealActiveAdminMenu(existingShell);
     const breadcrumb = existingShell.querySelector('.yd-admin-breadcrumb strong');
@@ -361,6 +367,16 @@ export async function render(root, ctx) {
       } catch {
         // 忽略无法写入本地存储的情况
       }
+    });
+  });
+
+  root.querySelectorAll('[data-subgroup-toggle]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const subgroup = button.closest('.yd-admin-menu-subgroup');
+      if (!subgroup) return;
+      const open = !subgroup.classList.contains('is-open');
+      subgroup.classList.toggle('is-open', open);
+      button.setAttribute('aria-expanded', String(open));
     });
   });
 
@@ -947,6 +963,13 @@ async function renderTextures(main, ctx) {
   return () => main.removeEventListener('click', onMainClick);
 }
 
+async function refreshAfterPluginChange(ctx) {
+  await ctx.refreshPlugins();
+  await ctx.refreshSite();
+  await ctx.refreshAdminMenus();
+  if (typeof ctx.reloadRoute === 'function') await ctx.reloadRoute();
+}
+
 async function renderPlugins(main, ctx) {
   main.innerHTML = `
     <section class="admin-page-head">
@@ -1150,8 +1173,7 @@ async function renderPlugins(main, ctx) {
       } else {
         ui.toast('插件已安装并启用', 'success');
       }
-      await load();
-      await ctx.refreshPlugins();
+      await refreshAfterPluginChange(ctx);
     } catch (error) {
       ui.toast(error.message, 'error');
     }
@@ -1180,8 +1202,7 @@ async function renderPlugins(main, ctx) {
       ui.toast('正在重新扫描插件目录…', 'info');
       try {
         await api.post('/admin/plugins/rescan');
-        await load();
-        await ctx.refreshPlugins();
+        await refreshAfterPluginChange(ctx);
         ui.toast('插件目录已重新扫描', 'success');
       } catch (error) {
         ui.toast(error.message, 'error');
@@ -1199,8 +1220,7 @@ async function renderPlugins(main, ctx) {
       try {
         await api.post(`/admin/plugins/${id}/${button.dataset.enabled === 'true' ? 'disable' : 'enable'}`);
         ui.toast('插件状态已更新', 'success');
-        await load();
-        await ctx.refreshPlugins();
+        await refreshAfterPluginChange(ctx);
       } catch (error) {
         ui.toast(error.message, 'error');
       }
@@ -1208,8 +1228,7 @@ async function renderPlugins(main, ctx) {
       try {
         await api.post(`/admin/plugins/${id}/reload`);
         ui.toast('插件已重载', 'success');
-        await load();
-        await ctx.refreshPlugins();
+        await refreshAfterPluginChange(ctx);
       } catch (error) {
         ui.toast(error.message, 'error');
       }
@@ -1224,8 +1243,7 @@ async function renderPlugins(main, ctx) {
       try {
         await api.del(`/admin/plugins/${id}`);
         ui.toast('插件已卸载', 'success');
-        await load();
-        await ctx.refreshPlugins();
+        await refreshAfterPluginChange(ctx);
       } catch (error) {
         ui.toast(error.message, 'error');
       }

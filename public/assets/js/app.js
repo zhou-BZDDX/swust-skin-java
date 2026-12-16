@@ -117,15 +117,6 @@ function navigationItems() {
       children: Array.isArray(item.children) ? item.children : [],
     }))
     .filter((item) => item.path || (item.children && item.children.length));
-  for (const plugin of state.plugins) {
-    if (!plugin.nav) continue;
-    items.push({
-      path: `/plugin/${plugin.id}`,
-      label: plugin.nav.title,
-      icon: plugin.nav.icon || 'sparkles',
-      plugin: true,
-    });
-  }
   if (state.user?.isAdmin) {
     items.push({ path: '/admin', label: '管理后台', icon: 'admin' });
   }
@@ -443,6 +434,43 @@ function renderHeader() {
       setNavEntryOpen(entry, open);
     });
   });
+  headerEl.querySelectorAll('.nav-entry.has-children').forEach((entry) => {
+    let closeTimer = null;
+    const canHover = () => window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
+    entry.addEventListener('mouseenter', () => {
+      if (!canHover()) return;
+      clearTimeout(closeTimer);
+      headerEl.querySelectorAll('.nav-entry.is-open').forEach((other) => {
+        if (other !== entry) setNavEntryOpen(other, false);
+      });
+      setNavEntryOpen(entry, true);
+    });
+    entry.addEventListener('mouseleave', () => {
+      if (!canHover()) return;
+      clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => {
+        if (!entry.matches(':hover')) setNavEntryOpen(entry, false);
+      }, 140);
+    });
+  });
+  const navMoreWrap = headerEl.querySelector('[data-nav-more]');
+  if (navMoreWrap) {
+    let closeTimer = null;
+    const canHover = () => window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
+    navMoreWrap.addEventListener('mouseenter', () => {
+      if (!canHover() || navMoreWrap.hidden) return;
+      clearTimeout(closeTimer);
+      setUserMenuOpen(false);
+      setNavMoreOpen(true);
+    });
+    navMoreWrap.addEventListener('mouseleave', () => {
+      if (!canHover()) return;
+      clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => {
+        if (!navMoreWrap.matches(':hover')) setNavMoreOpen(false);
+      }, 140);
+    });
+  }
   headerEl.querySelectorAll('.nav-dropdown .nav-link').forEach((link) => {
     link.addEventListener('click', () => {
       const entry = link.closest('.nav-entry');

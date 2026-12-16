@@ -158,6 +158,7 @@ public final class Plugins {
             Log.warn("插件 " + id + " 的目录已移除，记录已清理");
         }
         syncPermissions();
+        Menus.syncPlugins(app);
         return listAdmin();
     }
 
@@ -411,6 +412,7 @@ public final class Plugins {
         db.update("DELETE FROM plugins WHERE id = ?", id);
         db.update("DELETE FROM plugin_data WHERE plugin_id = ?", id);
         Authz.removePluginPermission(db, id);
+        Menus.syncPlugins(app);
         try {
             deleteDirectory(dir);
         } catch (IOException e) {
@@ -500,6 +502,28 @@ public final class Plugins {
                 }
             }
         }
+    }
+
+    public synchronized List<Map<String, Object>> menuSources() {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Record record : records.values()) {
+            if (record.manifest == null) continue;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", record.id);
+            item.put("name", string(record.manifest.get("name")));
+            item.put("client", string(record.manifest.get("client")));
+            item.put("nav", record.manifest.get("nav"));
+            item.put("adminNav", record.manifest.get("adminNav"));
+            item.put("enabled", record.enabled);
+            item.put("loaded", record.loaded);
+            items.add(item);
+        }
+        return items;
+    }
+
+    public synchronized boolean isActive(String pluginId) {
+        Record record = records.get(pluginId);
+        return record != null && record.enabled && record.loaded;
     }
 
     public List<Map<String, Object>> publicPlugins(AuthUser user) {

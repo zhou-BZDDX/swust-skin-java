@@ -39,6 +39,11 @@ public final class Database implements AutoCloseable {
             migrateTexturesTable();
             ensureColumn("users", "player_limit", "INTEGER NOT NULL DEFAULT 3");
             ensureColumn("users", "must_change_password", "INTEGER NOT NULL DEFAULT 0");
+            ensureColumn("menus", "source", "TEXT NOT NULL DEFAULT 'core'");
+            ensureColumn("menus", "plugin_id", "TEXT");
+            ensureColumn("menus", "plugin_key", "TEXT");
+            ensureColumn("menus", "is_group", "INTEGER NOT NULL DEFAULT 0");
+            exec("CREATE INDEX IF NOT EXISTS idx_menus_plugin ON menus(plugin_id)");
             exec("PRAGMA user_version = 4");
         } catch (Exception e) {
             throw new IllegalStateException("数据库初始化失败", e);

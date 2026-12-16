@@ -7,14 +7,14 @@ const SCOPE_META = {
   site: {
     eyebrow: 'SITE NAVIGATION',
     title: '站点导航菜单',
-    description: '控制前台顶部导航；一级菜单可以是链接或带下拉的二级菜单分组。',
+    description: '控制前台顶部导航；一级菜单可以是链接或带下拉的二级菜单分组，插件注册的导航入口也会同步到这里。',
     pathPlaceholder: '/library',
     pathHint: '站内路由以 / 开头（如 /library、/players），外链请填写 https:// 地址；含子菜单的一级菜单路径可留空。',
   },
   admin: {
     eyebrow: 'ADMIN SIDEBAR',
     title: '后台侧栏菜单',
-    description: '控制管理后台左侧导航；一级菜单作为可折叠分组，二级菜单为具体页面入口。',
+    description: '控制管理后台左侧导航；一级菜单作为可折叠分组且无需图标，支持三级层级，插件注册的后台入口也会同步到这里。',
     pathPlaceholder: '/admin/users',
     pathHint: '后台路由以 /admin 开头（如 /admin/users、/admin/plugin/mc-wiki?tab=admin）；含子菜单的一级菜单路径可留空。',
   },
@@ -35,7 +35,7 @@ function pathCell(item) {
   const path = String(item.path || '').trim();
   if (!path) {
     return `<span class="muted-text">${
-      (item.children || []).length ? '—（分组）' : '未设置路径'
+      item.isGroup || (item.children || []).length ? '—（分组）' : '未设置路径'
     }</span>`;
   }
   if (/^https?:\/\//i.test(path)) {
@@ -48,15 +48,20 @@ function pathCell(item) {
   return `<code class="menu-path-code">${ui.escapeHtml(path)}</code>`;
 }
 
+function findInItems(items, id) {
+  for (const item of items || []) {
+    if (item.id === id) return item;
+    const found = findInItems(item.children || [], id);
+    if (found) return found;
+  }
+  return null;
+}
+
 function findItem(scope, id) {
   const tree = scope == null ? Object.values(stateMenus) : [stateMenus[scope] || []];
   for (const list of tree) {
-    for (const item of list) {
-      if (item.id === id) return item;
-      for (const child of item.children || []) {
-        if (child.id === id) return child;
-      }
-    }
+    const found = findInItems(list, id);
+    if (found) return found;
   }
   return null;
 }
@@ -90,18 +95,41 @@ function permissionOptionsHtml(selected) {
   return html;
 }
 
+function maxDepthFor(scope) {
+  return scope === 'admin' ? 3 : 2;
+}
+
+function collectDescendantIds(item, target) {
+  for (const child of item.children || []) {
+    target.add(child.id);
+    collectDescendantIds(child, target);
+  }
+  return target;
+}
+
 function parentOptionsHtml(scope, current, selectedParentId) {
   const selected = current?.parentId || selectedParentId || '';
-  const options = [`<option value="">无（一级菜单）</option>`];
-  for (const item of stateMenus[scope] || []) {
-    if (current && item.id === current.id) continue;
-    const hasChildren = (item.children || []).length > 0;
-    options.push(
-      `<option value="${ui.escapeHtml(item.id)}" ${item.id === selected ? 'selected' : ''}>${ui.escapeHtml(
-        item.label
-      )}${hasChildren ? '（含子菜单）' : ''}</option>`
-    );
+  const maxDepth = maxDepthFor(scope);
+  const excluded = new Set();
+  if (current) {
+    excluded.add(current.id);
+    collectDescendantIds(current, excluded);
   }
+  const options = [`<option value="" data-depth="0">无（一级菜单）</option>`];
+  const walk = (items, depth, prefix = '') => {
+    for (const item of items || []) {
+      if (!item.isGroup || depth >= maxDepth) continue;
+      if (!excluded.has(item.id)) {
+        options.push(
+          `<option value="${ui.escapeHtml(item.id)}" data-depth="${depth}" ${
+            item.id === selected ? 'selected' : ''
+          }>${ui.escapeHtml(`${prefix}${item.label}`)}（${depth}级分组）</option>`
+        );
+      }
+      if (item.children?.length) walk(item.children, depth + 1, `${prefix}　`);
+    }
+  };
+  walk(stateMenus[scope] || [], 1);
   return options.join('');
 }
 
@@ -139,13 +167,32 @@ async function refreshAfterChange(ctx) {
   else location.reload();
 }
 
+function depthOfMenu(scope, targetId, items = stateMenus[scope] || [], depth = 1) {
+  for (const item of items || []) {
+    if (item.id === targetId) return depth;
+    const found = depthOfMenu(scope, targetId, item.children || [], depth + 1);
+    if (found) return found;
+  }
+  return 0;
+}
+
 function openEditor(ctx, { scope, item = null, parentId = null }) {
   const isEdit = Boolean(item);
+  const isPluginMenu = item?.source === 'plugin';
   const currentScope = item?.scope || scope;
   const meta = SCOPE_META[currentScope];
-  const editingParentWithChildren = isEdit && (item.children || []).length > 0;
+  const maxDepth = maxDepthFor(currentScope);
   const initialParentId = isEdit ? item.parentId || '' : parentId || '';
+  const initialDepth = isEdit
+    ? depthOfMenu(currentScope, item.id) || 1
+    : initialParentId
+      ? (depthOfMenu(currentScope, initialParentId) || 1) + 1
+      : 1;
+  const initialIsGroup = Boolean(item?.isGroup);
+  const isAdminTopLevel = currentScope === 'admin' && initialDepth === 1;
   const selectedIcon = item?.icon || 'star';
+  const initialPath = isEdit ? item?.path || '' : currentScope === 'admin' ? '/admin' : '';
+  const levelLabel = initialDepth === 1 ? '一级菜单' : initialDepth === 2 ? '二级菜单' : '三级菜单';
   const content = document.createElement('div');
   content.innerHTML = `
     <form class="form-stack menu-form" novalidate>
@@ -153,34 +200,41 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
         <span class="type-pill">${ui.escapeHtml(
           currentScope === 'site' ? '站点菜单' : '后台菜单'
         )}</span>
-        <span>${ui.escapeHtml(initialParentId ? '二级菜单' : '一级菜单')}</span>
+        <span data-level-label>${ui.escapeHtml(levelLabel)}</span>
+        ${isPluginMenu ? '<span class="plugin-menu-tag">插件注册</span>' : ''}
       </div>
       <label class="field">
         <span>菜单名称</span>
         <input name="label" maxlength="24" value="${ui.escapeHtml(item?.label || '')}" placeholder="例如 皮肤库" required />
       </label>
-      <div class="field">
+      <div class="field" data-icon-field ${isAdminTopLevel ? 'hidden' : ''}>
         <span>菜单图标</span>
         ${iconPickerHtml(selectedIcon)}
       </div>
-      <label class="field">
+      <label class="switch-field menu-group-switch">
+        <span><strong>设为分组</strong><small>分组作为菜单容器，不跳转页面；勾选后将隐藏路径输入，只有分组可以添加子菜单。</small></span>
+        <input type="checkbox" name="isGroup" ${initialIsGroup ? 'checked' : ''} ${isPluginMenu ? 'disabled' : ''} />
+      </label>
+      <label class="field" data-path-field>
         <span>菜单路径</span>
         <input name="path" maxlength="300" value="${ui.escapeHtml(
-          item?.path || ''
-        )}" placeholder="${ui.escapeHtml(meta.pathPlaceholder)}" />
-        <small class="field-hint">${ui.escapeHtml(meta.pathHint)}</small>
+          initialPath
+        )}" placeholder="${ui.escapeHtml(meta.pathPlaceholder)}" ${
+          initialIsGroup || isPluginMenu ? 'disabled' : 'required'
+        } />
+        <small class="field-hint" data-path-hint>${
+          isPluginMenu
+            ? '插件菜单路径由插件清单决定，随插件自动同步。'
+            : ui.escapeHtml(meta.pathHint)
+        }</small>
       </label>
       <div class="form-grid two">
         <label class="field">
           <span>上级菜单</span>
-          <select name="parentId" ${editingParentWithChildren ? 'disabled' : ''}>
+          <select name="parentId">
             ${parentOptionsHtml(currentScope, item, initialParentId)}
           </select>
-          <small class="field-hint">${
-            editingParentWithChildren
-              ? '该菜单包含子菜单，不能移动为二级菜单。'
-              : '最多支持两级菜单；留空即为一级菜单。'
-          }</small>
+          <small class="field-hint">最多支持${maxDepth}级菜单；仅分组可作为上级菜单，留空为一级菜单。</small>
         </label>
         <label class="field">
           <span>排序</span>
@@ -192,13 +246,17 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
       </div>
       <label class="field">
         <span>可见权限</span>
-        <select name="permission">
+        <select name="permission" ${isPluginMenu ? 'disabled' : ''}>
           <option value="">不限（${currentScope === 'site' ? '所有访客' : '所有管理员'}）</option>
           ${permissionOptionsHtml(item?.permission || '')}
         </select>
-        <small class="field-hint">选择权限后，仅具备该权限的${
-          currentScope === 'site' ? '访客（访客权限按访客角色判断）' : '管理员'
-        }可以看到该菜单。</small>
+        <small class="field-hint">${
+          isPluginMenu
+            ? '插件菜单权限由插件权限自动控制，可在角色管理中调整对应的插件权限。'
+            : `选择权限后，仅具备该权限的${
+                currentScope === 'site' ? '访客（访客权限按访客角色判断）' : '管理员'
+              }可以看到该菜单。`
+        }</small>
       </label>
       ${
         currentScope === 'site'
@@ -216,6 +274,53 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
   `;
 
   const form = content.querySelector('form');
+  const iconField = form.querySelector('[data-icon-field]');
+  const pathField = form.querySelector('[data-path-field]');
+  const parentSelect = form.elements.parentId;
+  const groupCheckbox = form.elements.isGroup;
+  const pathInput = form.elements.path;
+  const levelLabelEl = form.querySelector('[data-level-label]');
+  const pathHintEl = form.querySelector('[data-path-hint]');
+
+  const parentDepth = () => {
+    const value = parentSelect.value.trim();
+    if (!value) return 0;
+    const option = parentSelect.selectedOptions[0];
+    return Number(option?.dataset.depth || 0);
+  };
+  const syncEditorState = () => {
+    const pDepth = parentDepth();
+    const itemDepth = parentSelect.value.trim() ? pDepth + 1 : 1;
+    if (levelLabelEl) {
+      levelLabelEl.textContent = itemDepth === 1 ? '一级菜单' : itemDepth === 2 ? '二级菜单' : '三级菜单';
+    }
+    if (iconField) iconField.hidden = currentScope === 'admin' && itemDepth === 1;
+    const groupAllowed = !isPluginMenu && itemDepth < maxDepth;
+    const hasChildren = isEdit && (item.children || []).length > 0;
+    if (isPluginMenu) {
+      groupCheckbox.disabled = true;
+    } else if (hasChildren) {
+      groupCheckbox.checked = true;
+      groupCheckbox.disabled = true;
+    } else {
+      groupCheckbox.disabled = !groupAllowed;
+      if (!groupAllowed) groupCheckbox.checked = false;
+    }
+    const isGroup = Boolean(groupCheckbox.checked);
+    if (pathField) pathField.hidden = isGroup;
+    pathInput.disabled = isPluginMenu || isGroup;
+    pathInput.required = !isPluginMenu && !isGroup;
+    if (isGroup && !isPluginMenu) pathInput.value = '';
+    if (pathHintEl) {
+      pathHintEl.textContent = isPluginMenu
+        ? '插件菜单路径由插件清单决定，随插件自动同步。'
+        : meta.pathHint;
+    }
+  };
+  parentSelect?.addEventListener('change', syncEditorState);
+  groupCheckbox?.addEventListener('change', syncEditorState);
+  syncEditorState();
+
   const hiddenIcon = form.querySelector('input[name="icon"]');
   const preview = content.querySelector('[data-icon-preview]');
   const iconName = content.querySelector('[data-icon-name]');
@@ -242,7 +347,7 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
   });
 
   ui.openModal({
-    title: isEdit ? '编辑菜单' : initialParentId ? '新建二级菜单' : '新建菜单',
+    title: isEdit ? '编辑菜单' : initialParentId ? '新建子菜单' : '新建菜单',
     content,
     size: 'md',
     actions: [
@@ -251,17 +356,23 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
         label: isEdit ? '保存' : '创建',
         className: 'btn-primary',
         onClick: async ({ close, button }) => {
+          syncEditorState();
           if (!form.reportValidity()) return false;
           const sortValue = Number(form.elements.sortOrder.value);
+          const parentValue = form.elements.parentId.value.trim();
+          const itemDepth = parentValue ? parentDepth() + 1 : 1;
+          const adminTopLevel = currentScope === 'admin' && itemDepth === 1;
+          const isGroup = Boolean(form.elements.isGroup?.checked);
           const payload = {
             scope: currentScope,
             label: form.elements.label.value.trim(),
-            icon: form.elements.icon.value || 'star',
-            path: form.elements.path.value.trim(),
-            parentId: editingParentWithChildren
-              ? item.parentId || ''
-              : form.elements.parentId.value.trim(),
-            permission: form.elements.permission.value || '',
+            icon: adminTopLevel ? '' : form.elements.icon.value || 'star',
+            path: isPluginMenu ? item?.path || '' : isGroup ? '' : form.elements.path.value.trim(),
+            parentId: parentValue,
+            permission: isPluginMenu
+              ? item?.permission || ''
+              : form.elements.permission.value || '',
+            isGroup,
             sortOrder: Number.isFinite(sortValue) ? sortValue : 10,
             visible: form.elements.visible.checked,
             authRequired:
@@ -300,17 +411,29 @@ function menuRowsHtml(scope, items, canCreate, canEdit, canDelete) {
       </tr>
     `;
   }
+  const maxDepth = maxDepthFor(scope);
+  const sourceBadge = (item) =>
+    item.source === 'plugin' ? ' <span class="plugin-menu-badge">插件</span>' : '';
   const rows = [];
-  for (const item of items) {
-    const isGroup = (item.children || []).length > 0;
+
+  const renderItem = (item, depth, parentLabel = '') => {
+    const levelLabel = depth === 1 ? '一级' : depth === 2 ? '二级' : '三级';
+    const children = item.children || [];
+    const isGroup = Boolean(item.isGroup);
+    const showIcon = !(scope === 'admin' && depth === 1);
+    const canAddChild =
+      canCreate && isGroup && depth < maxDepth && !(item.source === 'plugin' && item.pluginId);
     rows.push(`
-      <tr class="menu-row menu-row-level-1" data-menu-id="${ui.escapeHtml(item.id)}">
+      <tr class="menu-row menu-row-level-${depth}" data-menu-id="${ui.escapeHtml(item.id)}">
         <td data-label="菜单">
-          <div class="menu-name-cell">
-            <span class="menu-icon-badge">${icon(item.icon)}</span>
+          <div class="menu-name-cell${depth > 1 ? ' menu-name-child' : ''}" style="--menu-depth:${depth}">
+            ${depth > 1 ? '<span class="menu-child-branch" aria-hidden="true">↳</span>' : ''}
+            ${showIcon ? `<span class="menu-icon-badge${depth > 1 ? ' sm' : ''}">${icon(item.icon)}</span>` : ''}
             <div>
-              <strong>${ui.escapeHtml(item.label)}</strong>
-              <small>${isGroup ? `一级分组 · ${item.children.length} 个二级菜单` : '一级菜单'}${
+              <strong>${ui.escapeHtml(item.label)}${sourceBadge(item)}</strong>
+              <small>${levelLabel}${isGroup ? '分组' : '菜单'}${
+                isGroup && children.length ? ` · ${children.length} 个子菜单` : ''
+              }${parentLabel ? ` · 隶属于 ${ui.escapeHtml(parentLabel)}` : ''}${
                 item.authRequired && scope === 'site' ? ' · 仅登录可见' : ''
               }</small>
             </div>
@@ -322,7 +445,7 @@ function menuRowsHtml(scope, items, canCreate, canEdit, canDelete) {
         <td data-label="显示">${statusPill(item.visible)}</td>
         <td data-label="操作" class="table-actions">
           ${
-            canCreate
+            canAddChild
               ? `<button class="btn btn-ghost btn-sm" data-action="add-child" data-id="${ui.escapeHtml(
                   item.id
                 )}" data-scope="${scope}">${icon('plus')}子菜单</button>`
@@ -341,7 +464,7 @@ function menuRowsHtml(scope, items, canCreate, canEdit, canDelete) {
               : ''
           }
           ${
-            canDelete
+            canDelete && item.source !== 'plugin'
               ? `<button class="btn btn-ghost btn-sm danger-text" data-action="delete-menu" data-id="${ui.escapeHtml(
                   item.id
                 )}" data-scope="${scope}">${icon('trash')}删除</button>`
@@ -350,48 +473,12 @@ function menuRowsHtml(scope, items, canCreate, canEdit, canDelete) {
         </td>
       </tr>
     `);
-    for (const child of item.children || []) {
-      rows.push(`
-        <tr class="menu-row menu-row-level-2" data-menu-id="${ui.escapeHtml(child.id)}">
-          <td data-label="菜单">
-            <div class="menu-name-cell menu-name-child">
-              <span class="menu-child-branch" aria-hidden="true">↳</span>
-              <span class="menu-icon-badge sm">${icon(child.icon)}</span>
-              <div>
-                <strong>${ui.escapeHtml(child.label)}</strong>
-                <small>二级菜单 · 隶属于 ${ui.escapeHtml(item.label)}</small>
-              </div>
-            </div>
-          </td>
-          <td data-label="路径">${pathCell(child)}</td>
-          <td data-label="权限">${permissionText(child.permission, scope)}</td>
-          <td data-label="排序"><span class="menu-sort-value">${child.sortOrder}</span></td>
-          <td data-label="显示">${statusPill(child.visible)}</td>
-          <td data-label="操作" class="table-actions">
-            ${
-              canEdit
-                ? `<button class="btn btn-ghost btn-sm" data-action="edit-menu" data-id="${ui.escapeHtml(
-                    child.id
-                  )}" data-scope="${scope}">${icon('edit')}编辑</button>
-                   <button class="btn btn-ghost btn-sm" data-action="toggle-menu" data-id="${ui.escapeHtml(
-                     child.id
-                   )}" data-scope="${scope}">${icon(child.visible ? 'eyeOff' : 'eye')}${
-                     child.visible ? '隐藏' : '显示'
-                   }</button>`
-                : ''
-            }
-            ${
-              canDelete
-                ? `<button class="btn btn-ghost btn-sm danger-text" data-action="delete-menu" data-id="${ui.escapeHtml(
-                    child.id
-                  )}" data-scope="${scope}">${icon('trash')}删除</button>`
-                : ''
-            }
-          </td>
-        </tr>
-      `);
+    for (const child of children) {
+      renderItem(child, depth + 1, item.label);
     }
-  }
+  };
+
+  for (const item of items) renderItem(item, 1);
   return rows.join('');
 }
 
@@ -415,7 +502,16 @@ export async function renderMenus(main, ctx) {
     .map((scope) => {
       const meta = SCOPE_META[scope];
       const items = stateMenus[scope] || [];
-      const totalChildren = items.reduce((sum, item) => sum + (item.children || []).length, 0);
+      let countL2 = 0;
+      let countL3 = 0;
+      const countRows = (list, depth) => {
+        for (const item of list || []) {
+          if (depth === 2) countL2 += 1;
+          if (depth === 3) countL3 += 1;
+          countRows(item.children || [], depth + 1);
+        }
+      };
+      for (const item of items) countRows(item.children || [], 2);
       return `
         <section class="menu-scope-section" data-scope-section="${scope}">
           <div class="panel-head menu-scope-head">
@@ -424,7 +520,9 @@ export async function renderMenus(main, ctx) {
               <h3>${meta.title}</h3>
               <p class="panel-lead">${meta.description}</p>
             </div>
-            <span class="type-pill muted">${items.length} 个一级 · ${totalChildren} 个二级</span>
+            <span class="type-pill muted">${items.length} 个一级 · ${countL2} 个二级${
+              scope === 'admin' ? ` · ${countL3} 个三级` : ''
+            }</span>
           </div>
           <div class="panel table-panel">
             <table class="data-table menu-table">
@@ -449,11 +547,11 @@ export async function renderMenus(main, ctx) {
     .join('');
 
   main.innerHTML = `
-    <section class="admin-page-head">
+    <section class="admin-page-head menu-page-head">
       <div>
         <p class="eyebrow">MENUS</p>
         <h2>菜单管理</h2>
-        <p>统一管理站点顶部导航与管理后台侧栏菜单，支持二级菜单与图标配置；插件自带的页面入口会自动追加显示。</p>
+        <p>统一管理站点顶部导航与管理后台侧栏菜单（含插件注册的菜单入口），支持二级菜单与图标配置；后台菜单支持三级层级；后台一级菜单作为分组无需图标。</p>
       </div>
       <div class="admin-head-actions">
         ${
