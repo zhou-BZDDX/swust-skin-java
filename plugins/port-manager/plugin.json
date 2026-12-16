@@ -10,7 +10,7 @@
   "adminNav": [
     {
       "title": "端口管理",
-      "category": "服务器管理",
+      "category": "工作台",
       "icon": "server",
       "order": 20
     }

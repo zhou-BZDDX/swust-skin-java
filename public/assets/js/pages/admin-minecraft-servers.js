@@ -166,7 +166,7 @@ function renderList(main, ctx, servers, totals) {
     <div class="panel table-panel">
       ${
         servers.length
-          ? `<table class="data-table mc-server-table">
+          ? `<table class="data-table mc-server-table" data-table-key="admin-mc-servers">
               <thead><tr><th>服务器</th><th>服务器 ID</th><th>地址</th><th>状态</th><th>公开</th><th>端 / 版本</th><th>最后心跳/探测</th><th>操作</th></tr></thead>
               <tbody>
                 ${visibleServers
@@ -387,7 +387,7 @@ function renderDetail(main, ctx, servers, players, serverId) {
       <div class="panel-head"><div><p class="eyebrow">PLAYTIME</p><h3>玩家在线时长</h3></div></div>
       ${
         rows.length
-          ? `<div class="table-panel"><table class="data-table mc-player-table">
+          ? `<div class="table-panel"><table class="data-table mc-player-table" data-table-key="admin-mc-players">
               <thead><tr><th>玩家</th><th>站点角色</th><th>总在线</th><th>活跃</th><th>挂机</th><th>最后在线</th></tr></thead>
               <tbody>
                 ${visibleRows

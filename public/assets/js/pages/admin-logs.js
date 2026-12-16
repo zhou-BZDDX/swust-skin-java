@@ -241,7 +241,7 @@ export async function renderLogs(main, ctx) {
     const start = (archivePage - 1) * archivePageSize;
     const visibleRows = rows.slice(start, start + archivePageSize);
     archiveHost.innerHTML = rows.length
-      ? `<table class="data-table log-archive-table">
+      ? `<table class="data-table log-archive-table" data-table-key="admin-log-archives">
           <thead><tr><th>文件</th><th>类型</th><th>大小</th><th>更新时间</th><th>操作</th></tr></thead>
           <tbody>${visibleRows.join('')}</tbody>
         </table>`

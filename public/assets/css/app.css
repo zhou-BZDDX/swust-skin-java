@@ -9094,3 +9094,144 @@ body.is-admin .site-main {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- 表格列宽手动调整 ---------- */
+:where(table.table-resizable) > thead > tr > th {
+  position: relative;
+}
+
+.table-col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 3;
+  width: 9px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.table-col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 20%;
+  bottom: 20%;
+  right: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  opacity: 0;
+  transition: background 0.12s ease, opacity 0.12s ease;
+}
+
+.table-col-resizer:hover::after,
+.table-col-resizer:focus-visible::after {
+  background: var(--navy-soft, #35597a);
+  opacity: 0.85;
+}
+
+.table-col-resizer:focus-visible {
+  outline: none;
+}
+
+.table-col-resizer:focus-visible::after {
+  width: 3px;
+  opacity: 1;
+}
+
+.table-resize-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.table-resizable.has-col-widths {
+  table-layout: fixed;
+  width: auto;
+  min-width: 0;
+}
+
+.table-resizable.has-col-widths > thead > tr > th,
+.table-resizable.has-col-widths > tbody > tr > td {
+  overflow: hidden;
+}
+
+.table-resizable.has-col-widths > tbody > tr > td.table-actions {
+  overflow: visible;
+}
+
+body.col-resizing,
+body.col-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+@media (max-width: 820px) {
+  .table-col-resizer {
+    display: none !important;
+  }
+
+  .table-resizable.has-col-widths {
+    table-layout: auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  /* 文件管理表格在窄屏保持表格布局并横向滚动，避免套用通用卡片模式后错位。 */
+  .mcp-file-table {
+    display: table !important;
+    width: 100% !important;
+    min-width: 760px;
+    table-layout: auto !important;
+  }
+
+  .mcp-file-table thead {
+    display: table-header-group !important;
+  }
+
+  .mcp-file-table tbody {
+    display: table-row-group !important;
+  }
+
+  .mcp-file-table tr {
+    display: table-row !important;
+    padding: 0 !important;
+    border-bottom: 0;
+  }
+
+  .mcp-file-table th,
+  .mcp-file-table td {
+    display: table-cell !important;
+    width: auto !important;
+    padding: 8px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .mcp-file-table th {
+    padding: 6px 10px;
+    text-align: left;
+  }
+
+  .mcp-file-table td::before {
+    content: none !important;
+  }
+
+  .mcp-file-table .mcp-check-col {
+    width: 33px !important;
+    padding-right: 0;
+  }
+
+  .mcp-file-table th.table-actions-col,
+  .mcp-file-table td.table-actions {
+    text-align: right;
+  }
+
+  .mcp-file-table td.table-actions {
+    white-space: nowrap;
+  }
+
+  .mcp-file-table .table-actions .btn {
+    margin-left: 3px;
+  }
+}

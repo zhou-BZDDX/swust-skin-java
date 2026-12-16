@@ -544,7 +544,7 @@ async function renderPlayers(main, ctx) {
       const data = await api.get('/admin/players', { q: state.q, page: state.page, perPage: state.pageSize });
       rows = data.items;
       tableHost.innerHTML = `
-        <table class="data-table player-table">
+        <table class="data-table player-table" data-table-key="admin-players">
           <thead><tr><th>角色</th><th>所属社员</th><th>模型</th><th>外观</th><th>创建时间</th><th class="table-actions-col">操作</th></tr></thead>
           <tbody>
             ${data.items
@@ -763,7 +763,7 @@ async function renderTextures(main, ctx) {
       });
       rows = data.items;
       tableHost.innerHTML = `
-        <table class="data-table texture-table">
+        <table class="data-table texture-table" data-table-key="admin-textures">
           <thead><tr><th>材质</th><th>类型</th><th>上传者</th><th>状态</th><th>下载</th><th>上传时间</th><th class="table-actions-col">操作</th></tr></thead>
           <tbody>
             ${data.items
@@ -1011,7 +1011,7 @@ async function renderPlugins(main, ctx) {
       : `共 ${items.length} 个插件`;
     listHost.innerHTML = `${
       visible.length
-        ? `<table class="data-table plugin-table">
+        ? `<table class="data-table plugin-table" data-table-key="admin-plugins">
             <thead><tr><th>插件</th><th>状态</th><th>信息</th><th class="table-actions-col">操作</th></tr></thead>
             <tbody>${visible.map(rowHtml).join('')}</tbody>
           </table>`

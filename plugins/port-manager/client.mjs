@@ -155,7 +155,7 @@ export async function mount(root, ctx) {
           <div data-pm-body class="pm-table-wrap">
             ${
               items.length
-                ? `<table class="data-table pm-table">
+                ? `<table class="data-table pm-table" data-table-key="pm-ports">
                     <thead>
                       <tr>
                         <th>端口</th>

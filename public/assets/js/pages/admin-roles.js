@@ -86,7 +86,7 @@ export async function renderRoles(main, ctx) {
       });
       rows = data.items;
       tableHost.innerHTML = `
-        <table class="data-table role-table">
+        <table class="data-table role-table" data-table-key="admin-roles">
           <thead><tr><th>角色</th><th>部门</th><th>等级</th><th>权限</th><th>用户</th><th>状态</th><th class="table-actions-col">操作</th></tr></thead>
           <tbody>
             ${data.items
@@ -329,7 +329,7 @@ export async function renderRoles(main, ctx) {
     const listHost = content.querySelector('[data-dept-list]');
     const renderList = () => {
       listHost.innerHTML = departments.length
-        ? `<table class="data-table">
+        ? `<table class="data-table" data-table-key="admin-role-departments">
             <thead><tr><th>部门</th><th>说明</th><th>类型</th><th class="table-actions-col">操作</th></tr></thead>
             <tbody>
               ${departments

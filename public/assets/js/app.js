@@ -1,5 +1,6 @@
 import { api, setCsrf } from './api.js';
 import { initCustomSelects } from './custom-select.js';
+import { initTableResize } from './table-resize.js';
 import { icon } from './icons.js';
 import { drawCapePreview, drawSkinCard, placeholderSkinCanvas } from './skin2d.js';
 import * as ui from './ui.js';
@@ -775,4 +776,5 @@ async function bootstrap() {
 }
 
 initCustomSelects();
+initTableResize();
 bootstrap();
