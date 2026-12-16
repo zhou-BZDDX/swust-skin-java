@@ -580,6 +580,104 @@
   background: rgba(255, 255, 255, 0.07);
 }
 
+.mcp-terminal-card > header {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.mcp-terminal-card > header > .mcp-console-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.mcp-log-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.mcp-log-filters button {
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 7px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.48);
+  font: inherit;
+  font-size: 9px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.mcp-log-filters button:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.mcp-log-filters button.is-active {
+  color: #dbeeff;
+  background: rgba(122, 170, 255, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(143, 188, 255, 0.22);
+}
+
+.mcp-log-filters button[data-log-level="warn"].is-active {
+  color: #f5d38a;
+  background: rgba(240, 195, 109, 0.15);
+  box-shadow: inset 0 0 0 1px rgba(240, 195, 109, 0.22);
+}
+
+.mcp-log-filters button[data-log-level="error"].is-active {
+  color: #ffb0b0;
+  background: rgba(255, 110, 110, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(255, 110, 110, 0.26);
+}
+
+.mcp-log-filters button[data-log-level="debug"].is-active {
+  color: #b9d1e4;
+  background: rgba(150, 180, 210, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(150, 180, 210, 0.2);
+}
+
+.mcp-log-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.32);
+}
+
+.mcp-log-search .icon {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+}
+
+.mcp-log-search input {
+  width: 96px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #dbe8f4;
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+}
+
+.mcp-log-search input::placeholder {
+  color: rgba(255, 255, 255, 0.3);
+}
+
 .mcp-terminal {
   /* 跟随视口高度，但设置上限；日志再多也只在这里滚动，不撑长页面。 */
   height: clamp(320px, calc(100vh - 560px), 640px);
@@ -615,8 +713,32 @@
   word-break: break-word;
 }
 
+.mcp-log-line[hidden] {
+  display: none;
+}
+
 .mcp-log-line.is-system .mcp-log-text {
   color: var(--gold);
+}
+
+.mcp-log-line.is-warn .mcp-log-text {
+  color: #f0c36d;
+}
+
+.mcp-log-line.is-warn {
+  background: rgba(240, 195, 109, 0.055);
+}
+
+.mcp-log-line.is-error .mcp-log-text {
+  color: #ff8a8a;
+}
+
+.mcp-log-line.is-error {
+  background: rgba(255, 110, 110, 0.085);
+}
+
+.mcp-log-line.is-debug .mcp-log-text {
+  color: #7c94a9;
 }
 
 .mcp-log-time {
@@ -626,6 +748,16 @@
 
 .mcp-log-text {
   min-width: 0;
+}
+
+.mcp-log-filter-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  color: rgba(255, 255, 255, 0.28);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
 }
 
 .mcp-console-empty {
@@ -3024,6 +3156,15 @@
 
   .mcp-terminal {
     min-height: 320px;
+  }
+
+  .mcp-terminal-card > header > .mcp-console-head-actions {
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
+  .mcp-log-search input {
+    width: 76px;
   }
 
   .mcp-player-panel {
