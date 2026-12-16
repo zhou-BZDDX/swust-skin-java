@@ -7,10 +7,13 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -395,7 +398,7 @@ final class ProcessManager {
         List<String> command = new ArrayList<>();
         command.add(dockerBinary());
         command.add("run");
-        // 分离模式保持容器 stdin 打开，控制台通过可重连的 docker attach 接管；
+        // 分离模式保持容器 stdin 打开，控制台输入由常驻 FIFO 保持单元独占，面板只跟随日志流。
         // 面板重启不会再把容器 stdin 一起关闭。
         command.add("-d");
         command.add("--rm");
@@ -509,22 +512,53 @@ final class ProcessManager {
     }
 
     /**
-     * Rootless Docker 的 docker run -d 客户端退出后会关闭容器 stdin；
-     * 用用户级 systemd 服务长期持有一个 attach 客户端，避免 Minecraft 因控制台 EOF 退出，
-     * 同时让面板重启后仍可重新接入控制台。
+     * Rootless Docker 的容器 stdin 必须由一个常驻 attach 客户端独占，否则面板自身 attach 断开时
+     * Podman 会把容器 stdin 一起关闭，Paper 控制台线程随即退出。这里用用户级 systemd 服务持有
+     * 唯一 attach 客户端，并把该客户端 stdin 接到一个 FIFO；面板只通过 FIFO 写命令。
      */
-    private void ensureStdinHolder(String name) {
+    private static String shortContainerId(String containerId) {
+        String value = containerId == null ? "" : containerId.trim();
+        return value.length() > 12 ? value.substring(0, 12) : value;
+    }
+
+    private static String stdinHolderUnit(String name, String containerId) {
+        String shortId = shortContainerId(containerId);
+        return "mc-stdin-user-" + name + (shortId.isEmpty() ? "" : "-" + shortId);
+    }
+
+    private static Path containerCommandFifo(String name, String containerId) {
+        String runtimeDir = System.getenv("XDG_RUNTIME_DIR");
+        Path dir = runtimeDir == null || runtimeDir.isBlank()
+                ? Path.of(System.getProperty("java.io.tmpdir", "/tmp"))
+                : Path.of(runtimeDir);
+        String shortId = shortContainerId(containerId);
+        return dir.resolve("swust-mc-cmd-" + name + (shortId.isEmpty() ? "" : "-" + shortId) + ".fifo");
+    }
+
+    private void ensureStdinHolder(String name, String containerId) {
         if (!ROOTLESS_DOCKER) return;
-        String unit = "mc-stdin-user-" + name;
+        if (containerId == null || containerId.isBlank()) {
+            containerId = dockerOutput("inspect", "--format", "{{.Id}}", name).trim();
+        }
+        String unit = stdinHolderUnit(name, containerId);
+        Path fifo = containerCommandFifo(name, containerId);
         try {
             Process active = new ProcessBuilder("systemctl", "--user", "is-active", "--quiet", unit)
                     .redirectErrorStream(true)
                     .start();
-            if (active.waitFor(3, TimeUnit.SECONDS) && active.exitValue() == 0) return;
+            if (active.waitFor(3, TimeUnit.SECONDS) && active.exitValue() == 0) {
+                if (Files.exists(fifo)) return;
+                // 旧版保持进程没有 FIFO，停掉后按新方式重建。
+                new ProcessBuilder("systemctl", "--user", "stop", unit).redirectErrorStream(true).start()
+                        .waitFor(3, TimeUnit.SECONDS);
+                new ProcessBuilder("systemctl", "--user", "reset-failed", unit).redirectErrorStream(true).start()
+                        .waitFor(3, TimeUnit.SECONDS);
+            }
         } catch (Exception ignored) {
         }
         String docker = dockerBinary();
-        String shell = "exec tail -f /dev/null | " + docker + " attach --sig-proxy=false " + name + " >/dev/null 2>&1";
+        String shell = "rm -f " + fifo + "; mkfifo -m 600 " + fifo
+                + "; exec " + docker + " attach --sig-proxy=false " + name + " 0<>" + fifo + " >/dev/null 2>&1";
         List<String> command = new ArrayList<>();
         command.add("/usr/bin/systemd-run");
         command.add("--user");
@@ -532,7 +566,7 @@ final class ProcessManager {
         command.add("--collect");
         String host = System.getenv("DOCKER_HOST");
         if (host != null && !host.isBlank()) command.add("--setenv=DOCKER_HOST=" + host);
-        command.add("/bin/sh");
+        command.add("/bin/bash");
         command.add("-c");
         command.add(shell);
         try {
@@ -540,9 +574,30 @@ final class ProcessManager {
             String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
             if (!process.waitFor(5, TimeUnit.SECONDS) || process.exitValue() != 0) {
                 context.warn("创建 Rootless 控制台保持进程失败：" + (output.isEmpty() ? "超时" : output));
+                return;
+            }
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (!Files.exists(fifo) && System.nanoTime() < deadline) {
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             }
         } catch (Exception e) {
             context.warn("创建 Rootless 控制台保持进程失败：" + e.getMessage());
+        }
+    }
+
+    private void writeContainerCommand(String name, String containerId, String command) throws IOException {
+        Path fifo = containerCommandFifo(name, containerId);
+        if (!Files.exists(fifo)) throw new IOException("控制台尚未就绪");
+        byte[] payload = (command + "\n").getBytes(StandardCharsets.UTF_8);
+        try (FileChannel channel = FileChannel.open(fifo,
+                StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            ByteBuffer buffer = ByteBuffer.wrap(payload);
+            while (buffer.hasRemaining()) channel.write(buffer);
         }
     }
 
@@ -559,7 +614,8 @@ final class ProcessManager {
     }
 
     private Runtime adopt(InstanceStore.Instance instance, String name) throws IOException {
-        ensureStdinHolder(name);
+        String containerId = dockerOutput("inspect", "--format", "{{.Id}}", name).trim();
+        ensureStdinHolder(name, containerId);
         long startedAt = System.currentTimeMillis();
         String started = dockerOutput("inspect", "--format", "{{.State.StartedAt}}", name);
         if (!started.isBlank()) {
@@ -568,14 +624,11 @@ final class ProcessManager {
             } catch (Exception ignored) {
             }
         }
-        Process attach = new ProcessBuilder(dockerBinary(), "attach", "--sig-proxy=false", name)
+        // 只跟随日志，不 attach，避免面板断开/重启时影响容器 stdin。
+        Process logStream = new ProcessBuilder(dockerBinary(), "logs", "--follow", "--tail", "200", name)
                 .redirectErrorStream(true)
                 .start();
-        Runtime runtime = new Runtime(instance, attach, name, true, startedAt);
-        String history = dockerOutput("logs", "--tail", "200", name);
-        if (!history.isBlank()) {
-            for (String line : history.split("\\R")) runtime.append(line, false);
-        }
+        Runtime runtime = new Runtime(instance, logStream, name, containerId, true, startedAt);
         runtime.loadPlayerHistory();
         runtime.begin();
         // 面板重启接管运行中的服务器时，日志可能已经轮转，主动查询一次当前在线名单。
@@ -861,6 +914,7 @@ final class ProcessManager {
     private final class Runtime {
         final InstanceStore.Instance instance;
         final String containerName;
+        final String containerId;
         final boolean adopted;
         final long startedAt;
         final Deque<Map<String, Object>> lines = new ArrayDeque<>();
@@ -881,21 +935,24 @@ final class ProcessManager {
         volatile boolean dockerSampling;
 
         Runtime(InstanceStore.Instance instance, Process process) {
-            this(instance, process, null, false, System.currentTimeMillis());
+            this(instance, process, null, null, false, System.currentTimeMillis());
         }
 
-        Runtime(InstanceStore.Instance instance, Process process, String containerName,
+        Runtime(InstanceStore.Instance instance, Process process, String containerName, String containerId,
                 boolean adopted, long startedAt) {
             this.instance = instance;
             this.process = process;
             this.containerName = containerName;
+            this.containerId = containerId;
             this.adopted = adopted;
             this.startedAt = startedAt;
         }
 
         void begin() {
             if (!begun.compareAndSet(false, true)) return;
-            stdin = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
+            if (containerName == null) {
+                stdin = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
+            }
             Thread.ofVirtual().name("mc-console-" + instance.id()).start(this::readLoop);
             if (containerName != null) {
                 Thread.ofVirtual().name("mc-container-watch-" + instance.id()).start(() -> {
@@ -1026,6 +1083,11 @@ final class ProcessManager {
 
         void command(String command) {
             try {
+                if (containerName != null) {
+                    ensureStdinHolder(containerName, containerId);
+                    writeContainerCommand(containerName, containerId, command);
+                    return;
+                }
                 if (stdin == null) throw new IOException("控制台尚未就绪");
                 stdin.write(command);
                 stdin.newLine();
