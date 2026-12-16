@@ -58,6 +58,12 @@ final class MaterialItemService {
         return itemVersions(requireItem(material.id(), itemId));
     }
 
+    /** 公开分享端点使用：不做可见性校验（分享 token 已校验），返回子物料详情与当前版本。 */
+    Map<String, Object> detailAsAny(String materialId, String itemId) {
+        Material material = materialService.requireAny(materialId);
+        return itemDetail(requireItem(material.id(), itemId));
+    }
+
     private Map<String, Object> itemDetail(MaterialItem item) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("item", itemView(item));
@@ -163,6 +169,7 @@ final class MaterialItemService {
                 store.deleteItemVersion(version.id());
                 deleteStored(version);
             }
+            store.deleteSharesByItem(item.id());
             store.deleteItem(item.id());
             Material current = material;
             if (item.id().equals(current.previewItemId())) {

@@ -137,6 +137,7 @@ final class MaterialStore implements AutoCloseable {
                     CREATE TABLE IF NOT EXISTS material_shares (
                       token TEXT PRIMARY KEY,
                       material_id TEXT NOT NULL,
+                      item_id TEXT,
                       created_by_id TEXT,
                       created_by_name TEXT,
                       note TEXT,
@@ -145,6 +146,7 @@ final class MaterialStore implements AutoCloseable {
                     )
                     """);
             migrateCategoryVisibility(statement);
+            migrateShareItemId(statement);
             statement.execute("CREATE INDEX IF NOT EXISTS idx_mv_material ON material_versions(material_id)");
             statement.execute("CREATE INDEX IF NOT EXISTS idx_mi_material ON material_items(material_id)");
             statement.execute("CREATE INDEX IF NOT EXISTS idx_miv_item ON material_item_versions(item_id)");
@@ -169,6 +171,22 @@ final class MaterialStore implements AutoCloseable {
         }
         if (!columns.contains("dept_names")) {
             statement.execute("ALTER TABLE material_categories ADD COLUMN dept_names TEXT NOT NULL DEFAULT '[]'");
+        }
+    }
+
+    /** 旧库升级：分享记录补齐子物料字段。 */
+    private void migrateShareItemId(java.sql.Statement statement) throws SQLException {
+        boolean hasItemId = false;
+        try (ResultSet info = statement.executeQuery("PRAGMA table_info(material_shares)")) {
+            while (info.next()) {
+                if ("item_id".equals(info.getString("name"))) {
+                    hasItemId = true;
+                    break;
+                }
+            }
+        }
+        if (!hasItemId) {
+            statement.execute("ALTER TABLE material_shares ADD COLUMN item_id TEXT");
         }
     }
 
@@ -663,16 +681,17 @@ final class MaterialStore implements AutoCloseable {
     synchronized void saveShare(MaterialShare share) {
         try (PreparedStatement ps = db.prepareStatement("""
                 INSERT OR REPLACE INTO material_shares
-                (token, material_id, created_by_id, created_by_name, note, expires_at, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (token, material_id, item_id, created_by_id, created_by_name, note, expires_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """)) {
             ps.setString(1, share.token());
             ps.setString(2, share.materialId());
-            ps.setString(3, share.createdById());
-            ps.setString(4, share.createdByName());
-            ps.setString(5, share.note());
-            ps.setLong(6, share.expiresAt());
-            ps.setLong(7, share.createdAt());
+            ps.setString(3, share.itemId());
+            ps.setString(4, share.createdById());
+            ps.setString(5, share.createdByName());
+            ps.setString(6, share.note());
+            ps.setLong(7, share.expiresAt());
+            ps.setLong(8, share.createdAt());
             ps.executeUpdate();
         } catch (SQLException e) {
             throw new IllegalStateException("分享保存失败：" + e.getMessage(), e);
@@ -723,10 +742,20 @@ final class MaterialStore implements AutoCloseable {
         }
     }
 
+    synchronized void deleteSharesByItem(String itemId) {
+        try (PreparedStatement ps = db.prepareStatement("DELETE FROM material_shares WHERE item_id = ?")) {
+            ps.setString(1, itemId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new IllegalStateException("删除分享失败：" + e.getMessage(), e);
+        }
+    }
+
     private static MaterialShare shareFromRow(ResultSet rs) throws SQLException {
         return new MaterialShare(
                 rs.getString("token"),
                 rs.getString("material_id"),
+                rs.getString("item_id"),
                 rs.getString("created_by_id"),
                 rs.getString("created_by_name"),
                 rs.getString("note"),

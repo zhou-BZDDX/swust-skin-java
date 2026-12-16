@@ -495,7 +495,6 @@ public final class MaterialPlugin implements SkinPlugin {
                 String token = issuePreviewTicket(file);
                 String publicFile = base + "/api/plugins/material/preview-public?token=" + enc(token);
                 String encoded = enc(publicFile);
-                map.put("viewerUrl", OFFICE_VIEWER_BASE + "view.aspx?src=" + encoded);
                 map.put("embedUrl", OFFICE_VIEWER_BASE + "embed.aspx?src=" + encoded);
             }
         }
@@ -655,8 +654,10 @@ public final class MaterialPlugin implements SkinPlugin {
         String materialId = optStr(body.get("materialId"));
         if (materialId == null) materialId = request.query("materialId");
         if (materialId == null || materialId.isBlank()) throw new IllegalArgumentException("缺少物料 id");
+        String itemId = optStr(body.get("itemId"));
+        if (itemId == null) itemId = request.query("itemId");
         Integer hours = intOrNull(body.get("expiresInHours"));
-        return materialService.createShare(actor, materialId.trim(), hours, optStr(body.get("note")), admin);
+        return materialService.createShare(actor, materialId.trim(), itemId, hours, optStr(body.get("note")), admin);
     }
 
     private Object revokeShare(PluginRequest request, boolean admin) {
@@ -673,17 +674,36 @@ public final class MaterialPlugin implements SkinPlugin {
         String token = requireParam(request, "token");
         MaterialShare share = materialService.resolveValidShare(token);
         Material material = materialService.requireAny(share.materialId());
-        if (!material.mainFilePresent()) throw new NotFoundException("该物料无法在线分享");
-        MaterialVersion version = materialService.resolveMainVersion(material, null);
-        MaterialService.ResolvedFile file = materialService.resolveMainFile(material, null);
         String url = "/api/plugins/material/share/file?token=" + enc(token);
-        Map<String, Object> preview = previewInfo("DIRECT", material.type(), material.ext(), file,
-                version.version(), url, request);
         Map<String, Object> result = new LinkedHashMap<>();
-        Map<String, Object> detail = materialService.toDetail(material);
-        result.put("material", detail.get("material"));
-        result.put("currentVersionInfo", detail.get("currentVersionInfo"));
-        result.put("preview", preview);
+        if (share.forItem()) {
+            MaterialItem item = itemService.requireAnyItem(material.id(), share.itemId());
+            Map<String, Object> detail = itemService.detailAsAny(material.id(), share.itemId());
+            MaterialService.ResolvedFile file = itemService.resolveItemFile(item, null);
+            MaterialItemVersion version = itemService.resolveVersion(item, null);
+            Map<String, Object> preview = previewInfo("DIRECT", item.type(), item.ext(), file,
+                    version.version(), url, request);
+            Map<String, Object> target = new LinkedHashMap<>();
+            target.put("id", item.id());
+            target.put("name", item.name());
+            target.put("ext", item.ext());
+            target.put("type", item.type().name());
+            target.put("typeLabel", MaterialType.labelOf(item.type()));
+            target.put("mainFilePresent", true);
+            result.put("material", target);
+            result.put("currentVersionInfo", detail.get("currentVersionInfo"));
+            result.put("preview", preview);
+        } else {
+            if (!material.mainFilePresent()) throw new NotFoundException("该物料无法在线分享");
+            MaterialVersion version = materialService.resolveMainVersion(material, null);
+            MaterialService.ResolvedFile file = materialService.resolveMainFile(material, null);
+            Map<String, Object> preview = previewInfo("DIRECT", material.type(), material.ext(), file,
+                    version.version(), url, request);
+            Map<String, Object> detail = materialService.toDetail(material);
+            result.put("material", detail.get("material"));
+            result.put("currentVersionInfo", detail.get("currentVersionInfo"));
+            result.put("preview", preview);
+        }
         result.put("downloadUrl", "/api/plugins/material/share/download?token=" + enc(token));
         result.put("token", token);
         return result;
@@ -692,6 +712,10 @@ public final class MaterialPlugin implements SkinPlugin {
     private Object shareDownload(PluginRequest request) {
         MaterialShare share = materialService.resolveValidShare(requireParam(request, "token"));
         Material material = materialService.requireAny(share.materialId());
+        if (share.forItem()) {
+            MaterialItem item = itemService.requireAnyItem(material.id(), share.itemId());
+            return serve(itemService.resolveItemFile(item, null), true, request);
+        }
         if (!material.mainFilePresent()) throw new NotFoundException("该物料没有主文件");
         return serve(materialService.resolveMainFile(material, null), true, request);
     }
@@ -699,6 +723,10 @@ public final class MaterialPlugin implements SkinPlugin {
     private Object shareFile(PluginRequest request) {
         MaterialShare share = materialService.resolveValidShare(requireParam(request, "token"));
         Material material = materialService.requireAny(share.materialId());
+        if (share.forItem()) {
+            MaterialItem item = itemService.requireAnyItem(material.id(), share.itemId());
+            return serve(itemService.resolveItemFile(item, null), false, request);
+        }
         if (!material.mainFilePresent()) throw new NotFoundException("该物料没有主文件");
         return serve(materialService.resolveMainFile(material, null), false, request);
     }

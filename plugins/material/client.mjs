@@ -72,11 +72,50 @@ const STYLE = `
 .mat-preview-box img, .mat-preview-box video { max-width: 100%; max-height: 62vh; object-fit: contain; display: block; }
 .mat-preview-box iframe { width: 100%; height: 62vh; border: 0; background: #fff; }
 .mat-preview-box audio { width: min(560px, 92%); }
+.mat-preview-view { width: 100%; height: 100%; display: flex; flex-direction: column; gap: 10px; padding: 10px; box-sizing: border-box; min-height: 0; }
+.mat-preview-main { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; width: 100%; overflow: hidden; }
+.mat-preview-main img, .mat-preview-main video { max-width: 100%; max-height: 56vh; object-fit: contain; }
+.mat-preview-main audio { width: min(560px, 92%); }
+.mat-preview-main iframe, .mat-preview-main .mat-office-frame { width: 100%; height: 56vh; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.mat-preview-main .mat-office-content { width: 100%; min-height: 0; flex: 1; }
+.mat-preview-main .mat-pdf-preview, .mat-preview-main .mat-docx-preview, .mat-preview-main .mat-pptx-preview { width: 100%; max-height: 56vh; }
+.mat-preview-main .mat-xlsx-preview { width: 100%; }
+.mat-preview-main .mat-xlsx-body { max-height: 48vh; }
+.mat-preview-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 11px; border-radius: 10px; background: var(--paper); border: 1px dashed var(--line); font-size: 11.5px; color: var(--muted); }
+.mat-preview-bar-text { min-width: 0; }
+.mat-preview-bar .mat-preview-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.mat-preview-view:fullscreen { width: 100vw; height: 100vh; background: var(--paper); padding: 12px; }
+.mat-preview-view:fullscreen .mat-preview-bar { display: none !important; }
+.mat-preview-view:fullscreen .mat-preview-main { height: calc(100vh - 24px); }
+.mat-preview-view:fullscreen .mat-preview-main img,
+.mat-preview-view:fullscreen .mat-preview-main video { max-height: calc(100vh - 24px); }
+.mat-preview-view:fullscreen .mat-preview-main iframe,
+.mat-preview-view:fullscreen .mat-preview-main .mat-office-frame { height: calc(100vh - 24px); }
+.mat-preview-view:fullscreen .mat-preview-main .mat-pdf-preview,
+.mat-preview-view:fullscreen .mat-preview-main .mat-docx-preview,
+.mat-preview-view:fullscreen .mat-preview-main .mat-pptx-preview { max-height: calc(100vh - 24px); }
+.mat-preview-view:fullscreen .mat-preview-main .mat-xlsx-body { max-height: calc(100vh - 80px); }
 .mat-office-preview { width: 100%; display: flex; flex-direction: column; gap: 10px; padding: 10px; box-sizing: border-box; }
 .mat-office-frame { width: 100%; height: 60vh; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .mat-office-content { width: 100%; min-height: 140px; display: flex; flex-direction: column; gap: 10px; }
 .mat-office-fallback { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 11px; border-radius: 10px; background: var(--paper); border: 1px dashed var(--line); font-size: 11.5px; color: var(--muted); }
 .mat-office-fallback .mat-preview-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.mat-preview-toolbar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.mat-preview-toolbar .btn { height: 28px; padding: 0 10px; font-size: 11px; display: inline-flex; align-items: center; gap: 5px; }
+.mat-preview-box:fullscreen { width: 100vw; height: 100vh; max-height: none; border-radius: 0; background: var(--paper); }
+.mat-preview-box:fullscreen img, .mat-preview-box:fullscreen video { max-height: 100vh; }
+.mat-preview-box:fullscreen iframe { height: 100vh; }
+.mat-preview-box:fullscreen .mat-office-preview { height: 100%; overflow: auto; }
+.mat-preview-box:fullscreen .mat-office-frame { height: calc(100vh - 130px); }
+.mat-preview-box:fullscreen .mat-pdf-preview,
+.mat-preview-box:fullscreen .mat-docx-preview,
+.mat-preview-box:fullscreen .mat-pptx-preview { max-height: calc(100vh - 110px); }
+.mat-preview-box:fullscreen .mat-xlsx-body { max-height: calc(100vh - 160px); }
+.mat-dialog:fullscreen { width: 100vw; height: 100vh; max-height: none; border-radius: 0; display: flex; flex-direction: column; overflow: hidden; }
+.mat-dialog:fullscreen .mat-dialog-body { flex: 1; min-height: 0; overflow: auto; }
+.mat-dialog:fullscreen [data-modal-preview] { flex: 1; min-height: 0; }
+.mat-dialog:fullscreen [data-modal-preview] iframe { height: calc(100vh - 200px); }
+.mat-dialog:fullscreen [data-modal-preview] .mat-office-frame { height: calc(100vh - 230px); }
 .mat-pdf-preview { display: flex; flex-direction: column; align-items: center; gap: 10px; max-height: 62vh; overflow: auto; padding: 10px; background: #e9eef4; border-radius: 10px; }
 .mat-pdf-preview canvas { width: 100%; max-width: 820px; height: auto; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.08); border-radius: 4px; display: block; }
 .mat-docx-preview { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 22px 26px; max-height: 62vh; overflow: auto; font-size: 13px; line-height: 1.85; color: var(--text); }
@@ -1197,7 +1236,8 @@ export async function mount(root, ctx) {
               ? `<button class="btn mat-btn-sm" data-unset-preview type="button">取消主文件</button>`
               : `<button class="btn mat-btn-sm" data-set-preview="${esc(item.id)}" type="button">设为主文件</button>`)
               + `<button class="btn mat-btn-sm" data-item-rename="${esc(item.id)}" type="button">重命名</button>
-            <button class="btn mat-btn-sm" data-item-new-version="${esc(item.id)}" type="button">新版本</button>` : ''}
+            <button class="btn mat-btn-sm" data-item-new-version="${esc(item.id)}" type="button">新版本</button>
+            <button class="btn mat-btn-sm" data-item-share="${esc(item.id)}" type="button">分享</button>` : ''}
             <button class="btn mat-btn-sm" data-item-versions="${esc(item.id)}" type="button">${expanded ? '收起版本' : '版本记录'}</button>
             ${canEdit ? `<button class="btn mat-btn-sm" data-item-delete="${esc(item.id)}" type="button">删除</button>` : ''}
           </div>
@@ -1231,7 +1271,7 @@ export async function mount(root, ctx) {
     const previewTarget = isComposite
       ? (d.items.find((it) => it.id === material.previewItemId) || d.items[0] || null)
       : null;
-    const shareRows = d.shares.map((share) => {
+    const shareRows = d.shares.filter((share) => !share.itemId).map((share) => {
       const link = `${location.origin}${location.pathname}#/plugin/material?share=${encodeURIComponent(share.token)}`;
       return `
         <div class="mat-share-row">
@@ -1312,7 +1352,7 @@ export async function mount(root, ctx) {
         ${itemRows || `<div class="mat-empty" style="padding:26px"><p>${canEdit ? '还没有子物料，点击右上角「新增子物料」添加文件。' : '还没有子物料。'}</p></div>`}
       </div>
 
-      <div class="mat-panel">
+      <div class="mat-panel" data-share-panel>
         <div class="mat-panel-head">
           <div><h2>分享外链</h2><p>${!canEdit ? '仅物料所有者可管理分享链接' : isComposite ? '组合物料没有主文件，暂不支持生成分享链接，请分享具体子物料' : '分享始终指向当前版本，可随时撤销'}</p></div>
         </div>
@@ -1494,6 +1534,11 @@ export async function mount(root, ctx) {
       }
     }));
 
+    view.querySelectorAll('[data-item-share]').forEach((btn) => btn.addEventListener('click', () => {
+      const item = d.items.find((it) => it.id === btn.dataset.itemShare);
+      if (item) openItemShareModal(material, item, mode, base);
+    }));
+
     view.querySelector('[data-create-share]')?.addEventListener('click', async () => {
       const rawHours = view.querySelector('[data-share-hours]').value;
       const note = view.querySelector('[data-share-note]').value.trim();
@@ -1523,6 +1568,80 @@ export async function mount(root, ctx) {
     }));
   }
 
+  function openItemShareModal(material, item, mode, base) {
+    openModal({
+      title: `分享外链 · ${item.name}`,
+      body: '<div data-item-share-body><div class="mat-loading">正在加载分享链接…</div></div>',
+      onMount: (overlay) => {
+        const body = overlay.querySelector('[data-item-share-body]');
+        const loadAndRender = async () => {
+          let shares = [];
+          try {
+            const data = await api.get(`${base}/shares`, { materialId: material.id });
+            shares = (data.records || []).filter((share) => (share.itemId || '') === item.id);
+          } catch (error) {
+            shares = [];
+          }
+          const rows = shares.map((share) => {
+            const link = `${location.origin}${location.pathname}#/plugin/material?share=${encodeURIComponent(share.token)}`;
+            return `<div class="mat-share-row">
+              <div>
+                <strong>${esc(share.note || '无备注')}</strong>
+                <div class="mat-note">创建人 ${esc(share.createdByName || '-')} · ${share.expiresAt ? `到期 ${fmtTime(share.expiresAt)}` : '永久有效'} ${share.expired ? '<span class="mat-chip is-danger">已过期</span>' : ''}</div>
+              </div>
+              <div class="mat-actions">
+                <button class="btn mat-btn-sm" data-item-share-copy="${esc(link)}" type="button">复制链接</button>
+                <button class="btn mat-btn-sm" data-item-share-revoke="${esc(share.token)}" type="button">撤销</button>
+              </div>
+            </div>`;
+          }).join('');
+          body.innerHTML = `
+            <div class="mat-share-form">
+              <select class="mat-select" data-item-share-hours>
+                <option value="">永久有效</option>
+                <option value="24">24 小时</option>
+                <option value="72">72 小时</option>
+                <option value="168">7 天</option>
+                <option value="720">30 天</option>
+              </select>
+              <input class="mat-input" data-item-share-note placeholder="备注（可选，最多 100 字）" />
+              <button class="btn btn-primary mat-btn-sm" data-item-share-create type="button">创建分享</button>
+            </div>
+            ${rows || '<p class="mat-note">该子物料暂无分享链接</p>'}`;
+          body.querySelector('[data-item-share-create]')?.addEventListener('click', async () => {
+            const rawHours = body.querySelector('[data-item-share-hours]').value;
+            const note = body.querySelector('[data-item-share-note]').value.trim();
+            try {
+              await api.post(`${base}/shares`, {
+                materialId: material.id,
+                itemId: item.id,
+                expiresInHours: rawHours ? Number(rawHours) : null,
+                note,
+              });
+              toast('子物料分享链接已创建', 'success');
+              await loadAndRender();
+            } catch (error) {
+              toast(error.message || '创建失败', 'error');
+            }
+          });
+          body.querySelectorAll('[data-item-share-copy]').forEach((btn) => btn.addEventListener('click', () => copyText(btn.dataset.itemShareCopy)));
+          body.querySelectorAll('[data-item-share-revoke]').forEach((btn) => btn.addEventListener('click', async () => {
+            const ok = await confirm({ title: '撤销分享', message: '撤销后该链接立即失效，确定继续？', confirmText: '撤销', danger: true });
+            if (!ok) return;
+            try {
+              await api.del(`${base}/share?materialId=${encodeURIComponent(material.id)}&shareId=${encodeURIComponent(btn.dataset.itemShareRevoke)}`);
+              toast('分享已撤销', 'success');
+              await loadAndRender();
+            } catch (error) {
+              toast(error.message || '撤销失败', 'error');
+            }
+          }));
+        };
+        loadAndRender();
+      },
+    });
+  }
+
   function mountDetailPreview() {
     const box = view.querySelector('[data-preview-box]');
     const d = state.detail;
@@ -1543,12 +1662,25 @@ export async function mount(root, ctx) {
     }
   }
 
+  async function enterFullscreenPreview(target) {
+    if (!target) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+      if (typeof target.requestFullscreen === 'function') await target.requestFullscreen();
+      else toast('当前浏览器不支持全屏显示', 'info');
+    } catch {
+      toast('无法进入全屏显示', 'error');
+    }
+  }
+
   function openPreviewModal(title, preview, download) {
     openModal({
       title,
       wide: true,
-      body: `<div class="mat-preview-box" data-modal-preview style="min-height:220px"><div class="mat-loading">正在加载预览…</div></div>
-        <div class="mat-dialog-actions">${downloadLinkHtml(download, '下载文件', 'btn')}</div>`,
+      body: `<div class="mat-preview-box" data-modal-preview style="min-height:220px"><div class="mat-loading">正在加载预览…</div></div>`,
       onMount: (overlay) => {
         renderPreviewInto(overlay.querySelector('[data-modal-preview]'), preview, download);
       },
@@ -1810,108 +1942,139 @@ export async function mount(root, ctx) {
       </section>`).join('')}${slidePaths.length > limit ? `<div class="mat-preview-loading-note">仅显示前 ${limit} 页，共 ${slidePaths.length} 页</div>` : ''}</div>`;
   }
 
-  async function renderLocalPreview(container, preview, download, localKind, extraActions = '') {
-    const url = preview.url || '';
-    container.innerHTML = `<div class="mat-office-preview">
-      <div class="mat-office-content" data-office-content><div class="mat-loading">正在本地解析预览…</div></div>
-      <div class="mat-office-fallback">
-        <span>本地解析预览；如显示不完整可使用在线工具或下载原文件</span>
-        <div class="mat-preview-actions">
-          ${preview.viewerUrl ? `<a class="btn mat-btn-sm" href="${esc(preview.viewerUrl)}" target="_blank" rel="noopener">${icon('external')}在线工具打开</a>` : ''}
-          ${extraActions}
-          ${downloadLinkHtml(download, '下载文件', 'btn mat-btn-sm', 'download', preview.filename || '')}
-        </div>
+  function previewFullscreenButton() {
+    return `<button class="btn mat-btn-sm" data-preview-fullscreen type="button">${icon('eye')}全屏展示</button>`;
+  }
+
+  function previewDownloadLink(download, preview) {
+    return downloadLinkHtml(download, '下载文件', 'btn mat-btn-sm', 'download', preview?.filename || '');
+  }
+
+  function previewShellHtml(contentHtml, statusText, actionsHtml) {
+    return `<div class="mat-preview-view">
+      <div class="mat-preview-main" data-preview-main>${contentHtml}</div>
+      <div class="mat-preview-bar">
+        <span class="mat-preview-bar-text">${esc(statusText)}</span>
+        <div class="mat-preview-actions">${actionsHtml}</div>
       </div>
     </div>`;
-    const content = container.querySelector('[data-office-content]');
+  }
+
+  function bindPreviewShellActions(container, toggleHandler) {
+    container.querySelector('[data-preview-fullscreen]')?.addEventListener('click', () => {
+      enterFullscreenPreview(container.querySelector('.mat-preview-view'));
+    });
+    container.querySelector('[data-preview-toggle]')?.addEventListener('click', () => {
+      if (toggleHandler) toggleHandler();
+    });
+  }
+
+  async function fillLocalPreviewContent(main, url, localKind) {
     const renderer = localKind === 'pdf' ? renderPdfPreview
       : localKind === 'docx' ? renderDocxPreview
         : localKind === 'xlsx' ? renderXlsxPreview
           : localKind === 'pptx' ? renderPptxPreview : null;
     if (!renderer) {
-      content.innerHTML = '<div class="mat-preview-empty"><span>该格式暂不支持本地解析预览</span></div>';
+      main.innerHTML = '<div class="mat-preview-empty"><span>该格式暂不支持本地解析预览</span></div>';
       return;
     }
+    main.innerHTML = '<div class="mat-loading">正在本地解析预览…</div>';
     try {
-      await renderer(content, url);
+      await renderer(main, url);
     } catch (error) {
-      content.innerHTML = `<div class="mat-preview-empty"><span>${esc(error.message || '文件解析失败')}</span></div>`;
+      main.innerHTML = `<div class="mat-preview-empty"><span>${esc(error.message || '文件解析失败')}</span></div>`;
     }
   }
 
-  async function renderPreviewInto(container, preview, download) {
+  async function renderPreviewInto(container, preview, download, forcedMode) {
     if (!container) return;
     resetPreviewUrls(container);
-    if (!preview || preview.mode === 'NONE' || !preview.kind) {
-      container.innerHTML = `<div class="mat-preview-empty"><span>${esc(preview?.message || '该格式暂不支持在线预览，请下载后查看')}</span><div class="mat-preview-actions">${downloadLinkHtml(download, '下载文件', 'btn mat-btn-sm', 'download', preview?.filename || '')}</div></div>`;
+    if (!preview) {
+      container.innerHTML = '<div class="mat-preview-empty"><span>无法预览</span></div>';
       return;
     }
     const url = preview.url || '';
     const name = preview.filename || preview.ext || '文件';
-    const ext = String(preview.ext || '').toLowerCase();
-    const fileDownload = (label, cls = 'btn mat-btn-sm', withIcon = 'download') =>
-      downloadLinkHtml(download, label, cls, withIcon, preview.filename || '');
-    if (preview.kind === 'image') {
-      container.innerHTML = `<img src="${url}" alt="${esc(name)}" />`;
+    if (preview.mode === 'NONE' || !preview.kind) {
+      container.innerHTML = previewShellHtml(
+        `<div class="mat-preview-empty"><span>${esc(preview.message || '该格式暂不支持在线预览，请下载后查看')}</span></div>`,
+        '该文件暂不支持在线预览',
+        previewDownloadLink(download, preview),
+      );
       return;
     }
-    if (preview.kind === 'video') {
-      container.innerHTML = `<video src="${url}" controls preload="metadata"></video>`;
-      return;
-    }
-    if (preview.kind === 'audio') {
-      container.innerHTML = `<audio src="${url}" controls preload="metadata"></audio>`;
+    if (preview.kind === 'image' || preview.kind === 'video' || preview.kind === 'audio') {
+      const media = preview.kind === 'image' ? `<img src="${url}" alt="${esc(name)}" />`
+        : preview.kind === 'video' ? `<video src="${url}" controls preload="metadata"></video>`
+          : `<audio src="${url}" controls preload="metadata"></audio>`;
+      const status = preview.kind === 'image' ? '图片预览' : preview.kind === 'video' ? '视频预览' : '音频预览';
+      container.innerHTML = previewShellHtml(media, status, `${previewFullscreenButton()}${previewDownloadLink(download, preview)}`);
+      bindPreviewShellActions(container);
       return;
     }
     if (preview.kind === 'office' || preview.kind === 'pdf') {
       const localKind = localPreviewKind(preview);
-      const embed = preview.embedUrl || '';
-      const viewer = preview.viewerUrl || '';
-      const preferLocal = isLocalPreviewHost() || (!embed && !viewer);
-      if (preferLocal && localKind) {
-        const extra = preview.kind === 'pdf'
-          ? `<a class="btn mat-btn-sm" href="${url}" target="_blank" rel="noopener">${icon('external')}浏览器打开</a>` : '';
-        await renderLocalPreview(container, preview, download, localKind, extra);
+      const hasEmbed = Boolean(preview.embedUrl);
+      const hasLocal = Boolean(localKind);
+      let mode = forcedMode;
+      if (mode !== 'online' && mode !== 'local') {
+        if (!isLocalPreviewHost() && hasEmbed) mode = 'online';
+        else if (hasLocal) mode = 'local';
+        else mode = hasEmbed ? 'online' : 'none';
+      }
+      if (mode === 'online' && !hasEmbed) mode = hasLocal ? 'local' : 'none';
+      if (mode === 'local' && !hasLocal) mode = hasEmbed ? 'online' : 'none';
+      if (mode === 'none') {
+        container.innerHTML = previewShellHtml(
+          `<div class="mat-preview-empty"><span>该格式暂不支持在线预览，请下载后查看</span></div>`,
+          '暂不支持预览',
+          previewDownloadLink(download, preview),
+        );
         return;
       }
-      if (!embed && !viewer) {
-        container.innerHTML = `<div class="mat-preview-empty"><span>无法生成在线预览地址，请下载后查看</span><div class="mat-preview-actions">${fileDownload('下载文件')}</div></div>`;
-        return;
-      }
-      const localButton = localKind
-        ? `<button class="btn mat-btn-sm" data-local-preview type="button">本地解析预览</button>` : '';
-      const extra = preview.kind === 'pdf'
+      const toggleButton = mode === 'online' && hasLocal
+        ? `<button class="btn mat-btn-sm" data-preview-toggle type="button">本地解析预览</button>`
+        : mode === 'local' && hasEmbed
+          ? `<button class="btn mat-btn-sm" data-preview-toggle type="button">切回在线预览</button>`
+          : '';
+      const extra = preview.kind === 'pdf' && mode === 'local'
         ? `<a class="btn mat-btn-sm" href="${url}" target="_blank" rel="noopener">${icon('external')}浏览器打开</a>` : '';
-      container.innerHTML = `<div class="mat-office-preview">
-        ${embed ? `<iframe class="mat-office-frame" src="${esc(embed)}" title="${esc(name)} 在线预览" loading="lazy"></iframe>` : ''}
-        <div class="mat-office-fallback">
-          <span>${preview.kind === 'pdf' ? 'PDF 在线预览' : '正在使用在线文档查看器预览'}；如加载较慢或显示异常，可切换本地解析预览或使用其他入口</span>
-          <div class="mat-preview-actions">
-            ${viewer ? `<a class="btn mat-btn-sm" href="${esc(viewer)}" target="_blank" rel="noopener">${icon('external')}在线工具打开</a>` : ''}
-            ${localButton}
-            ${extra}
-            ${fileDownload('下载文件')}
-          </div>
-        </div>
-      </div>`;
-      container.querySelector('[data-local-preview]')?.addEventListener('click', () => {
-        renderLocalPreview(container, preview, download, localKind, extra);
-      });
+      const status = mode === 'online' ? '正在使用在线文档查看器预览' : '当前使用本地解析预览';
+      const actions = `${toggleButton}${previewFullscreenButton()}${extra}${previewDownloadLink(download, preview)}`;
+      if (mode === 'online') {
+        const iframe = `<iframe class="mat-office-frame" src="${esc(preview.embedUrl)}" title="${esc(name)} 在线预览" loading="lazy"></iframe>`;
+        container.innerHTML = previewShellHtml(iframe, status, actions);
+        bindPreviewShellActions(container, () => renderPreviewInto(container, preview, download, 'local'));
+        return;
+      }
+      container.innerHTML = previewShellHtml('<div class="mat-loading">正在本地解析预览…</div>', status, actions);
+      bindPreviewShellActions(container, () => renderPreviewInto(container, preview, download, 'online'));
+      await fillLocalPreviewContent(container.querySelector('[data-preview-main]'), url, localKind);
       return;
     }
     if (preview.kind === 'text') {
-      container.innerHTML = '<div class="mat-loading">正在读取文本…</div>';
+      container.innerHTML = previewShellHtml(
+        '<div class="mat-loading">正在读取文本…</div>',
+        '文本预览',
+        `${previewFullscreenButton()}${previewDownloadLink(download, preview)}`,
+      );
+      bindPreviewShellActions(container);
+      const main = container.querySelector('[data-preview-main]');
       try {
         const response = await fetch(url, { credentials: 'same-origin' });
         if (!response.ok) throw new Error(`读取失败（${response.status}）`);
         const text = await response.text();
-        container.innerHTML = `<pre class="mat-text-preview">${esc(text.slice(0, 500000))}</pre>`;
+        main.innerHTML = `<pre class="mat-text-preview">${esc(text.slice(0, 500000))}</pre>`;
       } catch (error) {
-        container.innerHTML = `<div class="mat-preview-empty"><span>${esc(error.message || '文本读取失败')}</span><div class="mat-preview-actions">${fileDownload('下载文件')}</div></div>`;
+        main.innerHTML = `<div class="mat-preview-empty"><span>${esc(error.message || '文本读取失败')}</span></div>`;
       }
       return;
     }
-    container.innerHTML = `<div class="mat-preview-empty"><span>该格式暂不支持在线预览</span><div class="mat-preview-actions">${fileDownload('下载文件')}</div></div>`;
+    container.innerHTML = previewShellHtml(
+      `<div class="mat-preview-empty"><span>该格式暂不支持在线预览</span></div>`,
+      '暂不支持预览',
+      previewDownloadLink(download, preview),
+    );
   }
 
   function backToList() {

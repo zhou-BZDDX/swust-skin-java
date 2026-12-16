@@ -163,10 +163,14 @@ public final class MaterialModels {
         public static final String VISIBILITY_PRIVATE = "PRIVATE";
     }
 
-    public record MaterialShare(String token, String materialId, String createdById, String createdByName,
-                                String note, long expiresAt, long createdAt) {
+    public record MaterialShare(String token, String materialId, String itemId, String createdById,
+                                String createdByName, String note, long expiresAt, long createdAt) {
         public boolean expired(long now) {
             return expiresAt > 0 && now >= expiresAt;
+        }
+
+        public boolean forItem() {
+            return itemId != null && !itemId.isBlank();
         }
     }
 

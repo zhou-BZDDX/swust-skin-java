@@ -832,10 +832,14 @@ final class MaterialService {
 
     // ---------- 分享 ----------
 
-    Map<String, Object> createShare(Actor actor, String materialId, Integer expiresInHours, String note,
-                                    boolean adminPath) {
+    Map<String, Object> createShare(Actor actor, String materialId, String itemId, Integer expiresInHours,
+                                    String note, boolean adminPath) {
         Material material = adminPath ? requireAny(materialId) : requireOwn(actor, materialId);
-        if (!material.mainFilePresent()) {
+        String normalizedItemId = itemId == null || itemId.isBlank() ? null : itemId.trim();
+        if (normalizedItemId != null) {
+            MaterialItem item = store.findItem(normalizedItemId);
+            if (item == null || !material.id().equals(item.materialId())) throw new NotFoundException("子物料不存在");
+        } else if (!material.mainFilePresent()) {
             throw new IllegalArgumentException("组合物料没有主文件，暂不支持生成分享链接，请分享具体子物料");
         }
         long now = System.currentTimeMillis();
@@ -850,8 +854,8 @@ final class MaterialService {
         if (normalizedNote != null && normalizedNote.length() > 100) {
             throw new IllegalArgumentException("备注不能超过 100 字");
         }
-        MaterialShare share = new MaterialShare(newShareToken(), material.id(), actor.id(), actor.name(),
-                normalizedNote, expiresAt, now);
+        MaterialShare share = new MaterialShare(newShareToken(), material.id(), normalizedItemId,
+                actor.id(), actor.name(), normalizedNote, expiresAt, now);
         store.saveShare(share);
         return shareView(share, now);
     }
@@ -871,13 +875,19 @@ final class MaterialService {
         store.deleteShare(share.token());
     }
 
-    /** 公开端解析：token 存在、未过期且物料仍存在。 */
+    /** 公开端解析：token 存在、未过期且物料（及分享的子物料）仍存在。 */
     MaterialShare resolveValidShare(String token) {
         MaterialShare share = store.findShare(token == null ? "" : token);
         if (share == null || share.expired(System.currentTimeMillis())) {
             throw new NotFoundException("分享链接无效或已过期");
         }
         requireAny(share.materialId());
+        if (share.forItem()) {
+            MaterialItem item = store.findItem(share.itemId());
+            if (item == null || !share.materialId().equals(item.materialId())) {
+                throw new NotFoundException("分享链接无效或已过期");
+            }
+        }
         return share;
     }
 
@@ -890,6 +900,13 @@ final class MaterialService {
         map.put("expiresAt", share.expiresAt());
         map.put("createdAt", share.createdAt());
         map.put("createdByName", share.createdByName() == null ? "" : share.createdByName());
+        map.put("itemId", share.forItem() ? share.itemId() : "");
+        String itemName = "";
+        if (share.forItem()) {
+            MaterialItem item = store.findItem(share.itemId());
+            if (item != null) itemName = item.name();
+        }
+        map.put("itemName", itemName);
         map.put("expired", share.expired(now));
         return map;
     }
