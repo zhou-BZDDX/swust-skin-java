@@ -90,6 +90,10 @@ final class ActivityStore {
         return Files.isRegularFile(templateFile) ? Files.readAllBytes(templateFile) : null;
     }
 
+    synchronized Path templatePath() {
+        return templateFile;
+    }
+
     synchronized void writeTemplate(byte[] bytes) throws IOException {
         Path tmp = templateFile.resolveSibling("template.docx.tmp");
         Files.write(tmp, bytes);
@@ -98,6 +102,10 @@ final class ActivityStore {
 
     synchronized void saveExport(String id, byte[] zip) throws IOException {
         Files.write(exportsDir.resolve(id + ".zip"), zip);
+    }
+
+    synchronized Path exportPath(String id) {
+        return exportsDir.resolve(id + ".zip");
     }
 
     synchronized byte[] exportZip(String id) throws IOException {
@@ -124,9 +132,31 @@ final class ActivityStore {
         Files.write(stampedDir.resolve(id + ".pdf"), bytes);
     }
 
+    synchronized Path stampedPath(String id) {
+        return stampedDir.resolve(id + ".pdf");
+    }
+
     synchronized byte[] stampedPdf(String id) throws IOException {
         Path file = stampedDir.resolve(id + ".pdf");
         return Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
+    }
+
+    /** 动态生成的下载文件：写入临时目录，并在下次写入时清理一小时前的旧文件。 */
+    synchronized Path tempDownload(String prefix, String extension, byte[] bytes) throws IOException {
+        Path dir = dataDir.resolve("tmp");
+        Files.createDirectories(dir);
+        long cutoff = System.currentTimeMillis() - 60 * 60 * 1000L;
+        try (var stream = Files.list(dir)) {
+            for (Path file : stream.toList()) {
+                try {
+                    if (Files.getLastModifiedTime(file).toMillis() < cutoff) Files.deleteIfExists(file);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        Path file = dir.resolve(prefix + "-" + Long.toHexString(System.nanoTime()) + extension);
+        Files.write(file, bytes);
+        return file;
     }
 
     synchronized void deleteStampedPdf(String id) {

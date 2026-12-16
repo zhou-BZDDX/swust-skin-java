@@ -8,14 +8,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class AuthRoutes {
-    private static final Map<String, Integer> PROFILE_FIELDS = Map.of(
-            "school", 80,
-            "college", 80,
-            "major", 80,
-            "className", 80,
-            "realName", 40,
-            "studentId", 40);
-
     private AuthRoutes() {
     }
 
@@ -58,7 +50,8 @@ public final class AuthRoutes {
             EmailCodes.store(app.db, email, code, ip);
             try {
                 app.mail.sendVerificationCode(email, code, EmailCodes.CODE_MINUTES,
-                        Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"));
+                        Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"),
+                        MailService.VerifyPurpose.REGISTER);
             } catch (Exception e) {
                 EmailCodes.clear(app.db, email);
                 Log.error("发送邮箱验证码失败：" + e.getMessage());
@@ -197,7 +190,8 @@ public final class AuthRoutes {
             PasswordResetCodes.store(app.db, userId, email, code, ip);
             try {
                 app.mail.sendVerificationCode(email, code, PasswordResetCodes.CODE_MINUTES,
-                        Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"));
+                        Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"),
+                        MailService.VerifyPurpose.RESET_PASSWORD);
             } catch (Exception e) {
                 PasswordResetCodes.clearUnused(app.db, userId);
                 Log.error("发送找回密码验证码失败：" + e.getMessage());
@@ -271,9 +265,11 @@ public final class AuthRoutes {
             EmailCodes.store(app.db, email, code, ip);
             try {
                 app.mail.sendVerificationCode(email, code, EmailCodes.CODE_MINUTES,
-                        Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"));
+                        Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"),
+                        MailService.VerifyPurpose.CHANGE_PASSWORD);
             } catch (Exception e) {
                 EmailCodes.clear(app.db, email);
+                Log.error("发送修改密码验证码失败：" + e.getMessage());
                 throw new Web.HttpError(502, "mail_send_failed", "验证码发送失败，请稍后再试");
             }
             ctx.ok(Map.of("ok", true, "cooldown", EmailCodes.COOLDOWN_SECONDS,
@@ -361,7 +357,7 @@ public final class AuthRoutes {
                 if (!(body.get("fields") instanceof Map<?, ?> patchFields)) {
                     throw Web.badRequest("资料字段格式不正确");
                 }
-                for (Map.Entry<String, Integer> entry : PROFILE_FIELDS.entrySet()) {
+                for (Map.Entry<String, Integer> entry : Users.PROFILE_FIELDS.entrySet()) {
                     if (!patchFields.containsKey(entry.getKey())) continue;
                     String value = Security.sanitize(Authz.str(patchFields.get(entry.getKey())), entry.getValue()).trim();
                     if (value.isEmpty()) fields.remove(entry.getKey());
@@ -417,6 +413,9 @@ public final class AuthRoutes {
         router.post("/api/account/email/request", ctx -> {
             AuthUser user = Auth.requireUser(ctx);
             if (ctx.session == null) throw Web.forbidden("请使用登录会话修改邮箱");
+            if (!app.mail.enabled()) {
+                throw new Web.HttpError(503, "mail_disabled", "邮件服务暂未启用，请联系管理员");
+            }
             Map<String, Object> body = ctx.json();
             String password = Authz.str(body.get("password"));
             String newEmail = Authz.str(body.get("email")).trim().toLowerCase();
@@ -473,9 +472,11 @@ public final class AuthRoutes {
                     """, user.id, newEmail, Security.hashPassword(code), ip, now, expiresAt);
             try {
                 app.mail.sendVerificationCode(newEmail, code, EmailCodes.CODE_MINUTES,
-                        Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"));
+                        Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"),
+                        MailService.VerifyPurpose.CHANGE_EMAIL);
             } catch (Exception e) {
                 app.db.update("DELETE FROM email_change_requests WHERE user_id = ?", user.id);
+                Log.error("发送更换邮箱验证码失败：" + e.getMessage());
                 throw new Web.HttpError(502, "mail_send_failed", "验证码发送失败，请稍后再试");
             }
             ctx.ok(Map.of("ok", true, "expiresIn", EmailCodes.CODE_MINUTES * 60));

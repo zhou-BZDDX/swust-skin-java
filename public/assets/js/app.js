@@ -1,5 +1,6 @@
 import { api, setCsrf } from './api.js';
 import { initCustomSelects } from './custom-select.js';
+import { initTableResize } from './table-resize.js';
 import { icon } from './icons.js';
 import { drawCapePreview, drawSkinCard, placeholderSkinCanvas } from './skin2d.js';
 import * as ui from './ui.js';
@@ -31,6 +32,8 @@ const state = {
     yggdrasilEnabled: true,
   },
   plugins: [],
+  menus: [],
+  adminMenus: [],
   home: null,
 };
 
@@ -87,13 +90,6 @@ function prefersReducedMotion() {
   return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 }
 
-const NAV_ITEMS = [
-  { path: '/', label: '首页', icon: 'home' },
-  { path: '/library', label: '皮肤库', icon: 'library' },
-  { path: '/players', label: '我的角色', icon: 'user', auth: true },
-  { path: '/closet', label: '衣柜', icon: 'closet', auth: true },
-];
-
 function parseHash() {
   const raw = location.hash.replace(/^#/, '') || '/';
   const [pathPart, queryPart] = raw.split('?');
@@ -112,7 +108,15 @@ function navigate(hash) {
 }
 
 function navigationItems() {
-  const items = NAV_ITEMS.filter((item) => !item.auth || state.user);
+  const items = (Array.isArray(state.menus) ? state.menus : [])
+    .map((item) => ({
+      id: item.id,
+      path: item.path || '',
+      label: item.label || '',
+      icon: item.icon || 'star',
+      children: Array.isArray(item.children) ? item.children : [],
+    }))
+    .filter((item) => item.path || (item.children && item.children.length));
   for (const plugin of state.plugins) {
     if (!plugin.nav) continue;
     items.push({
@@ -129,24 +133,68 @@ function navigationItems() {
 }
 
 function isActive(itemPath, currentPath) {
-  if (itemPath === '/') return currentPath === '/';
-  if (itemPath === '/admin') return currentPath === '/admin' || currentPath.startsWith('/admin/');
-  return currentPath === itemPath || currentPath.startsWith(`${itemPath}/`);
+  const path = String(itemPath || '').trim().split('?')[0];
+  if (!path || /^https?:\/\//i.test(path)) return false;
+  if (path === '/') return currentPath === '/';
+  if (path === '/admin') return currentPath === '/admin' || currentPath.startsWith('/admin/');
+  return currentPath === path || currentPath.startsWith(`${path}/`);
+}
+
+function routeHref(path) {
+  const raw = String(path || '').trim();
+  if (/^https?:\/\//i.test(raw)) return raw;
+  if (raw.startsWith('#')) return raw;
+  return `#${raw.startsWith('/') ? raw : `/${raw}`}`;
+}
+
+function isExternalRoute(path) {
+  return /^https?:\/\//i.test(String(path || '').trim());
+}
+
+function navLinkHtml(item, className = '') {
+  const href = routeHref(item.path);
+  const external = isExternalRoute(item.path);
+  const attrs = external ? ' target="_blank" rel="noopener noreferrer"' : '';
+  const pathAttr = external ? '' : ` data-nav-path="${ui.escapeHtml(item.path)}"`;
+  return `<a class="nav-link ${className}" href="${ui.escapeHtml(href)}"${pathAttr}${attrs}>${icon(
+    item.icon || 'star',
+    'nav-icon'
+  )}<span>${ui.escapeHtml(item.label)}</span>${
+    external ? icon('external', 'nav-external-icon') : ''
+  }</a>`;
+}
+
+function navEntryHtml(item) {
+  const children = Array.isArray(item.children) ? item.children : [];
+  if (!children.length) return `<div class="nav-entry">${navLinkHtml(item)}</div>`;
+  return `
+    <div class="nav-entry has-children" data-nav-entry>
+      <button class="nav-link nav-parent" type="button" data-action="toggle-nav-group" aria-expanded="false" aria-haspopup="true">
+        ${icon(item.icon || 'star', 'nav-icon')}
+        <span>${ui.escapeHtml(item.label)}</span>
+        ${icon('chevron', 'nav-parent-chevron')}
+      </button>
+      <div class="nav-dropdown dropdown-panel" data-nav-dropdown aria-hidden="true">
+        ${children.map((child) => navLinkHtml(child)).join('')}
+      </div>
+    </div>
+  `;
 }
 
 function updateHeaderActive() {
   const current = parseHash();
-  headerEl.querySelectorAll('.main-nav .nav-link').forEach((link) => {
-    const href = link.getAttribute('href') || '';
-    const path = href.startsWith('#') ? href.slice(1) : href;
-    link.classList.toggle('is-active', isActive(path, current.path));
+  headerEl.querySelectorAll('.main-nav .nav-link[data-nav-path]').forEach((link) => {
+    link.classList.toggle('is-active', isActive(link.dataset.navPath || '', current.path));
+  });
+  headerEl.querySelectorAll('.main-nav .nav-entry.has-children').forEach((entry) => {
+    const parent = entry.querySelector(':scope > .nav-parent');
+    const childActive = Boolean(entry.querySelector('.nav-dropdown .nav-link.is-active'));
+    if (!parent) return;
+    parent.classList.toggle('is-active', childActive);
   });
   const moreToggle = headerEl.querySelector('[data-action="toggle-nav-more"]');
   const morePanel = headerEl.querySelector('[data-nav-more-panel]');
-  moreToggle?.classList.toggle(
-    'is-active',
-    Boolean(morePanel?.querySelector('.nav-link.is-active'))
-  );
+  moreToggle?.classList.toggle('is-active', Boolean(morePanel?.querySelector('.nav-link.is-active')));
 }
 
 function displayName(user) {
@@ -174,6 +222,13 @@ function setNavMoreOpen(open) {
   panel?.setAttribute('aria-hidden', String(!open));
 }
 
+function setNavEntryOpen(entry, open) {
+  if (!entry) return;
+  entry.classList.toggle('is-open', open);
+  entry.querySelector(':scope > .nav-parent')?.setAttribute('aria-expanded', String(open));
+  entry.querySelector(':scope > .nav-dropdown')?.setAttribute('aria-hidden', String(!open));
+}
+
 function setupHeaderNav() {
   const nav = headerEl.querySelector('.main-nav');
   const navMore = headerEl.querySelector('[data-nav-more]');
@@ -181,21 +236,29 @@ function setupHeaderNav() {
   const navMorePanel = headerEl.querySelector('[data-nav-more-panel]');
   if (!nav || !navMore || !navMoreToggle || !navMorePanel) return () => {};
 
-  const links = [...nav.querySelectorAll('.nav-link')];
+  const entries = [...nav.querySelectorAll(':scope > .nav-entry')];
+  if (!entries.length) return () => {};
   let frame = 0;
   let disposed = false;
+
+  function closeDropdowns() {
+    headerEl.querySelectorAll('.main-nav .nav-entry.is-open').forEach((entry) => {
+      setNavEntryOpen(entry, false);
+    });
+  }
 
   function layout() {
     frame = 0;
     if (disposed) return;
+    closeDropdowns();
     headerEl.classList.remove('is-nav-compact');
     navMore.hidden = true;
     setNavMoreOpen(false);
 
     const fragment = document.createDocumentFragment();
-    for (const link of links) {
-      link.classList.remove('is-more-link');
-      fragment.appendChild(link);
+    for (const entry of entries) {
+      entry.classList.remove('is-more-link');
+      fragment.appendChild(entry);
     }
     nav.insertBefore(fragment, navMore);
 
@@ -215,8 +278,13 @@ function setupHeaderNav() {
 
     // 用 offsetWidth 而不是 getBoundingClientRect：大屏整体 zoom 时后者会被缩放，
     // 而 nav.clientWidth 仍是布局宽度，混用会导致导航过早收进「更多」。
-    const widths = links.map((link) => link.offsetWidth);
-    const total = widths.reduce((sum, width) => sum + width, 0) + gap * Math.max(0, links.length - 1);
+    const widths = entries.map((entry) => entry.offsetWidth);
+    // 应用外壳初始化时仍处于 hidden 状态，此时宽度全为 0，不能据此折叠成汉堡菜单。
+    if (available <= 0 || widths.every((width) => width === 0)) {
+      navMore.hidden = true;
+      return;
+    }
+    const total = widths.reduce((sum, width) => sum + width, 0) + gap * Math.max(0, entries.length - 1);
     if (total <= available + 0.5) {
       navMore.hidden = true;
       return;
@@ -225,7 +293,7 @@ function setupHeaderNav() {
     const budget = available - moreWidth - gap;
     let used = 0;
     let visible = 0;
-    for (let index = 0; index < links.length; index += 1) {
+    for (let index = 0; index < entries.length; index += 1) {
       const need = widths[index] + (visible ? gap : 0);
       if (used + need > budget + 0.5) break;
       used += need;
@@ -239,10 +307,10 @@ function setupHeaderNav() {
     }
 
     navMore.hidden = false;
-    for (let index = visible; index < links.length; index += 1) {
-      const link = links[index];
-      link.classList.add('is-more-link');
-      navMorePanel.appendChild(link);
+    for (let index = visible; index < entries.length; index += 1) {
+      const entry = entries[index];
+      entry.classList.add('is-more-link');
+      navMorePanel.appendChild(entry);
     }
     updateHeaderActive();
   }
@@ -259,6 +327,7 @@ function setupHeaderNav() {
     if (event.key === 'Escape') {
       setNavMoreOpen(false);
       setUserMenuOpen(false);
+      closeDropdowns();
     }
   };
 
@@ -290,18 +359,8 @@ function setupHeaderNav() {
 function renderHeader() {
   headerNavCleanup?.();
   headerNavCleanup = null;
-  const current = parseHash();
   const items = navigationItems();
-  const links = items
-    .map(
-      (item) => `
-      <a class="nav-link ${isActive(item.path, current.path) ? 'is-active' : ''}" href="#${item.path}">
-        ${icon(item.icon, 'nav-icon')}
-        <span>${ui.escapeHtml(item.label)}</span>
-      </a>
-    `
-    )
-    .join('');
+  const links = items.map((item) => navEntryHtml(item)).join('');
 
   const authArea = state.user
     ? `
@@ -357,6 +416,7 @@ function renderHeader() {
       <div class="header-actions">${authArea}</div>
     </div>
   `;
+  updateHeaderActive();
 
   const toggle = headerEl.querySelector('[data-action="toggle-nav"]');
   const nav = headerEl.querySelector('.main-nav');
@@ -365,7 +425,30 @@ function renderHeader() {
     toggle.setAttribute('aria-expanded', String(open));
     toggle.setAttribute('aria-label', open ? '收起导航' : '展开导航');
   });
-  nav?.addEventListener('click', () => headerEl.classList.remove('nav-open'));
+  nav?.addEventListener('click', (event) => {
+    if (event.target.closest('[data-action="toggle-nav-group"]')) return;
+    headerEl.classList.remove('nav-open');
+  });
+
+  headerEl.querySelectorAll('[data-action="toggle-nav-group"]').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const entry = button.closest('.nav-entry');
+      if (!entry) return;
+      const open = !entry.classList.contains('is-open');
+      headerEl.querySelectorAll('.nav-entry.is-open').forEach((other) => {
+        if (other !== entry) setNavEntryOpen(other, false);
+      });
+      if (open) setUserMenuOpen(false);
+      setNavEntryOpen(entry, open);
+    });
+  });
+  headerEl.querySelectorAll('.nav-dropdown .nav-link').forEach((link) => {
+    link.addEventListener('click', () => {
+      const entry = link.closest('.nav-entry');
+      if (entry) setNavEntryOpen(entry, false);
+    });
+  });
 
   const userMenu = headerEl.querySelector('[data-user-menu]');
   const userPanel = headerEl.querySelector('[data-user-panel]');
@@ -393,12 +476,13 @@ function renderHeader() {
     document.removeEventListener('click', headerOutsideHandler);
     headerOutsideHandler = null;
   }
-  if (userMenu) {
-    headerOutsideHandler = (event) => {
-      if (!userMenu.contains(event.target)) setUserMenuOpen(false);
-    };
-    document.addEventListener('click', headerOutsideHandler);
-  }
+  headerOutsideHandler = (event) => {
+    if (userMenu && !userMenu.contains(event.target)) setUserMenuOpen(false);
+    headerEl.querySelectorAll('.nav-entry.is-open').forEach((entry) => {
+      if (!entry.contains(event.target)) setNavEntryOpen(entry, false);
+    });
+  };
+  document.addEventListener('click', headerOutsideHandler);
 
   headerNavCleanup = setupHeaderNav();
 }
@@ -476,10 +560,15 @@ function renderFooter() {
 }
 
 function setAuth(user, csrfToken) {
+  const previousUserId = state.user?.id || '';
   state.user = user || null;
   state.csrfToken = csrfToken || null;
   setCsrf(state.csrfToken);
   renderHeader();
+  if (previousUserId !== (state.user?.id || '')) {
+    refreshSite();
+    refreshAdminMenus();
+  }
 }
 
 async function refreshAuth() {
@@ -491,6 +580,19 @@ async function refreshAuth() {
   } catch {
     setAuth(null, null);
     return null;
+  }
+}
+
+async function refreshAdminMenus() {
+  if (!state.user?.isAdmin) {
+    state.adminMenus = [];
+    return;
+  }
+  try {
+    const data = await api.get('/admin/menus/nav');
+    state.adminMenus = data.items || [];
+  } catch {
+    // 保留上一次菜单结构，避免侧栏闪烁
   }
 }
 
@@ -509,6 +611,7 @@ async function refreshSite() {
     const home = await api.get('/home');
     state.home = home;
     state.settings = home.settings;
+    state.menus = Array.isArray(home.menus) ? home.menus : [];
     renderHeader();
     renderAnnouncement();
     renderFooter();
@@ -531,10 +634,14 @@ function pageContext({ path, query }) {
     refreshAuth,
     refreshPlugins,
     refreshSite,
+    refreshAdminMenus,
+    reloadRoute,
     skin2d: { drawSkinCard, drawCapePreview, placeholderSkinCanvas },
     user: state.user,
     settings: state.settings,
     plugins: state.plugins,
+    menus: state.menus,
+    adminMenus: state.adminMenus,
   };
 }
 
@@ -709,6 +816,13 @@ async function handleRoute() {
   mainEl.focus({ preventScroll: true });
 }
 
+async function reloadRoute() {
+  currentCleanup?.();
+  currentCleanup = null;
+  mainEl.replaceChildren();
+  await handleRoute();
+}
+
 async function bootstrap() {
   const boot = document.getElementById('boot');
   const app = document.getElementById('app');
@@ -724,13 +838,17 @@ async function bootstrap() {
     setCsrf(me.csrfToken);
     state.home = home;
     state.settings = home.settings;
+    state.menus = Array.isArray(home.menus) ? home.menus : [];
     state.plugins = pluginData.items;
+    if (state.user?.isAdmin) await refreshAdminMenus();
 
     document.title = `${state.settings.site_name} · 皮肤站`;
     renderHeader();
     renderAnnouncement();
     renderFooter();
     app.hidden = false;
+    // 显示应用外壳后重新渲染一次顶部导航，确保导航宽度按真实布局计算而不是 0。
+    renderHeader();
     boot?.classList.add('is-done');
     setTimeout(() => boot?.remove(), 320);
     if (state.user?.mustChangePassword) {
@@ -775,4 +893,5 @@ async function bootstrap() {
 }
 
 initCustomSelects();
+initTableResize();
 bootstrap();

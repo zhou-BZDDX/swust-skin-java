@@ -1209,7 +1209,7 @@ async function mountAdmin(root, ctx) {
 
     listHost.innerHTML = `
       <div class="tl-table-wrap">
-        <table class="tl-admin-table">
+        <table class="tl-admin-table" data-table-key="tl-admin-events">
           <thead>
             <tr>
               <th>事件</th>

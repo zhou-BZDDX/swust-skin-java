@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -24,6 +25,7 @@ public final class Main {
             "connect-src 'self'",
             "font-src 'self' data:",
             "media-src 'self'",
+            "frame-src 'self' https://view.officeapps.live.com https://docs.google.com",
             "object-src 'none'",
             "base-uri 'self'",
             "form-action 'self'",
@@ -50,13 +52,21 @@ public final class Main {
         Monitor.register(app);
         SkinRoutes.register(app);
         AdminRoutes.register(app);
+        MenuRoutes.register(app);
         ApiKeyRoutes.register(app);
         LogRoutes.register(app);
         PluginRoutes.register(app);
         YggdrasilRoutes.register(app);
 
         HttpServer server = HttpServer.create(new InetSocketAddress(config.host, config.port), 0);
-        server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        // 固定平台线程池：插件里若在 synchronized 中执行慢速网络请求，不会像虚拟线程那样
+        // 钉住调度器导致整个站点（包括 /api/health）失去响应。
+        ExecutorService httpExecutor = Executors.newFixedThreadPool(200, runnable -> {
+            Thread thread = new Thread(runnable, "http-worker");
+            thread.setDaemon(true);
+            return thread;
+        });
+        server.setExecutor(httpExecutor);
         server.createContext("/", exchange -> handle(app, exchange));
         server.start();
 
@@ -68,6 +78,8 @@ public final class Main {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             Log.info("正在关闭服务…");
             server.stop(1);
+            httpExecutor.shutdownNow();
+            app.plugins.shutdown();
             db.close();
         }));
     }

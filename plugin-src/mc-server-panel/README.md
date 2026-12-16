@@ -32,6 +32,8 @@ jar --create --file plugin-src/mc-server-panel/mc-server-panel-plugin.jar -C plu
 ## 数据
 
 - `data/plugin-data/mc-server-panel/instances.json`：实例元数据。
+- `data/plugin-data/mc-server-panel/schedules.json`：定时计划与最近执行记录。
+- 插件目录 `integrations/`：内置的 authlib-injector 与各版本在线时长上报包。
 - `data/plugin-data/mc-server-panel/instances/<id>/`：实例目录（服务端文件、世界、配置）。
 - `data/plugin-data/mc-server-panel/backups/<id>/*.zip`：自动备份归档；独立于实例目录，避免备份被再次打包。
 - `data/plugin-data/mc-server-panel/java/`：面板下载的 JRE。
@@ -42,7 +44,8 @@ jar --create --file plugin-src/mc-server-panel/mc-server-panel-plugin.jar -C plu
 
 - 新建实例从已标记 MC 端口里按数字升序分配，并要求端口包含 TCP。
 - `server.properties` 的 `server-port` 在创建、保存、编辑、上传和解压后以及启动前强制写回实例端口；后台配置界面只读。
-- 文件管理单次最多 5 个并发上传，网页上传和下载上限分别为 300 MB / 512 MB；大文件可通过临时 SFTP 传输。
+- 文件管理单次最多 5 个并发上传，网页上传和下载上限分别为 1 GB / 512 MB，支持从桌面拖拽文件上传；大文件可通过临时 SFTP 传输。
+- “一键注入”会写入 `authlib-injector.jar`、更新启动命令中的 javaagent，并按实例目录与日志自动识别 Paper / Forge / Fabric / NeoForge / Minecraft 版本，安装对应在线时长上报包；已有上报配置不会被覆盖。
 - 内置 SFTP 令牌在 10/30/60/120 分钟到期时自动失效并关闭会话。SFTP 网关使用单实例虚拟根目录，登录后只能看到该实例的 `/server` 文件；SFTP 端口需要在主机防火墙和云安全组放行。
 - CPU 核心数在 Linux 上通过 `taskset` 绑定；最大内存会覆盖启动命令中的 `-Xmx`。修改运行中的实例参数会在下次启动生效。
 - 自动备份按 30 分钟、1/3/6/12 小时、1/3/7/15/30 天的间隔打包实例目录全部文件；默认保留 3 份，可设为 1–10 份，超出后自动删除最旧归档。实例设置页可以查看、立即备份和下载历史备份。

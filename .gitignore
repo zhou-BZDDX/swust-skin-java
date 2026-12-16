@@ -9,8 +9,21 @@ game-integrations/**/build/
 game-integrations/**/.gradle/
 game-integrations/**/run/
 game-integrations/**/target/
+
+local-test/
 plugins/mc-wiki/assets/
 plugins/mc-wiki/cn/
 plugins/activity/cn/
+plugins/mc-news/cn/
 
 plugins/feedback/cn/
+plugins/world-explorer/cn/
+plugins/world-explorer/com/
+plugins/world-explorer/net/
+plugins/world-explorer/org/
+plugins/world-explorer/META-INF/
+plugins/world-explorer/model-protocols/
+plugins/world-explorer/vanilla-protocol/
+plugins/world-explorer/mcwe-build.properties
+
+plugins/material/cn/

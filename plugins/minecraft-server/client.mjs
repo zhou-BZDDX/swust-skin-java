@@ -50,7 +50,7 @@ function timeTable(servers, tools) {
   const { escapeHtml, timeAgo } = tools;
   return `
     <div class="table-panel mc-time-table">
-      <table class="data-table">
+      <table class="data-table" data-table-key="ms-playtime">
         <thead><tr><th>服务器</th><th>总在线</th><th>活跃</th><th>挂机</th><th>最后在线</th></tr></thead>
         <tbody>
           ${servers

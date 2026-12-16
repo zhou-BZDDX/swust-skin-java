@@ -2,11 +2,15 @@ package cn.edu.swust.mc.skin.plugins.activity;
 
 import cn.edu.swust.mc.skin.AuthUser;
 import cn.edu.swust.mc.skin.Web;
+import cn.edu.swust.mc.skin.plugin.PluginContext;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -27,15 +31,27 @@ final class ActivityService {
     static final String VERIFY_REJECTED = "REJECTED";
 
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy年M月d日");
+    private static final DateTimeFormatter FILE_DATE = DateTimeFormatter.ofPattern("MM.dd");
+    private static final String NON_STUDENT_CLASS = "非本校/已毕业";
 
     record Eligibility(String status, int grade, String label, boolean proofAllowed,
                        int enrollmentYear, int graduationYear) {
     }
 
-    private final ActivityStore store;
+    record ProofFile(byte[] bytes, String filename) {
+    }
 
-    ActivityService(ActivityStore store) {
+    private final ActivityStore store;
+    private final PluginContext context;
+    private final PlaytimeSource playtime;
+    private final PlatformDirectory platformDirectory;
+    private volatile boolean linkageWarned;
+
+    ActivityService(ActivityStore store, PluginContext context) {
         this.store = store;
+        this.context = context;
+        this.playtime = new PlaytimeSource(store.dataDir());
+        this.platformDirectory = new PlatformDirectory(store.dataDir());
     }
 
     // ---------------------------------------------------------------- 活动
@@ -65,6 +81,9 @@ final class ActivityService {
         result.put("activity", publicRow(activity, user));
         result.put("stats", stats(id));
         result.put("mine", user == null ? null : participation(id, user.id));
+        List<String> serverIds = stringList(activity.get("playtimeServerIds"));
+        result.put("playtimeServerNames", selectedServers(serverIds).stream()
+                .map(server -> str(server.get("name"))).toList());
         return result;
     }
 
@@ -91,6 +110,26 @@ final class ActivityService {
             throw Web.badRequest("报名截止时间不能早于报名开始时间");
         }
         int capacity = Math.max(0, Math.min(9999, (int) number(body.get("capacity"), 0)));
+        int minPlaytimeMinutes = Math.max(0, Math.min(60 * 24 * 365 * 10,
+                (int) number(body.get("minPlaytimeMinutes"), 0)));
+        List<String> playtimeServerIds = stringList(body.get("playtimeServerIds")).stream()
+                .filter(serverId -> serverId.matches("^[A-Za-z0-9_-]{1,64}$"))
+                .distinct()
+                .limit(50)
+                .toList();
+        if (minPlaytimeMinutes > 0 && playtimeServerIds.isEmpty()) {
+            throw Web.badRequest("设置最低在线时长时，请选择用于统计的服务器");
+        }
+        if (!playtimeServerIds.isEmpty() && playtime.available()) {
+            Set<String> known = new LinkedHashSet<>();
+            for (Map<String, Object> server : playtime.servers()) known.add(str(server.get("id")));
+            if (playtime.readFailed()) {
+                throw Web.badRequest("读取服务器列表失败，请稍后再试");
+            }
+            if (!known.containsAll(playtimeServerIds)) {
+                throw Web.badRequest("所选服务器不存在或已被删除，请重新选择");
+            }
+        }
         Map<String, Object> activity;
         if (existing == null) {
             activity = new LinkedHashMap<>();
@@ -111,8 +150,10 @@ final class ActivityService {
         activity.put("signupStart", signupStart);
         activity.put("signupEnd", signupEnd);
         activity.put("capacity", capacity);
+        activity.put("minPlaytimeMinutes", minPlaytimeMinutes);
+        activity.put("playtimeServerIds", playtimeServerIds);
         activity.put("proofEnabled", bool(body.get("proofEnabled"), true));
-        activity.put("autoSignup", bool(body.get("autoSignup"), false));
+        activity.put("autoSignup", bool(body.get("autoSignup"), bool(activity.get("autoSignup"), false)));
         activity.put("updatedAt", Instant.now().toString());
         store.writeActivities(activities);
         return publicRow(activity, admin);
@@ -163,11 +204,15 @@ final class ActivityService {
         if (!signupOpen(activity, joinedCount(activityId))) {
             throw Web.badRequest("活动当前不可报名（未开放、已截止或人数已满）");
         }
+        PlaytimeSource.Playtime checked;
         List<Map<String, Object>> rows = store.participations();
         Map<String, Object> existing = findParticipation(rows, activityId, user.id);
+        if (existing != null && "JOINED".equals(str(existing.get("status")))) {
+            throw Web.conflict("你已经报名该活动");
+        }
+        checked = checkPlaytime(activity, user.id);
         String now = Instant.now().toString();
         if (existing != null) {
-            if ("JOINED".equals(str(existing.get("status")))) throw Web.conflict("你已经报名该活动");
             existing.put("status", "JOINED");
             existing.put("verify", VERIFY_PENDING);
             existing.put("verifyNote", "");
@@ -186,6 +231,10 @@ final class ActivityService {
             existing.put("joinedAt", now);
             existing.put("updatedAt", now);
             rows.add(existing);
+        }
+        if (checked != null) {
+            existing.put("playtimeActiveMillis", checked.activeMillis());
+            existing.put("playtimeCheckedAt", now);
         }
         store.writeParticipations(rows);
         return participationView(activity, existing);
@@ -207,33 +256,183 @@ final class ActivityService {
 
     Map<String, Object> adminActivity(String id, String keyword, String verify, int page, int size) {
         Map<String, Object> activity = requireActivity(id);
-        Map<String, Map<String, Object>> identities = store.identities();
+        Map<String, Map<String, Object>> profiles = platformProfiles();
+        Map<String, Map<String, Object>> preferences = store.identities();
+        int minPlaytimeMinutes = number(activity.get("minPlaytimeMinutes"), 0);
+        List<String> playtimeServerIds = stringList(activity.get("playtimeServerIds"));
+        bindServerPlayers(playtimeServerIds);
         String query = lower(keyword);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> row : store.participations()) {
             if (!id.equals(str(row.get("activityId")))) continue;
             if (!"JOINED".equals(str(row.get("status")))) continue;
             if (!verify.isBlank() && !verify.equals(str(row.get("verify")))) continue;
-            Map<String, Object> identity = identities.get(str(row.get("userId")));
-            String name = identity == null ? "" : str(identity.get("realName"));
-            String studentNo = identity == null ? "" : str(identity.get("studentNo"));
+            String userId = str(row.get("userId"));
+            Map<String, Object> identity = mergeIdentity(profileFor(userId, profiles), preferences.get(userId), userId);
+            String name = str(identity.get("realName"));
+            String studentNo = str(identity.get("studentNo"));
             if (!query.isEmpty()) {
-                String haystack = (str(row.get("username")) + " " + str(row.get("nickname")) + " " + name + " " + studentNo)
+                String haystack = (str(row.get("username")) + " " + str(row.get("nickname")) + " " + name + " "
+                        + studentNo + " " + str(identity.get("className")) + " " + str(identity.get("college")))
                         .toLowerCase(Locale.ROOT);
                 if (!haystack.contains(query)) continue;
             }
             Map<String, Object> view = participationView(activity, row);
             view.put("realName", name);
             view.put("studentNo", studentNo);
-            view.put("college", identity == null ? "" : str(identity.get("college")));
-            view.put("className", identity == null ? "" : str(identity.get("className")));
+            view.put("school", str(identity.get("school")));
+            view.put("college", str(identity.get("college")));
+            view.put("className", str(identity.get("className")));
+            view.put("major", str(identity.get("major")));
+            view.put("nonStudent", bool(identity.get("nonStudent"), false));
+            view.put("proofOptIn", bool(identity.get("proofOptIn"), false));
+            view.put("playtimeRequiredMinutes", minPlaytimeMinutes);
             rows.add(view);
         }
+        List<String> userIds = rows.stream().map(row -> str(row.get("userId"))).toList();
+        Map<String, PlaytimeSource.Playtime> times = playtime.forUsers(userIds, playtimeServerIds);
+        PlaytimeSource.Playtime fallback = playtime.readFailed()
+                ? PlaytimeSource.Playtime.unavailable() : PlaytimeSource.Playtime.zero();
+        for (Map<String, Object> row : rows) {
+            applyPlaytime(row, times.getOrDefault(str(row.get("userId")), fallback),
+                    minPlaytimeMinutes, playtimeServerIds);
+        }
         rows.sort(Comparator.comparing((Map<String, Object> row) -> str(row.get("joinedAt"))).reversed());
+        List<Map<String, Object>> serverPlayers = new ArrayList<>();
+        if (!playtimeServerIds.isEmpty()) {
+            String checkMode = minPlaytimeMinutes > 0 ? "DURATION" : "ENTERED";
+            long requiredMillis = minPlaytimeMinutes * 60_000L;
+            for (Map<String, Object> player : playtime.serverPlayers(playtimeServerIds)) {
+                String siteUserId = str(player.get("siteUserId"));
+                Map<String, Object> profile = siteUserId.isBlank() ? null : profileFor(siteUserId, profiles);
+                player.put("siteUsername", profile == null ? "" : str(profile.get("username")));
+                player.put("siteNickname", profile == null ? "" : str(profile.get("nickname")));
+                player.put("playtimeCheck", checkMode);
+                player.put("playtimeEligible", minPlaytimeMinutes <= 0
+                        || number(player.get("activeMillis"), 0) >= requiredMillis);
+                serverPlayers.add(player);
+            }
+        }
         Map<String, Object> result = page(rows, page, size);
         result.put("activity", publicRow(activity, null));
         result.put("stats", stats(id));
+        result.put("playtimeSource", playtime.status());
+        result.put("minPlaytimeMinutes", minPlaytimeMinutes);
+        result.put("playtimeServerIds", playtimeServerIds);
+        result.put("playtimeServers", selectedServers(playtimeServerIds));
+        result.put("playtimePlayers", serverPlayers);
         return result;
+    }
+
+    synchronized Map<String, Object> verifyByPlaytime(String activityId, AuthUser admin) {
+        Map<String, Object> activity = requireActivity(activityId);
+        int minPlaytimeMinutes = number(activity.get("minPlaytimeMinutes"), 0);
+        List<String> playtimeServerIds = stringList(activity.get("playtimeServerIds"));
+        bindServerPlayers(playtimeServerIds);
+        if (minPlaytimeMinutes <= 0 && playtimeServerIds.isEmpty()) {
+            throw Web.badRequest("该活动未设置在线时长要求");
+        }
+        if (!playtime.available()) {
+            throw Web.badRequest("服务器在线时长数据暂不可用，请确认服务器插件已启用并收到上报");
+        }
+        List<Map<String, Object>> rows = store.participations();
+        Map<String, Map<String, Object>> existing = new LinkedHashMap<>();
+        List<Map<String, Object>> pending = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            if (!activityId.equals(str(row.get("activityId")))) continue;
+            String userId = str(row.get("userId"));
+            existing.put(userId, row);
+            if ("JOINED".equals(str(row.get("status"))) && VERIFY_PENDING.equals(str(row.get("verify")))) {
+                pending.add(row);
+            }
+        }
+        Map<String, PlaytimeSource.Playtime> candidates = playtime.allUsers(playtimeServerIds);
+        if (playtime.readFailed()) {
+            throw Web.badRequest("读取服务器在线时长失败，请稍后再试");
+        }
+        long requiredMillis = minPlaytimeMinutes * 60_000L;
+        String now = Instant.now().toString();
+        int passed = 0;
+        int failed = 0;
+        int added = 0;
+        for (Map<String, Object> row : pending) {
+            PlaytimeSource.Playtime value = candidates.getOrDefault(str(row.get("userId")),
+                    PlaytimeSource.Playtime.zero());
+            if (eligible(value, requiredMillis)) {
+                row.put("verify", VERIFY_PASSED);
+                row.put("verifyNote", playtimePassNote(value, minPlaytimeMinutes));
+                row.put("verifiedAt", now);
+                row.put("verifiedBy", admin.username);
+                passed++;
+            } else {
+                row.put("verifyNote", playtimeFailNote(value, minPlaytimeMinutes, requiredMillis));
+                failed++;
+            }
+            row.put("updatedAt", now);
+        }
+        Map<String, Map<String, Object>> profiles = platformProfiles();
+        for (Map.Entry<String, PlaytimeSource.Playtime> entry : candidates.entrySet()) {
+            String userId = entry.getKey();
+            if (existing.containsKey(userId)) continue;
+            PlaytimeSource.Playtime value = entry.getValue();
+            if (!eligible(value, requiredMillis)) continue;
+            Map<String, Object> profile = profileFor(userId, profiles);
+            if (profile == null || !"ACTIVE".equals(str(profile.get("status")))) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("activityId", activityId);
+            row.put("userId", userId);
+            row.put("username", str(profile.get("username")));
+            row.put("nickname", str(profile.get("nickname")));
+            row.put("source", "SERVER");
+            row.put("status", "JOINED");
+            row.put("verify", VERIFY_PASSED);
+            row.put("verifyNote", playtimePassNote(value, minPlaytimeMinutes));
+            row.put("joinedAt", now);
+            row.put("updatedAt", now);
+            row.put("verifiedAt", now);
+            row.put("verifiedBy", admin.username);
+            row.put("playtimeActiveMillis", value.activeMillis());
+            rows.add(row);
+            existing.put(userId, row);
+            added++;
+            passed++;
+        }
+        if (added > 0 || failed > 0 || passed > 0) store.writeParticipations(rows);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("checked", pending.size() + added);
+        result.put("added", added);
+        result.put("passed", passed);
+        result.put("failed", failed);
+        String scope = playtimeServerIds.isEmpty() ? "服务器" : "所选服务器";
+        if (pending.isEmpty() && added == 0) {
+            result.put("message", "没有可核验的玩家");
+        } else if (minPlaytimeMinutes > 0) {
+            result.put("message", "已按" + scope + "在线时长核验：自动加入 " + added + " 人，通过 "
+                    + passed + " 人，未达标 " + failed + " 人");
+        } else {
+            result.put("message", "已校验" + scope + "进入状态：自动加入 " + added + " 人，通过 "
+                    + passed + " 人，未进入 " + failed + " 人");
+        }
+        return result;
+    }
+
+    private static boolean eligible(PlaytimeSource.Playtime value, long requiredMillis) {
+        if (!value.available() || !value.played()) return false;
+        return requiredMillis <= 0 || value.activeMillis() >= requiredMillis;
+    }
+
+    private static String playtimePassNote(PlaytimeSource.Playtime value, int requiredMinutes) {
+        return requiredMinutes > 0
+                ? "在线时长自动核验通过（累计活跃 " + durationText(value.activeMillis()) + "）"
+                : "已进入所选服务器，自动加入并核验通过";
+    }
+
+    private static String playtimeFailNote(PlaytimeSource.Playtime value, int requiredMinutes,
+                                           long requiredMillis) {
+        return requiredMinutes > 0
+                ? "在线时长未达标：累计活跃 " + durationText(value.activeMillis())
+                        + "，要求 " + durationText(requiredMillis)
+                : "尚未进入所选服务器，未自动加入";
     }
 
     synchronized List<Map<String, Object>> verify(String activityId, List<String> userIds, String verify, String note,
@@ -262,8 +461,9 @@ final class ActivityService {
     // ---------------------------------------------------------------- 身份
 
     Map<String, Object> me(AuthUser user) {
-        Map<String, Object> identity = store.identities().get(user.id);
-        Map<String, Object> view = identityView(user, identity);
+        Map<String, Map<String, Object>> preferences = store.identities();
+        Map<String, Object> identity = mergeIdentity(profileOf(user), preferences.get(user.id), user.id);
+        Map<String, Object> view = identityView(identity);
         List<Map<String, Object>> mine = new ArrayList<>();
         for (Map<String, Object> participation : store.participations()) {
             if (!user.id.equals(str(participation.get("userId")))) continue;
@@ -277,70 +477,69 @@ final class ActivityService {
         mine.sort(Comparator.comparing((Map<String, Object> row) -> str(row.get("joinedAt"))).reversed());
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("identity", view);
+        result.put("playtime", playtimeView(user.id));
         result.put("activities", mine);
         result.put("verifiedCount", mine.stream()
                 .filter(row -> VERIFY_PASSED.equals(str(row.get("verify")))).count());
         return result;
     }
 
-    synchronized Map<String, Object> saveIdentity(AuthUser user, Map<String, Object> body) {
+    /** 只保存活动插件自己的参与偏好；姓名、学号等身份信息始终读取站点个人资料。 */
+    synchronized Map<String, Object> savePreferences(AuthUser user, Map<String, Object> body) {
         boolean optIn = bool(body.get("proofOptIn"), false);
-        String realName = optional(body.get("realName"), 30);
-        String studentNo = optional(body.get("studentNo"), 20);
-        String college = optional(body.get("college"), 60);
-        String className = optional(body.get("className"), 60);
-        String major = optional(body.get("major"), 60);
-        int graduationYear = number(body.get("graduationYear"), 0);
         boolean continueParticipate = bool(body.get("continueParticipate"), false);
+        Map<String, Map<String, Object>> preferences = store.identities();
+        Map<String, Object> existing = preferences.get(user.id);
+        Map<String, Object> identity = mergeIdentity(profileOf(user), existing, user.id);
+        if (bool(identity.get("nonStudent"), false) && optIn) {
+            throw Web.badRequest("已选择「非本校学生 / 已毕业学生」，不进入活动证明名单");
+        }
         if (optIn) {
-            if (realName.isBlank()) throw Web.badRequest("参与活动证明需要填写姓名");
-            if (!studentNo.matches("^51\\d{8}$")) {
-                throw Web.badRequest("学号格式应为 51 + 4 位入学年份 + 4 位数字");
+            if (str(identity.get("realName")).isBlank()) {
+                throw Web.badRequest("开启活动证明前，请先在「个人资料」中填写姓名");
             }
-            if (className.isBlank()) throw Web.badRequest("参与活动证明需要填写班级");
-            int enrollmentYear = Integer.parseInt(studentNo.substring(2, 6));
-            if (graduationYear == 0) graduationYear = enrollmentYear + 4;
-            if (graduationYear < enrollmentYear || graduationYear > enrollmentYear + 10) {
-                throw Web.badRequest("预计毕业年份应在入学年份至入学年份 + 10 年之间");
+            if (!str(identity.get("studentNo")).matches("^51\\d{8}$")) {
+                throw Web.badRequest("请在「个人资料」中填写 51 开头的 10 位学号");
+            }
+            if (str(identity.get("className")).isBlank()) {
+                throw Web.badRequest("开启活动证明前，请先在「个人资料」中填写班级");
             }
         }
-        Map<String, Map<String, Object>> identities = store.identities();
-        Map<String, Object> identity = new LinkedHashMap<>();
-        identity.put("userId", user.id);
-        identity.put("username", user.username);
-        identity.put("proofOptIn", optIn);
-        identity.put("realName", realName);
-        identity.put("studentNo", studentNo);
-        identity.put("college", college);
-        identity.put("className", className);
-        identity.put("major", major);
-        if (graduationYear > 0) identity.put("graduationYear", graduationYear);
-        identity.put("continueParticipate", continueParticipate);
-        identity.put("updatedAt", Instant.now().toString());
-        identities.put(user.id, identity);
-        store.writeIdentities(identities);
-        return identityView(user, identity);
+        Map<String, Object> preference = existing == null ? new LinkedHashMap<>() : new LinkedHashMap<>(existing);
+        preference.put("userId", user.id);
+        preference.put("username", user.username);
+        preference.put("proofOptIn", optIn);
+        preference.put("proofOptInSet", true);
+        preference.put("continueParticipate", continueParticipate);
+        preference.put("updatedAt", Instant.now().toString());
+        preferences.put(user.id, preference);
+        store.writeIdentities(preferences);
+        return identityView(mergeIdentity(profileOf(user), preference, user.id));
     }
 
     Map<String, Object> identities(String keyword, String eligibilityFilter, int page, int size) {
         String query = lower(keyword);
+        Map<String, Map<String, Object>> profiles = platformProfiles();
+        Map<String, Map<String, Object>> preferences = store.identities();
+        Set<String> userIds = new LinkedHashSet<>(profiles.keySet());
+        userIds.addAll(preferences.keySet());
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> identity : store.identities().values()) {
-            Map<String, Object> view = new LinkedHashMap<>(identity);
-            Eligibility eligibility = eligibility(str(identity.get("studentNo")), identity.get("graduationYear"));
-            view.put("eligibility", eligibility.status());
-            view.put("grade", eligibility.grade());
-            view.put("gradeLabel", eligibility.label());
-            view.put("proofAllowed", eligibility.proofAllowed()
-                    || bool(identity.get("continueParticipate"), false));
-            view.put("enrollmentYear", eligibility.enrollmentYear());
-            view.put("graduationYear", eligibility.graduationYear());
+        for (String userId : userIds) {
+            Map<String, Object> preference = preferences.get(userId);
+            Map<String, Object> identity = mergeIdentity(profileFor(userId, profiles), preference, userId);
+            boolean optedIn = preference != null && (bool(preference.get("proofOptIn"), false)
+                    || bool(preference.get("continueParticipate"), false));
+            if (!hasIdentity(identity) && !optedIn) continue;
+            Map<String, Object> view = identityView(identity);
             if (!query.isEmpty()) {
-                String haystack = (str(identity.get("username")) + " " + str(identity.get("realName")) + " "
-                        + str(identity.get("studentNo"))).toLowerCase(Locale.ROOT);
+                String haystack = (str(view.get("username")) + " " + str(view.get("nickname")) + " "
+                        + str(view.get("realName")) + " " + str(view.get("studentNo")) + " "
+                        + str(view.get("college")) + " " + str(view.get("className")))
+                        .toLowerCase(Locale.ROOT);
                 if (!haystack.contains(query)) continue;
             }
-            if (!eligibilityFilter.isBlank() && !eligibilityFilter.equals(eligibility.status())) continue;
+            String eligibilityStatus = str(view.get("eligibility"));
+            if (!eligibilityFilter.isBlank() && !eligibilityFilter.equals(eligibilityStatus)) continue;
             rows.add(view);
         }
         rows.sort(Comparator.comparing((Map<String, Object> row) -> str(row.get("updatedAt"))).reversed());
@@ -358,8 +557,9 @@ final class ActivityService {
         result.put("templateUploadedAt", str(settings.get("templateUploadedAt")));
         result.put("defaultIssuer", str(settings.get("defaultIssuer")));
         result.put("defaultCollege", str(settings.get("defaultCollege")));
+        result.put("defaultAffiliatedUnit", str(settings.get("defaultAffiliatedUnit")));
         result.put("defaultProofPrefix", str(settings.get("defaultProofPrefix")).isBlank()
-                ? "SWUSTMC" : str(settings.get("defaultProofPrefix")));
+                ? "CS" : str(settings.get("defaultProofPrefix")));
         return result;
     }
 
@@ -367,6 +567,7 @@ final class ActivityService {
         Map<String, Object> settings = store.settings();
         settings.put("defaultIssuer", optional(body.get("defaultIssuer"), 60));
         settings.put("defaultCollege", optional(body.get("defaultCollege"), 60));
+        settings.put("defaultAffiliatedUnit", optional(body.get("defaultAffiliatedUnit"), 80));
         settings.put("defaultProofPrefix", optional(body.get("defaultProofPrefix"), 30));
         settings.put("updatedAt", Instant.now().toString());
         store.writeSettings(settings);
@@ -394,6 +595,12 @@ final class ActivityService {
         return bytes;
     }
 
+    Path templatePath() {
+        Path path = store.templatePath();
+        if (!Files.isRegularFile(path)) throw Web.notFound("尚未上传活动证明模板");
+        return path;
+    }
+
     String templateName() {
         String name = repairFileName(str(store.settings().get("templateName")));
         return name.isBlank() ? "template.docx" : name;
@@ -405,29 +612,30 @@ final class ActivityService {
         List<Map<String, Object>> activities = selectedActivities(activityIds);
         String effectiveMode = "all".equalsIgnoreCase(mode) ? "all" : "any";
         Map<String, Set<String>> passed = passedActivities(activities);
-        Map<String, Map<String, Object>> identities = store.identities();
+        Map<String, Map<String, Object>> profiles = platformProfiles();
+        Map<String, Map<String, Object>> preferences = store.identities();
         List<Map<String, Object>> eligible = new ArrayList<>();
         List<Map<String, Object>> excluded = new ArrayList<>();
         Set<String> seenStudents = new LinkedHashSet<>();
         for (Map.Entry<String, Set<String>> entry : passed.entrySet()) {
             String userId = entry.getKey();
             if ("all".equals(effectiveMode) && entry.getValue().size() < activities.size()) continue;
-            Map<String, Object> identity = identities.get(userId);
+            Map<String, Object> identity = mergeIdentity(profileFor(userId, profiles), preferences.get(userId), userId);
             ParticipationUser user = participationUser(userId);
             List<Map<String, Object>> matched = new ArrayList<>();
             for (Map<String, Object> activity : activities) {
                 if (entry.getValue().contains(str(activity.get("id")))) matched.add(activity);
             }
             Map<String, Object> row = participantRow("ACTIVITY", userId, user.username, user.nickname,
-                    identity == null ? "" : identity.get("realName"),
-                    identity == null ? "" : identity.get("studentNo"),
-                    identity == null ? "" : identity.get("college"),
-                    identity == null ? "" : identity.get("className"),
-                    identity == null ? "" : identity.get("major"),
-                    identity == null ? "" : identity.get("graduationYear"),
+                    identity.get("realName"),
+                    identity.get("studentNo"),
+                    identity.get("college"),
+                    identity.get("className"),
+                    identity.get("major"),
+                    identity.get("graduationYear"),
                     matched);
-            boolean optIn = identity != null && bool(identity.get("proofOptIn"), false);
-            boolean continueParticipate = identity != null && bool(identity.get("continueParticipate"), false);
+            boolean optIn = bool(identity.get("proofOptIn"), false);
+            boolean continueParticipate = bool(identity.get("continueParticipate"), false);
             classify(row, optIn, continueParticipate);
             if (Boolean.TRUE.equals(row.get("included"))) {
                 if (!str(row.get("studentNo")).isBlank()) seenStudents.add(str(row.get("studentNo")));
@@ -455,15 +663,21 @@ final class ActivityService {
         excluded.sort(Comparator.comparing(row -> str(row.get("realName"))));
         Map<String, Object> settings = store.settings();
         String prefix = str(settings.get("defaultProofPrefix"));
-        if (prefix.isBlank()) prefix = "SWUSTMC";
-        String stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
+        if (prefix.isBlank()) prefix = "CS";
         List<String> titles = activities.stream().map(activity -> str(activity.get("title"))).toList();
+        LocalDate firstActivityDate = activityDate(activities);
         Map<String, Object> defaults = new LinkedHashMap<>();
-        defaults.put("proofNo", prefix + "-" + stamp);
+        defaults.put("proofNo", firstActivityDate.getYear() + prefix + "XXXX");
         defaults.put("issueDate", LocalDate.now().format(DATE));
         defaults.put("issuer", str(settings.get("defaultIssuer")));
+        String affiliatedUnit = str(settings.get("defaultAffiliatedUnit"));
+        if (affiliatedUnit.isBlank()) affiliatedUnit = "计算机科学与技术学院";
+        defaults.put("affiliatedUnit", affiliatedUnit);
         defaults.put("activityText", String.join("、", titles));
         defaults.put("proofNoPrefix", prefix);
+        defaults.put("activityYear", firstActivityDate.getYear());
+        defaults.put("activityMonth", firstActivityDate.getMonthValue());
+        defaults.put("activityDay", firstActivityDate.getDayOfMonth());
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("mode", effectiveMode);
         result.put("activityIds", activities.stream().map(activity -> str(activity.get("id"))).toList());
@@ -499,6 +713,9 @@ final class ActivityService {
     }
 
     private void classify(Map<String, Object> row, boolean optIn, boolean continueParticipate) {
+        boolean nonStudent = bool(row.get("nonStudent"), false)
+                || NON_STUDENT_CLASS.equals(str(row.get("className")).trim());
+        row.put("nonStudent", nonStudent);
         Eligibility eligibility = eligibility(row.get("studentNo"), row.get("graduationYear"));
         row.put("eligibility", eligibility.status());
         row.put("grade", eligibility.grade());
@@ -530,6 +747,8 @@ final class ActivityService {
         if (proofNo.isBlank()) proofNo = str(defaults.get("proofNo"));
         String activityText = optional(body.get("activityText"), 300);
         if (activityText.isBlank()) activityText = str(defaults.get("activityText"));
+        String affiliatedUnit = optional(body.get("affiliatedUnit"), 80);
+        if (affiliatedUnit.isBlank()) affiliatedUnit = str(defaults.get("affiliatedUnit"));
 
         List<Map<String, Object>> rows = new ArrayList<>();
         int excluded = 0;
@@ -577,14 +796,25 @@ final class ActivityService {
         put(values, "issuer", issuer);
         put(values, "activities", activityText);
         put(values, "activityCount", String.valueOf(activityIds.size()));
+        put(values, "活动年份", str(defaults.get("activityYear")));
+        put(values, "活动月份", str(defaults.get("activityMonth")));
+        put(values, "活动日期", str(defaults.get("activityDay")));
+        put(values, "活动名称", activityText);
+        put(values, "挂靠单位", affiliatedUnit);
+        put(values, "affiliatedUnit", affiliatedUnit);
+        put(values, "签发单位", issuer);
+        put(values, "编号前缀", str(defaults.get("proofNoPrefix")));
         put(values, "generatedAt", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
         byte[] docx = ProofService.renderGroup(template, values, tableRows);
 
         String exportId = "exp_" + Long.toHexString(System.nanoTime());
-        String stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
-        String filename = safeFileName("活动证明_" + (activityText.isBlank() ? proofNo : activityText) + "_" + stamp
-                + ".docx");
-        if (filename.length() > 120) filename = filename.substring(0, 110) + ".docx";
+        int activityYear = number(defaults.get("activityYear"), LocalDate.now().getYear());
+        int activityMonth = Math.max(1, Math.min(12, number(defaults.get("activityMonth"), 1)));
+        int activityDay = Math.max(1, Math.min(31, number(defaults.get("activityDay"), 1)));
+        String dateText = LocalDate.of(activityYear, activityMonth, activityDay).format(FILE_DATE);
+        String filenameBase = dateText + (activityText.isBlank() ? proofNo : activityText);
+        if (filenameBase.length() > 90) filenameBase = filenameBase.substring(0, 90);
+        String filename = safeFileName(filenameBase + "活动证明.docx");
         store.saveExport(exportId, docx);
 
         Map<String, Object> record = new LinkedHashMap<>();
@@ -626,23 +856,25 @@ final class ActivityService {
         Set<String> fixedNos = new LinkedHashSet<>();
         for (Map<String, Object> row : fixedParticipants()) fixedNos.add(str(row.get("studentNo")));
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> identity : store.identities().values()) {
-            String studentNo = str(identity.get("studentNo"));
-            String realName = str(identity.get("realName"));
+        for (Map<String, Object> profile : platformProfiles().values()) {
+            Map<String, Object> fields = profileFields(profile);
+            String studentNo = str(fields.get("studentId"));
+            String realName = str(fields.get("realName"));
             if (studentNo.isBlank() || realName.isBlank()) continue;
             if (fixedNos.contains(studentNo)) continue;
-            String haystack = (str(identity.get("username")) + " " + realName + " " + studentNo
-                    + " " + str(identity.get("className"))).toLowerCase(Locale.ROOT);
+            String haystack = (str(profile.get("username")) + " " + str(profile.get("nickname")) + " "
+                    + realName + " " + studentNo + " " + str(fields.get("className")))
+                    .toLowerCase(Locale.ROOT);
             if (!query.isEmpty() && !haystack.contains(query)) continue;
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("userId", identity.get("userId"));
-            row.put("username", identity.get("username"));
+            row.put("userId", profile.get("id"));
+            row.put("username", profile.get("username"));
             row.put("realName", realName);
             row.put("studentNo", studentNo);
-            row.put("className", identity.get("className"));
-            row.put("college", identity.get("college"));
-            row.put("major", identity.get("major"));
-            row.put("graduationYear", identity.get("graduationYear"));
+            row.put("className", fields.get("className"));
+            row.put("college", fields.get("college"));
+            row.put("major", fields.get("major"));
+            row.put("graduationYear", null);
             rows.add(row);
         }
         rows.sort(Comparator.comparing(row -> str(row.get("realName"))));
@@ -736,6 +968,13 @@ final class ActivityService {
         return zip;
     }
 
+    Path exportPath(String id) {
+        if (id == null || !id.matches("exp_[0-9a-f]+")) throw Web.notFound("导出文件不存在");
+        Path path = store.exportPath(id);
+        if (!Files.isRegularFile(path)) throw Web.notFound("导出文件不存在");
+        return path;
+    }
+
     String exportFilename(String id) {
         for (Map<String, Object> record : store.exports()) {
             if (id.equals(str(record.get("id")))) return str(record.get("filename"));
@@ -744,15 +983,19 @@ final class ActivityService {
     }
 
     /** 用户为自己的已核验活动生成证明（单份 DOCX，适合直接下载或打印）。 */
-    byte[] userProof(AuthUser user, List<String> activityIds) throws IOException {
-        Map<String, Object> identity = store.identities().get(user.id);
-        if (identity == null || !bool(identity.get("proofOptIn"), false)) {
-            throw Web.badRequest("你尚未开启活动证明，请先在「我的资料」中填写身份信息");
+    ProofFile userProof(AuthUser user, List<String> activityIds) throws IOException {
+        Map<String, Map<String, Object>> preferences = store.identities();
+        Map<String, Object> identity = mergeIdentity(profileOf(user), preferences.get(user.id), user.id);
+        if (bool(identity.get("nonStudent"), false)) {
+            throw Web.badRequest("已选择「非本校学生 / 已毕业学生」，不进入活动证明名单");
+        }
+        if (!bool(identity.get("proofOptIn"), false)) {
+            throw Web.badRequest("你尚未开启活动证明，请先在「我的活动」中开启");
         }
         Eligibility eligibility = eligibility(str(identity.get("studentNo")), identity.get("graduationYear"));
         boolean continueParticipate = bool(identity.get("continueParticipate"), false);
         if (!eligibility.proofAllowed() && !continueParticipate) {
-            throw Web.badRequest(eligibility.label() + "已过默认参与时间段，请在身份信息中选择继续参与");
+            throw Web.badRequest(eligibility.label() + "已过默认参与时间段，请在参与设置中选择继续参与");
         }
         List<Map<String, Object>> activities = new ArrayList<>();
         List<String> passed = new ArrayList<>();
@@ -771,7 +1014,7 @@ final class ActivityService {
         if (template == null) throw Web.badRequest("管理员尚未上传活动证明模板");
         Map<String, Object> settings = store.settings();
         String prefix = str(settings.get("defaultProofPrefix"));
-        if (prefix.isBlank()) prefix = "SWUSTMC";
+        if (prefix.isBlank()) prefix = "CS";
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("realName", str(identity.get("realName")));
         row.put("studentNo", str(identity.get("studentNo")));
@@ -782,22 +1025,30 @@ final class ActivityService {
         row.put("graduationYear", identity.get("graduationYear"));
         row.put("activities", activities.stream().map(activity -> str(activity.get("title"))).toList());
         row.put("activityIds", passed);
-        String proofNo = prefix + "-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) + "-SELF";
+        String proofNo = activityDate(activities).getYear() + prefix + "XXXX";
         String issuer = str(settings.get("defaultIssuer"));
+        String affiliatedUnit = str(settings.get("defaultAffiliatedUnit"));
+        if (affiliatedUnit.isBlank()) affiliatedUnit = "计算机科学与技术学院";
         Map<String, String> values = proofValues(row, proofNo, LocalDate.now().format(DATE), issuer);
+        put(values, "活动名称", String.join("、", activities.stream()
+                .map(activity -> str(activity.get("title"))).toList()));
+        put(values, "签发单位", issuer);
+        put(values, "挂靠单位", affiliatedUnit);
+        put(values, "affiliatedUnit", affiliatedUnit);
+        put(values, "编号前缀", prefix);
+        putActivityDate(values, activities);
         List<Map<String, String>> tableRows = new ArrayList<>();
         Map<String, String> tableRow = new LinkedHashMap<>();
         tableRow.put("name", str(identity.get("realName")));
         tableRow.put("className", str(identity.get("className")));
         tableRow.put("studentNo", str(identity.get("studentNo")));
         tableRows.add(tableRow);
-        return ProofService.renderGroup(template, values, tableRows);
-    }
-
-    String userProofFilename(AuthUser user) {
-        Map<String, Object> identity = store.identities().get(user.id);
-        String name = identity == null ? "" : str(identity.get("realName"));
-        return safeFileName((name.isBlank() ? user.username : name) + "_活动证明.docx");
+        byte[] docx = ProofService.renderGroup(template, values, tableRows);
+        String titleText = String.join("、", activities.stream()
+                .map(activity -> str(activity.get("title"))).toList());
+        String filenameBase = activityDate(activities).format(FILE_DATE) + titleText;
+        if (filenameBase.length() > 90) filenameBase = filenameBase.substring(0, 90);
+        return new ProofFile(docx, safeFileName(filenameBase + "活动证明.docx"));
     }
 
     // ---------------------------------------------------------------- 已盖章 PDF
@@ -830,10 +1081,10 @@ final class ActivityService {
         } else {
             List<String> userIds = stringList(body.get("userIds"));
             if (userIds.isEmpty()) throw Web.badRequest("请选择参与名单");
-            Map<String, Map<String, Object>> identities = store.identities();
+            Map<String, Map<String, Object>> profiles = platformProfiles();
+            Map<String, Map<String, Object>> preferences = store.identities();
             for (String userId : userIds) {
-                Map<String, Object> identity = identities.get(userId);
-                if (identity == null) continue;
+                Map<String, Object> identity = mergeIdentity(profileFor(userId, profiles), preferences.get(userId), userId);
                 Map<String, Object> participant = new LinkedHashMap<>();
                 participant.put("userId", userId);
                 participant.put("username", str(identity.get("username")));
@@ -926,6 +1177,22 @@ final class ActivityService {
         return bytes;
     }
 
+    Path stampedPath(String id) {
+        Map<String, Object> record = findStamped(id);
+        if (record == null || !bool(record.get("uploaded"), false)) throw Web.notFound("盖章文件不存在");
+        Path path = store.stampedPath(id);
+        if (!Files.isRegularFile(path)) throw Web.notFound("盖章文件不存在");
+        return path;
+    }
+
+    Path myStampedPath(AuthUser user, String id) {
+        Map<String, Object> record = findStamped(id);
+        if (record == null || !bool(record.get("uploaded"), false) || !matchesParticipant(record, user)) {
+            throw Web.notFound("盖章文件不存在");
+        }
+        return stampedPath(id);
+    }
+
     String stampedFilename(String id) {
         Map<String, Object> record = findStamped(id);
         return record == null ? "盖章证明.pdf" : str(record.get("filename"));
@@ -954,8 +1221,8 @@ final class ActivityService {
     }
 
     private boolean matchesParticipant(Map<String, Object> record, AuthUser user) {
-        Map<String, Object> identity = store.identities().get(user.id);
-        String studentNo = identity == null ? "" : str(identity.get("studentNo"));
+        Map<String, Object> identity = mergeIdentity(profileOf(user), store.identities().get(user.id), user.id);
+        String studentNo = str(identity.get("studentNo"));
         Object participants = record.get("participants");
         if (!(participants instanceof List<?> list)) return false;
         for (Object item : list) {
@@ -1027,6 +1294,9 @@ final class ActivityService {
 
     private String exclusionReason(boolean optIn, boolean continueParticipate, Map<String, Object> row,
                                     Eligibility eligibility) {
+        if (bool(row.get("nonStudent"), false) || NON_STUDENT_CLASS.equals(str(row.get("className")).trim())) {
+            return "非本校学生 / 已毕业学生，不进入活动证明名单";
+        }
         if (!optIn) return "未开启活动证明";
         if (!eligibility.proofAllowed() && !continueParticipate) {
             return ("SENIOR".equals(eligibility.status()) ? "大四" : "已毕业") + "，已过默认参与时间段";
@@ -1057,6 +1327,27 @@ final class ActivityService {
         put(values, "issuer", issuer);
         put(values, "generatedAt", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
         return values;
+    }
+
+    private static void putActivityDate(Map<String, String> values, List<Map<String, Object>> activities) {
+        LocalDate date = activityDate(activities);
+        put(values, "活动年份", String.valueOf(date.getYear()));
+        put(values, "活动月份", String.valueOf(date.getMonthValue()));
+        put(values, "活动日期", String.valueOf(date.getDayOfMonth()));
+    }
+
+    private static LocalDate activityDate(List<Map<String, Object>> activities) {
+        LocalDate earliest = null;
+        for (Map<String, Object> activity : activities) {
+            String start = str(activity.get("startTime"));
+            if (start.length() < 10) continue;
+            try {
+                LocalDate date = LocalDate.parse(start.substring(0, 10));
+                if (earliest == null || date.isBefore(earliest)) earliest = date;
+            } catch (Exception ignored) {
+            }
+        }
+        return earliest == null ? LocalDate.now() : earliest;
     }
 
     private static void put(Map<String, String> values, String key, String value) {
@@ -1110,29 +1401,322 @@ final class ActivityService {
     private record ParticipationUser(String username, String nickname) {
     }
 
-    private Map<String, Object> identityView(AuthUser user, Map<String, Object> identity) {
+    private Map<String, Map<String, Object>> platformProfiles() {
+        Map<String, Map<String, Object>> profiles = new LinkedHashMap<>();
+        try {
+            for (Map<String, Object> profile : context.listUserProfiles()) {
+                String id = str(profile.get("id"));
+                if (!id.isEmpty()) profiles.put(id, profile);
+            }
+        } catch (LinkageError | RuntimeException e) {
+            warnLinkage(e);
+        }
+        if (profiles.isEmpty()) {
+            for (Map<String, Object> profile : platformDirectory.activeUsers()) {
+                String id = str(profile.get("id"));
+                if (!id.isEmpty()) profiles.put(id, profile);
+            }
+        }
+        return profiles;
+    }
+
+    /** 列表只含启用用户；历史报名用户可能已停用，仍按 ID 读取资料兜底。 */
+    private Map<String, Object> profileFor(String userId, Map<String, Map<String, Object>> profiles) {
+        Map<String, Object> profile = profiles == null ? null : profiles.get(userId);
+        if (profile != null) return profile;
+        try {
+            profile = context.findUserProfile(userId);
+            if (profile != null) return profile;
+        } catch (LinkageError | RuntimeException e) {
+            warnLinkage(e);
+        }
+        return platformDirectory.user(userId);
+    }
+
+    /** 插件热更新后宿主可能仍是旧版本；回退旧身份数据，避免后台页面整体 500。 */
+    private void warnLinkage(Throwable error) {
+        if (linkageWarned) return;
+        linkageWarned = true;
+        context.warn("宿主版本与活动插件不匹配，站点用户目录已改用插件内置数据库兜底；"
+                + "建议重启宿主服务后重新加载插件（" + error.getClass().getSimpleName() + "）");
+    }
+
+    private static Map<String, Object> profileOf(AuthUser user) {
+        Map<String, Object> profile = new LinkedHashMap<>();
+        profile.put("id", user.id);
+        profile.put("username", user.username);
+        profile.put("nickname", user.nickname);
+        profile.put("updateTime", user.updateTime);
+        profile.put("fields", user.fields);
+        return profile;
+    }
+
+    /** 合并站点个人资料与插件内旧的参与偏好；资料字段以平台为准，旧身份仅作兼容兜底。 */
+    private static Map<String, Object> mergeIdentity(Map<String, Object> profile, Map<String, Object> preference,
+                                                String fallbackUserId) {
+        Map<String, Object> fields = profileFields(profile);
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("userId", user.id);
-        result.put("username", user.username);
-        result.put("proofOptIn", identity != null && bool(identity.get("proofOptIn"), false));
-        result.put("continueParticipate", identity != null && bool(identity.get("continueParticipate"), false));
-        result.put("realName", identity == null ? "" : str(identity.get("realName")));
-        result.put("studentNo", identity == null ? "" : str(identity.get("studentNo")));
-        result.put("college", identity == null ? "" : str(identity.get("college")));
-        result.put("className", identity == null ? "" : str(identity.get("className")));
-        result.put("major", identity == null ? "" : str(identity.get("major")));
-        result.put("graduationYear", identity == null ? null : identity.get("graduationYear"));
-        result.put("updatedAt", identity == null ? "" : str(identity.get("updatedAt")));
+        String userId = profile == null ? "" : str(profile.get("id"));
+        result.put("userId", userId.isBlank() ? str(fallbackUserId) : userId);
+        result.put("username", profile != null ? str(profile.get("username"))
+                : preference == null ? "" : str(preference.get("username")));
+        result.put("nickname", profile != null ? str(profile.get("nickname"))
+                : preference == null ? "" : str(preference.get("nickname")));
+        String profileClass = str(fields.get("className")).trim();
+        String preferenceClass = preference == null ? "" : str(preference.get("className")).trim();
+        boolean nonStudent = NON_STUDENT_CLASS.equals(profileClass)
+                || (profileClass.isEmpty() && NON_STUDENT_CLASS.equals(preferenceClass));
+        result.put("nonStudent", nonStudent);
+        if (nonStudent) {
+            result.put("school", "");
+            result.put("realName", "");
+            result.put("studentNo", "");
+            result.put("college", "");
+            result.put("className", NON_STUDENT_CLASS);
+            result.put("major", "");
+        } else {
+            result.put("school", profileField(fields, preference, "school", "school"));
+            result.put("realName", profileField(fields, preference, "realName", "realName"));
+            result.put("studentNo", profileField(fields, preference, "studentId", "studentNo"));
+            result.put("college", profileField(fields, preference, "college", "college"));
+            result.put("className", profileClass.isEmpty()
+                    ? preferenceClass : profileClass);
+            result.put("major", profileField(fields, preference, "major", "major"));
+        }
+        int graduationYear = nonStudent || preference == null ? 0 : number(preference.get("graduationYear"), 0);
+        if (graduationYear > 0) result.put("graduationYear", graduationYear);
+        boolean completeIdentity = !nonStudent
+                && !str(result.get("realName")).isBlank()
+                && !str(result.get("studentNo")).isBlank()
+                && !str(result.get("className")).isBlank();
+        boolean explicitOptIn = preference != null && bool(preference.get("proofOptInSet"), false);
+        result.put("proofOptIn", !nonStudent && (explicitOptIn
+                ? bool(preference.get("proofOptIn"), false) : completeIdentity));
+        result.put("continueParticipate", !nonStudent
+                && preference != null && bool(preference.get("continueParticipate"), false));
+        String profileUpdatedAt = profile == null ? "" : str(profile.get("updateTime"));
+        String preferenceUpdatedAt = preference == null ? "" : str(preference.get("updatedAt"));
+        result.put("profileUpdatedAt", profileUpdatedAt);
+        result.put("preferencesUpdatedAt", preferenceUpdatedAt);
+        result.put("updatedAt", later(profileUpdatedAt, preferenceUpdatedAt));
+        boolean legacyIdentity = preference != null && (!str(preference.get("realName")).isBlank()
+                || !str(preference.get("studentNo")).isBlank());
+        result.put("source", !fields.isEmpty() ? "PLATFORM" : legacyIdentity ? "LEGACY" : "NONE");
+        return result;
+    }
+
+    private static Map<String, Object> profileFields(Map<String, Object> profile) {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        if (profile != null && profile.get("fields") instanceof Map<?, ?> raw) {
+            for (Map.Entry<?, ?> entry : raw.entrySet()) {
+                fields.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+        }
+        return fields;
+    }
+
+    private static String profileField(Map<String, Object> fields, Map<String, Object> preference,
+                                       String platformKey, String legacyKey) {
+        String value = str(fields.get(platformKey)).trim();
+        if (!value.isEmpty()) return value;
+        return preference == null ? "" : str(preference.get(legacyKey)).trim();
+    }
+
+    private static boolean hasIdentity(Map<String, Object> identity) {
+        return !str(identity.get("realName")).isBlank()
+                || !str(identity.get("studentNo")).isBlank()
+                || !str(identity.get("className")).isBlank()
+                || !str(identity.get("college")).isBlank()
+                || !str(identity.get("major")).isBlank()
+                || !str(identity.get("school")).isBlank();
+    }
+
+    private static String later(String first, String second) {
+        return str(first).compareTo(str(second)) >= 0 ? str(first) : str(second);
+    }
+
+    private Map<String, Object> identityView(Map<String, Object> identity) {
+        Map<String, Object> result = new LinkedHashMap<>(identity);
+        boolean nonStudent = bool(identity.get("nonStudent"), false)
+                || NON_STUDENT_CLASS.equals(str(identity.get("className")).trim());
+        result.put("nonStudent", nonStudent);
         Eligibility eligibility = eligibility(result.get("studentNo"), result.get("graduationYear"));
         result.put("eligibility", eligibility.status());
         result.put("grade", eligibility.grade());
         result.put("gradeLabel", eligibility.label());
-        result.put("defaultAllowed", eligibility.proofAllowed());
-        result.put("proofAllowed", eligibility.proofAllowed()
-                || (identity != null && bool(identity.get("continueParticipate"), false)));
+        result.put("defaultAllowed", !nonStudent && eligibility.proofAllowed());
+        result.put("proofAllowed", !nonStudent && (eligibility.proofAllowed()
+                || bool(identity.get("continueParticipate"), false)));
         result.put("enrollmentYear", eligibility.enrollmentYear());
         result.put("graduationYear", eligibility.graduationYear());
         return result;
+    }
+
+    private Map<String, Object> playtimeView(String userId) {
+        PlaytimeSource.Playtime value = playtime.playtime(userId);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("available", value.available());
+        result.put("totalMillis", value.totalMillis());
+        result.put("afkMillis", value.afkMillis());
+        result.put("activeMillis", value.activeMillis());
+        result.put("lastSeenAt", value.lastSeenAt());
+        return result;
+    }
+
+    /** 管理端选择统计服务器时使用的列表。 */
+    Map<String, Object> playtimeServers() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("items", playtime.servers());
+        result.put("source", playtime.status());
+        return result;
+    }
+
+    /** 手动绑定弹窗使用的站点用户列表。 */
+    Map<String, Object> playtimeUsers(String keyword, int page, int size) {
+        String query = lower(keyword);
+        List<Map<String, Object>> all = new ArrayList<>();
+        for (Map<String, Object> profile : platformProfiles().values()) {
+            Map<String, Object> fields = profileFields(profile);
+            String username = str(profile.get("username"));
+            String nickname = str(profile.get("nickname"));
+            String realName = str(fields.get("realName"));
+            String studentNo = str(fields.get("studentId"));
+            String haystack = (username + " " + nickname + " " + realName + " " + studentNo)
+                    .toLowerCase(Locale.ROOT);
+            if (!query.isEmpty() && !haystack.contains(query)) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", str(profile.get("id")));
+            row.put("username", username);
+            row.put("nickname", nickname);
+            row.put("realName", realName);
+            row.put("studentNo", studentNo);
+            all.add(row);
+        }
+        Map<String, Object> paged = page(all, page, size);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("items", paged.get("records"));
+        result.put("total", paged.get("total"));
+        result.put("page", paged.get("page"));
+        result.put("size", paged.get("size"));
+        return result;
+    }
+
+    /** 管理员手动把服务器玩家绑定到指定站点账号。 */
+    synchronized Map<String, Object> bindPlayer(String serverId, String uuid, String userId) {
+        if (!playtime.available()) throw Web.badRequest("服务器在线时长数据暂不可用");
+        Map<String, Object> profile = profileFor(userId, platformProfiles());
+        if (profile == null) throw Web.notFound("用户不存在");
+        if (!"ACTIVE".equals(str(profile.get("status")))) throw Web.badRequest("该账号已停用");
+        Map<String, Object> player = playtime.player(serverId, uuid);
+        if (player == null) throw Web.notFound("服务器玩家不存在");
+        String sitePlayerId = "";
+        String sitePlayerName = str(player.get("playerName"));
+        Map<String, Object> sitePlayer = context.findPlayer(uuid, sitePlayerName);
+        if (sitePlayer != null && sitePlayer.get("owner") instanceof Map<?, ?> owner
+                && userId.equals(str(owner.get("id")))) {
+            sitePlayerId = str(sitePlayer.get("id"));
+            sitePlayerName = str(sitePlayer.get("name"));
+        }
+        if (!playtime.bindUser(serverId, uuid, userId, sitePlayerId, sitePlayerName)) {
+            throw Web.badRequest("绑定失败，请确认服务器统计库可写");
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("bound", true);
+        result.put("siteUserId", userId);
+        result.put("siteUsername", str(profile.get("username")));
+        return result;
+    }
+
+    /** 按站点角色名/UUID 自动补全服务器玩家与站点账号的绑定。 */
+    private int bindServerPlayers(List<String> serverIds) {
+        if (!playtime.available()) return 0;
+        int bound = 0;
+        for (Map<String, Object> player : playtime.unboundPlayers(serverIds)) {
+            Map<String, Object> sitePlayer = context.findPlayer(
+                    str(player.get("uuid")), str(player.get("playerName")));
+            if (sitePlayer == null || !(sitePlayer.get("owner") instanceof Map<?, ?> owner)) continue;
+            String siteUserId = str(owner.get("id"));
+            if (siteUserId.isBlank()) continue;
+            if (playtime.bindUser(str(player.get("serverId")), str(player.get("uuid")), siteUserId,
+                    str(sitePlayer.get("id")), str(sitePlayer.get("name")))) {
+                bound++;
+            }
+        }
+        if (bound > 0) context.info("已根据角色名自动绑定 " + bound + " 个服务器玩家");
+        return bound;
+    }
+
+    private List<Map<String, Object>> selectedServers(List<String> ids) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
+        for (Map<String, Object> server : playtime.servers()) {
+            byId.put(str(server.get("id")), server);
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (String id : ids) {
+            Map<String, Object> server = byId.get(id);
+            if (server == null) {
+                server = new LinkedHashMap<>();
+                server.put("id", id);
+                server.put("name", id);
+                server.put("address", "");
+                server.put("visible", true);
+            }
+            result.add(server);
+        }
+        return result;
+    }
+
+    private static void applyPlaytime(Map<String, Object> row, PlaytimeSource.Playtime value,
+                                      int requiredMinutes, List<String> serverIds) {
+        String mode = requiredMinutes > 0 ? "DURATION"
+                : serverIds != null && !serverIds.isEmpty() ? "ENTERED" : "NONE";
+        row.put("playtimeCheck", mode);
+        row.put("playtimeAvailable", value.available());
+        row.put("playtimeTotalMillis", value.totalMillis());
+        row.put("playtimeAfkMillis", value.afkMillis());
+        row.put("playtimeActiveMillis", value.activeMillis());
+        row.put("playtimeLastSeenAt", value.lastSeenAt());
+        row.put("playtimePlayed", value.played());
+        boolean eligible = switch (mode) {
+            case "DURATION" -> value.available() && value.activeMillis() >= requiredMinutes * 60_000L;
+            case "ENTERED" -> value.available() && value.played();
+            default -> true;
+        };
+        row.put("playtimeEligible", eligible);
+    }
+
+    /** 报名前校验最低活跃时长或是否进入过所选服务器；未设置任何要求时返回 null。 */
+    private PlaytimeSource.Playtime checkPlaytime(Map<String, Object> activity, String userId) {
+        int minutes = number(activity.get("minPlaytimeMinutes"), 0);
+        List<String> serverIds = stringList(activity.get("playtimeServerIds"));
+        if (minutes <= 0 && serverIds.isEmpty()) return null;
+        if (!playtime.available()) {
+            throw Web.badRequest("该活动要求服务器活跃时长，但在线时长数据尚未就绪，请联系管理员");
+        }
+        PlaytimeSource.Playtime value = playtime.playtime(userId, serverIds);
+        if (!value.available()) throw Web.badRequest("无法读取服务器在线时长，请稍后再试");
+        if (minutes <= 0) {
+            if (!value.played()) throw Web.badRequest("你尚未进入所选服务器，无法报名该活动");
+            return value;
+        }
+        String scope = serverIds.isEmpty() ? "服务器累计活跃时长" : "所选服务器累计活跃时长";
+        long required = minutes * 60_000L;
+        if (!value.played() || value.activeMillis() < required) {
+            String current = !value.played()
+                    ? "尚未在所选服务器游玩" : "当前累计活跃 " + durationText(value.activeMillis());
+            throw Web.badRequest("该活动要求" + scope + "不少于 " + durationText(required)
+                    + "，" + current + "，达到后即可报名");
+        }
+        return value;
+    }
+
+    static String durationText(long millis) {
+        long minutes = Math.max(0, millis) / 60_000L;
+        long hours = minutes / 60;
+        long rest = minutes % 60;
+        if (hours <= 0) return rest + " 分钟";
+        return rest == 0 ? hours + " 小时" : hours + " 小时 " + rest + " 分钟";
     }
 
     private Map<String, Object> publicRow(Map<String, Object> activity, AuthUser user) {
@@ -1316,10 +1900,103 @@ final class ActivityService {
     private static String time(Object value) {
         String text = str(value).trim();
         if (text.isEmpty()) return "";
-        if (!text.matches("\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2})?)?")) {
-            throw Web.badRequest("时间格式不正确");
+        try {
+            return parseDateTime(text);
+        } catch (Exception e) {
+            throw Web.badRequest("时间格式无法识别，可填写 2026-12-05、2026/12/5 19:30、2026年12月5日 19:30 等");
         }
-        return text;
+    }
+
+    /** 宽容解析常见日期时间写法，统一保存为 yyyy-MM-dd'T'HH:mm。 */
+    private static String parseDateTime(String raw) {
+        String normalized = normalizeDigits(raw)
+                .replace('：', ':')
+                .replace('／', '/')
+                .replace('－', '-')
+                .replace('—', '-')
+                .replace("年", "-")
+                .replace("月", "-")
+                .replace("日", " ")
+                .replace("号", " ")
+                .replace("时", ":")
+                .replace("点", ":")
+                .replace("分", ":")
+                .replace('T', ' ')
+                .replace('t', ' ')
+                .replace('/', '-')
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (normalized.isEmpty()) throw new IllegalArgumentException();
+        String meridiem = "";
+        for (String marker : List.of("凌晨", "早上", "上午", "中午", "下午", "傍晚", "晚上")) {
+            if (normalized.contains(marker)) {
+                meridiem = marker;
+                normalized = normalized.replace(marker, " ").replaceAll("\\s+", " ").trim();
+                break;
+            }
+        }
+        String englishMeridiem = normalized.matches("(?si).*\\bpm\\b.*") ? "pm"
+                : normalized.matches("(?si).*\\bam\\b.*") ? "am" : "";
+        normalized = normalized.replaceAll("(?i)\\b(am|pm)\\b", " ")
+                .replaceAll("\\s+", " ").trim();
+        int space = normalized.indexOf(' ');
+        String datePart = (space < 0 ? normalized : normalized.substring(0, space)).replace('.', '-');
+        String timePart = space < 0 ? "" : normalized.substring(space + 1).trim();
+        String[] dateBits = datePart.split("-");
+        int year;
+        int month;
+        int day;
+        if (dateBits.length == 3) {
+            if (dateBits[0].length() == 4) {
+                year = Integer.parseInt(dateBits[0]);
+                month = Integer.parseInt(dateBits[1]);
+                day = Integer.parseInt(dateBits[2]);
+            } else if (dateBits[2].length() == 4) {
+                year = Integer.parseInt(dateBits[2]);
+                month = Integer.parseInt(dateBits[0]);
+                day = Integer.parseInt(dateBits[1]);
+            } else {
+                year = Integer.parseInt(dateBits[0]);
+                month = Integer.parseInt(dateBits[1]);
+                day = Integer.parseInt(dateBits[2]);
+            }
+        } else if (dateBits.length == 2) {
+            year = LocalDate.now().getYear();
+            month = Integer.parseInt(dateBits[0]);
+            day = Integer.parseInt(dateBits[1]);
+        } else {
+            throw new IllegalArgumentException();
+        }
+        if (year >= 0 && year < 100) year += 2000;
+        if (year < 1 || year > 9999) throw new IllegalArgumentException();
+        int hour = 0;
+        int minute = 0;
+        if (!timePart.isEmpty()) {
+            String[] timeBits = timePart.split(":");
+            hour = Integer.parseInt(timeBits[0].trim());
+            if (timeBits.length > 1) {
+                String minuteText = timeBits[1].trim().replaceAll("^([0-9]{1,2}).*$", "$1");
+                minute = minuteText.isEmpty() ? 0 : Integer.parseInt(minuteText);
+            }
+        }
+        if (List.of("下午", "傍晚", "晚上").contains(meridiem) && hour < 12) hour += 12;
+        else if ("中午".equals(meridiem) && hour < 11) hour += 12;
+        else if ("凌晨".equals(meridiem) && hour == 12) hour = 0;
+        else if (List.of("早上", "上午").contains(meridiem) && hour == 12) hour = 0;
+        if ("pm".equals(englishMeridiem) && hour < 12) hour += 12;
+        else if ("am".equals(englishMeridiem) && hour == 12) hour = 0;
+        LocalDate.of(year, month, day);
+        LocalTime.of(hour, minute);
+        return String.format(Locale.ROOT, "%04d-%02d-%02dT%02d:%02d",
+                year, month, day, hour, minute);
+    }
+
+    private static String normalizeDigits(String value) {
+        StringBuilder out = new StringBuilder(value.length());
+        for (char c : value.toCharArray()) {
+            out.append(c >= '０' && c <= '９' ? (char) ('0' + (c - '０')) : c);
+        }
+        return out.toString();
     }
 
     private static String lower(Object value) {

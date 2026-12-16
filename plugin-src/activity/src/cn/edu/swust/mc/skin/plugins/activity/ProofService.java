@@ -149,6 +149,47 @@ final class ProofService {
             }
             table.appendChild(row);
         }
+        applyTableFont(table);
+    }
+
+    /** 附录表格统一使用宋体五号（10.5pt = 21 半磅）。 */
+    private static void applyTableFont(Element table) {
+        NodeList runs = table.getElementsByTagNameNS(W_NS, "r");
+        for (int i = 0; i < runs.getLength(); i++) {
+            if (!(runs.item(i) instanceof Element run)) continue;
+            Element rPr = firstChild(run, "rPr");
+            if (rPr == null) {
+                rPr = run.getOwnerDocument().createElementNS(W_NS, "w:rPr");
+                run.insertBefore(rPr, run.getFirstChild());
+            }
+            Element rFonts = firstChild(rPr, "rFonts");
+            if (rFonts == null) {
+                rFonts = run.getOwnerDocument().createElementNS(W_NS, "w:rFonts");
+                rPr.insertBefore(rFonts, rPr.getFirstChild());
+            }
+            rFonts.setAttributeNS(W_NS, "w:ascii", "宋体");
+            rFonts.setAttributeNS(W_NS, "w:hAnsi", "宋体");
+            rFonts.setAttributeNS(W_NS, "w:eastAsia", "宋体");
+            rFonts.setAttributeNS(W_NS, "w:cs", "宋体");
+            setHalfPoints(rPr, "sz");
+            setHalfPoints(rPr, "szCs");
+        }
+    }
+
+    private static void setHalfPoints(Element rPr, String localName) {
+        Element size = firstChild(rPr, localName);
+        if (size == null) {
+            size = rPr.getOwnerDocument().createElementNS(W_NS, "w:" + localName);
+            rPr.appendChild(size);
+        }
+        size.setAttributeNS(W_NS, "w:val", "21");
+    }
+
+    private static Element firstChild(Element parent, String localName) {
+        for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (node instanceof Element element && localName.equals(element.getLocalName())) return element;
+        }
+        return null;
     }
 
     private static void fillCell(List<Element> cells, int index, String text) {
@@ -163,6 +204,13 @@ final class ProofService {
         NodeList texts = paragraph.getElementsByTagNameNS(W_NS, "t");
         if (texts.getLength() == 0) {
             if (text == null || text.isEmpty()) return;
+            Document document = paragraph.getOwnerDocument();
+            Element run = document.createElementNS(W_NS, "w:r");
+            Element node = document.createElementNS(W_NS, "w:t");
+            node.setAttributeNS(XML_NS, "xml:space", "preserve");
+            node.setTextContent(text);
+            run.appendChild(node);
+            paragraph.appendChild(run);
             return;
         }
         for (int i = 0; i < texts.getLength(); i++) {

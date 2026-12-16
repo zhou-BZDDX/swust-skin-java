@@ -72,7 +72,7 @@ export async function renderApiKeys(main, ctx) {
       </div>
     </section>
     <div class="panel table-panel">
-      <table class="data-table api-key-table">
+      <table class="data-table api-key-table" data-table-key="admin-api-keys">
         <thead><tr><th>名称</th><th>所有者</th><th>密钥前缀</th><th>权限</th><th>最近使用</th><th>有效期</th><th>操作</th></tr></thead>
         <tbody data-api-key-rows></tbody>
       </table>

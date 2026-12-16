@@ -334,6 +334,86 @@ public final class AdminRoutes {
             ctx.ok(Map.of("role", Authz.roleMap(role)));
         });
 
+        router.get("/api/admin/roles/:id/users", ctx -> {
+            Auth.requirePermission(ctx, "system:role:view");
+            Map<String, Object> role = Roles.row(app.db, ctx.param("id"));
+            if (role == null) throw Web.notFound("角色不存在");
+            Map<String, String> query = new LinkedHashMap<>(ctx.query);
+            query.put("roleId", Authz.str(role.get("id")));
+            Map<String, Object> data = Users.page(app.db, query);
+            data.put("role", Authz.roleMap(role));
+            ctx.ok(data);
+        });
+
+        router.get("/api/admin/roles/:id/users/candidates", ctx -> {
+            Auth.requirePermission(ctx, "system:user:assign-role");
+            Map<String, Object> role = Roles.row(app.db, ctx.param("id"));
+            if (role == null) throw Web.notFound("角色不存在");
+            Map<String, String> query = new LinkedHashMap<>(ctx.query);
+            query.remove("roleId");
+            query.put("excludeRoleId", Authz.str(role.get("id")));
+            ctx.ok(Users.page(app.db, query));
+        });
+
+        router.post("/api/admin/roles/:id/users", ctx -> {
+            Auth.requirePermission(ctx, "system:user:assign-role");
+            Map<String, Object> role = Roles.row(app.db, ctx.param("id"));
+            if (role == null) throw Web.notFound("角色不存在");
+            String roleId = Authz.str(role.get("id"));
+            if (!"ACTIVE".equals(Authz.str(role.get("status")))) {
+                throw Web.conflict("角色已停用，不能分配");
+            }
+            assertCanGrantRoles(app.db, ctx.user, List.of(roleId));
+            Map<String, Object> body = ctx.json();
+            List<String> userIds = new ArrayList<>();
+            if (body.get("userIds") instanceof List<?>) {
+                userIds.addAll(Users.stringList(body.get("userIds")));
+            } else if (body.get("userId") != null) {
+                userIds.add(Authz.str(body.get("userId")));
+            }
+            Set<String> uniqueUserIds = new LinkedHashSet<>();
+            for (String userId : userIds) {
+                String id = userId == null ? "" : userId.trim();
+                if (!id.isEmpty()) uniqueUserIds.add(id);
+            }
+            if (uniqueUserIds.isEmpty()) throw Web.badRequest("请选择要添加的用户");
+            List<AuthUser> targets = new ArrayList<>();
+            for (String userId : uniqueUserIds) {
+                AuthUser target = targetUser(app, userId);
+                assertCanManage(ctx.user, target);
+                targets.add(target);
+            }
+            int added = 0;
+            for (AuthUser target : targets) {
+                List<String> nextRoles = new ArrayList<>(target.roleIds);
+                if (!nextRoles.contains(roleId)) {
+                    nextRoles.add(roleId);
+                    Users.update(app.db, target.id, Map.of("roleIds", nextRoles));
+                    added++;
+                }
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("added", added);
+            data.put("role", Authz.roleMap(Roles.row(app.db, roleId)));
+            ctx.ok(data);
+        });
+
+        router.delete("/api/admin/roles/:id/users/:userId", ctx -> {
+            Auth.requirePermission(ctx, "system:user:assign-role");
+            Map<String, Object> role = Roles.row(app.db, ctx.param("id"));
+            if (role == null) throw Web.notFound("角色不存在");
+            String roleId = Authz.str(role.get("id"));
+            AuthUser target = targetUser(app, ctx.param("userId"));
+            assertCanManage(ctx.user, target);
+            if (!target.roleIds.contains(roleId)) {
+                throw Web.badRequest("该用户不拥有此角色");
+            }
+            List<String> nextRoles = new ArrayList<>(target.roleIds);
+            nextRoles.remove(roleId);
+            Users.update(app.db, target.id, Map.of("roleIds", nextRoles));
+            ctx.ok(Map.of("ok", true));
+        });
+
         router.get("/api/admin/roles/:id", ctx -> {
             Auth.requirePermission(ctx, "system:role:view");
             Map<String, Object> role = Roles.row(app.db, ctx.param("id"));

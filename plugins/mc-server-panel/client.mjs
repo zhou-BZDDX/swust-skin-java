@@ -4,6 +4,8 @@ import { openConfig } from './config.mjs';
 import { openInstanceSettings } from './settings.mjs';
 import { openJavaManager } from './java.mjs';
 import { openSftpSettings, openSftpToken } from './sftp.mjs';
+import { openSchedules } from './schedules.mjs';
+import { openInjection } from './injection.mjs';
 
 const CONSOLE_INTERVAL = 1500;
 const HOME_INTERVAL = 5000;
@@ -95,6 +97,9 @@ export async function mount(root, ctx) {
   let homeTimer = null;
   let homeLoading = false;
   let logLines = [];
+  let consoleReady = false;
+  let logFilter = 'all';
+  let logSearch = '';
   let generation = 0;
   let subpageCleanup = null;
   const commandHistory = new Map();
@@ -228,6 +233,7 @@ export async function mount(root, ctx) {
       detailId = id;
       mode = 'detail';
       consoleAfter = 0;
+      consoleReady = false;
       logLines = [];
       historyIndex = -1;
       historyDraft = '';
@@ -294,7 +300,27 @@ export async function mount(root, ctx) {
           <section class="mcp-terminal-card">
             <header>
               <div><span class="mcp-terminal-dot"></span><strong>服务器终端</strong><span class="mcp-terminal-meta">实时日志</span></div>
-              <button class="btn btn-ghost btn-sm" data-clear-console>${ctx.icon('refresh')}清屏</button>
+              <div class="mcp-console-head-actions">
+                <div class="mcp-log-filters" role="group" aria-label="日志级别筛选">
+                  ${[
+                    ['all', '全部'],
+                    ['info', '信息'],
+                    ['warn', '警告'],
+                    ['error', '错误'],
+                    ['debug', '调试'],
+                  ]
+                    .map(
+                      ([level, label]) =>
+                        `<button type="button" data-log-level="${level}" class="${logFilter === level ? 'is-active' : ''}" aria-pressed="${logFilter === level}">${label}</button>`
+                    )
+                    .join('')}
+                </div>
+                <label class="mcp-log-search">
+                  ${ctx.icon('search')}
+                  <input type="search" data-log-search value="${esc(logSearch)}" placeholder="筛选日志…" aria-label="筛选终端日志" autocomplete="off" spellcheck="false" />
+                </label>
+                <button class="btn btn-ghost btn-sm" data-clear-console>${ctx.icon('refresh')}清屏</button>
+              </div>
             </header>
             <div class="mcp-terminal" data-console>
               <div class="mcp-console-empty">正在连接服务器控制台…</div>
@@ -347,6 +373,16 @@ export async function mount(root, ctx) {
             <div><strong>模组 / 插件</strong><small>查看实例 plugins 与 mods 目录中已安装内容</small></div>
             ${ctx.icon('chevron')}
           </button>
+          <button class="mcp-feature-card" data-feature="schedules">
+            <span>${ctx.icon('clock')}</span>
+            <div><strong>定时计划</strong><small>定时启动、停止、重启、备份或发送控制台指令</small></div>
+            ${ctx.icon('chevron')}
+          </button>
+          <button class="mcp-feature-card" data-feature="inject">
+            <span>${ctx.icon('shield')}</span>
+            <div><strong>一键注入</strong><small>注入皮肤站验证与在线时长上报，自动识别服务端</small></div>
+            ${ctx.icon('chevron')}
+          </button>
         </div>
         <div class="mcp-detail-foot">
           <span>实例目录：<code>${esc(instance.directory || '')}</code></span>
@@ -363,7 +399,10 @@ export async function mount(root, ctx) {
     if (!box) return;
     box.innerHTML = '';
     for (const line of logLines) appendLogLine(box, line, false);
+    applyLogFilter(box);
     scrollConsole(true);
+    // 刚渲染完时滚动容器可能还没完成布局，等一帧后再钉到底部。
+    requestAnimationFrame(() => scrollConsole(true));
   }
 
   function startConsole() {
@@ -398,11 +437,14 @@ export async function mount(root, ctx) {
           logLines = logLines.slice(remove);
           for (let index = 0; index < remove; index += 1) box.querySelector('.mcp-log-line')?.remove();
         }
+        applyLogFilter(box);
         consoleAfter = Number(data.next || consoleAfter);
         // 控制台响应外层只有 running/players，CPU、内存、运行时长在 status 子对象里。
         applyRuntime(data.status || data);
         renderPlayers(data.players || []);
-        scrollConsole();
+        const firstLoad = !consoleReady;
+        consoleReady = true;
+        scrollConsole(firstLoad || Boolean(data.truncated));
       } catch (error) {
         if (token !== consoleToken) return;
         const empty = root.querySelector('.mcp-console-empty');
@@ -425,7 +467,11 @@ export async function mount(root, ctx) {
     const empty = box.querySelector('.mcp-console-empty');
     if (empty) empty.remove();
     const row = document.createElement('div');
-    row.className = `mcp-log-line ${line.system ? 'is-system' : ''}`;
+    const level = detectLogLevel(line);
+    const rawText = stripAnsi(line.text);
+    row.className = `mcp-log-line ${line.system ? 'is-system' : ''}${level !== 'info' ? ` is-${level}` : ''}`.trim();
+    row.dataset.logLevel = level;
+    row.dataset.logText = rawText.toLowerCase();
     const time = document.createElement('span');
     time.className = 'mcp-log-time';
     const date = new Date(line.time || Date.now());
@@ -436,10 +482,45 @@ export async function mount(root, ctx) {
         ).padStart(2, '0')}`;
     const text = document.createElement('span');
     text.className = 'mcp-log-text';
-    text.textContent = stripAnsi(line.text);
+    text.textContent = rawText;
     row.append(time, text);
-    box.append(row);
-    if (scroll) scrollConsole();
+    syncRowVisibility(row);
+    box.insertBefore(row, box.querySelector('.mcp-log-filter-empty'));
+    if (scroll && !row.hidden) scrollConsole();
+  }
+
+  function rowMatchesLogFilter(row) {
+    const level = row.dataset.logLevel || 'info';
+    if (logFilter !== 'all' && level !== logFilter) return false;
+    const query = logSearch.trim().toLowerCase();
+    if (query && !(row.dataset.logText || '').includes(query)) return false;
+    return true;
+  }
+
+  function syncRowVisibility(row) {
+    row.hidden = !rowMatchesLogFilter(row);
+  }
+
+  function applyLogFilter(box = root.querySelector('[data-console]'), scroll = false) {
+    if (!box) return;
+    const rows = [...box.querySelectorAll('.mcp-log-line')];
+    let visible = 0;
+    for (const row of rows) {
+      syncRowVisibility(row);
+      if (!row.hidden) visible += 1;
+    }
+    let empty = box.querySelector('.mcp-log-filter-empty');
+    if (rows.length && !visible) {
+      if (!empty) {
+        empty = document.createElement('div');
+        empty.className = 'mcp-log-filter-empty';
+        empty.textContent = '当前筛选条件下没有日志';
+        box.append(empty);
+      }
+    } else if (empty) {
+      empty.remove();
+    }
+    if (scroll) scrollConsole(true);
   }
 
   function scrollConsole(force = false) {
@@ -754,6 +835,16 @@ export async function mount(root, ctx) {
         eyebrow: 'ADDONS',
         description: '查看实例 plugins 与 mods 目录中已安装的插件和模组。',
       },
+      schedules: {
+        title: '定时计划',
+        eyebrow: 'SCHEDULED TASKS',
+        description: '按固定间隔、每天、每周或皮肤站启动时自动执行面板动作与控制台指令。',
+      },
+      inject: {
+        title: '一键注入',
+        eyebrow: 'SITE INTEGRATION',
+        description: '向实例写入 authlib 验证，并自动识别服务端安装在线时长上报插件或模组。',
+      },
     }[feature];
     if (!meta) return;
     stopConsole();
@@ -771,7 +862,7 @@ export async function mount(root, ctx) {
           </div>
           <span class="mcp-port-badge">${ctx.icon('server')}${esc(instance.name)} · <code>${instance.port}</code></span>
         </header>
-        <div class="mcp-subpage-body" data-subpage-body></div>
+        <div class="mcp-subpage-body${feature === 'files' ? ' is-file-manager' : ''}" data-subpage-body></div>
       </section>`;
     const body = root.querySelector('[data-subpage-body]');
     try {
@@ -790,6 +881,10 @@ export async function mount(root, ctx) {
         }, body);
       } else if (feature === 'addons') {
         await openAddons(instance, body);
+      } else if (feature === 'schedules') {
+        cleanup = await openSchedules(ctx, instance, body);
+      } else if (feature === 'inject') {
+        cleanup = await openInjection(ctx, instance, body);
       }
       subpageCleanup = typeof cleanup === 'function' ? cleanup : null;
     } catch (error) {
@@ -965,6 +1060,12 @@ export async function mount(root, ctx) {
   }
 
   function onCommandInput(event) {
+    const logSearchInput = event.target.closest('[data-log-search]');
+    if (logSearchInput) {
+      logSearch = logSearchInput.value;
+      applyLogFilter(root.querySelector('[data-console]'), true);
+      return;
+    }
     const input = event.target.closest('[data-command-input]');
     if (!input) return;
     historyIndex = -1;
@@ -1108,6 +1209,16 @@ export async function mount(root, ctx) {
       }
       return;
     }
+    if (target.dataset.logLevel) {
+      logFilter = target.dataset.logLevel;
+      root.querySelectorAll('button[data-log-level]').forEach((button) => {
+        const active = button.dataset.logLevel === logFilter;
+        button.classList.toggle('is-active', active);
+        button.setAttribute('aria-pressed', String(active));
+      });
+      applyLogFilter(root.querySelector('[data-console]'), true);
+      return;
+    }
     if (target.dataset.clearConsole !== undefined) {
       logLines = [];
       const box = root.querySelector('[data-console]');
@@ -1160,4 +1271,13 @@ export async function mount(root, ctx) {
 
 function stripAnsi(value) {
   return String(value ?? '').replace(/\u001b\[[0-9;]*m/g, '').replace(/§./g, '');
+}
+
+function detectLogLevel(line) {
+  if (!line || line.system) return 'info';
+  const text = stripAnsi(line.text);
+  if (/(?:^|[\s\[/])(?:FATAL|ERROR|SEVERE)(?=[\]:\s/]|$)/.test(text)) return 'error';
+  if (/(?:^|[\s\[/])WARN(?:ING)?(?=[\]:\s/]|$)/.test(text)) return 'warn';
+  if (/(?:^|[\s\[/])(?:DEBUG|TRACE)(?=[\]:\s/]|$)/.test(text)) return 'debug';
+  return 'info';
 }

@@ -7,6 +7,7 @@ import cn.edu.swust.mc.skin.plugin.PluginRequest;
 import cn.edu.swust.mc.skin.plugin.PluginResponse;
 import cn.edu.swust.mc.skin.plugin.SkinPlugin;
 
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,10 +26,9 @@ public final class ActivityPlugin implements SkinPlugin {
 
     @Override
     public void activate(PluginContext ctx) throws Exception {
-        Path dataDir = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
-                .resolve("data").resolve("plugin-data").resolve("activity");
+        Path dataDir = ctx.dataDir();
         store = new ActivityStore(dataDir);
-        service = new ActivityService(store);
+        service = new ActivityService(store, ctx);
         ctx.info("数据目录：" + dataDir);
 
         // ---------------- 活动广场（公开/登录） ----------------
@@ -41,13 +41,23 @@ public final class ActivityPlugin implements SkinPlugin {
         ctx.registerRoute("POST", "/cancel", request -> service.cancel(
                 requireUser(request), required(text(request.json().get("activityId")), "activityId")));
         ctx.registerRoute("GET", "/me", request -> service.me(requireUser(request)));
-        ctx.registerRoute("POST", "/identity", request -> service.saveIdentity(
+        ctx.registerRoute("POST", "/preferences", request -> service.savePreferences(
+                requireUser(request), request.json()));
+        ctx.registerRoute("POST", "/identity", request -> service.savePreferences(
                 requireUser(request), request.json()));
         ctx.registerRoute("POST", "/my/proof", request -> {
             AuthUser user = requireUser(request);
             List<String> ids = ActivityService.stringList(request.json().get("activityIds"));
-            byte[] docx = service.userProof(user, ids);
-            return PluginResponse.download(service.userProofFilename(user), DOCX, docx);
+            ActivityService.ProofFile proof = service.userProof(user, ids);
+            Path file = store.tempDownload("proof", ".docx", proof.bytes());
+            return fileResponse(file, DOCX, proof.filename(), "no-store");
+        });
+        ctx.registerRoute("GET", "/my/proof", request -> {
+            AuthUser user = requireUser(request);
+            List<String> ids = ActivityService.stringList(request.query("activityIds"));
+            ActivityService.ProofFile proof = service.userProof(user, ids);
+            Path file = store.tempDownload("proof", ".docx", proof.bytes());
+            return fileResponse(file, DOCX, proof.filename(), "no-store");
         });
 
         // ---------------- 管理端 ----------------
@@ -83,7 +93,7 @@ public final class ActivityPlugin implements SkinPlugin {
         ctx.registerAdminRoute("POST", "/admin/template", request -> service.saveTemplate(
                 request.query("name"), request.body(12 * 1024 * 1024)));
         ctx.registerAdminRoute("GET", "/admin/template/download", request ->
-                PluginResponse.download(service.templateName(), DOCX, service.templateBytes()));
+                fileResponse(service.templatePath(), DOCX, service.templateName(), "no-store"));
         ctx.registerAdminRoute("GET", "/admin/export/preview", request -> service.exportPreview(
                 ActivityService.stringList(request.query("activityIds")), text(request.query("mode"))));
         ctx.registerAdminRoute("POST", "/admin/export", request ->
@@ -97,7 +107,7 @@ public final class ActivityPlugin implements SkinPlugin {
             String id = required(request.query("id"), "id");
             String filename = service.exportFilename(id);
             String type = filename.toLowerCase(java.util.Locale.ROOT).endsWith(".docx") ? DOCX : ZIP;
-            return PluginResponse.download(filename, type, service.exportFile(id));
+            return fileResponse(service.exportPath(id), type, filename, "no-store");
         });
         ctx.registerAdminRoute("GET", "/admin/template/paragraphs", request -> service.templateParagraphs());
         ctx.registerAdminRoute("POST", "/admin/template/paragraphs", request -> {
@@ -139,20 +149,29 @@ public final class ActivityPlugin implements SkinPlugin {
         });
         ctx.registerAdminRoute("GET", "/admin/stamped/download", request -> {
             String id = required(request.query("id"), "id");
-            return PluginResponse.download(service.stampedFilename(id), "application/pdf", service.stampedFile(id));
+            return fileResponse(service.stampedPath(id), "application/pdf",
+                    service.stampedFilename(id), "no-store");
         });
         ctx.registerRoute("GET", "/my/stamped", request -> service.myStamped(requireUser(request)));
         ctx.registerRoute("GET", "/my/stamped/download", request -> {
             AuthUser user = requireUser(request);
             String id = required(request.query("id"), "id");
-            return PluginResponse.download(service.stampedFilename(id), "application/pdf",
-                    service.myStampedFile(user, id));
+            return fileResponse(service.myStampedPath(user, id), "application/pdf",
+                    service.stampedFilename(id), "no-store");
         });
-        ctx.registerAdminRoute("POST", "/admin/sync", request -> {
-            Map<String, Object> result = new LinkedHashMap<>();
-            result.put("available", false);
-            result.put("message", "服务器自动报名需要服务器插件提供在线玩家数据，当前尚未接入；可先使用自助报名。");
-            return result;
+        ctx.registerAdminRoute("POST", "/admin/playtime/verify", request ->
+                service.verifyByPlaytime(
+                        required(text(request.json().get("activityId")), "activityId"),
+                        requireUser(request)));
+        ctx.registerAdminRoute("GET", "/admin/playtime/servers", request -> service.playtimeServers());
+        ctx.registerAdminRoute("GET", "/admin/playtime/users", request -> service.playtimeUsers(
+                request.query("keyword"), number(request, "page", 1), number(request, "size", 20)));
+        ctx.registerAdminRoute("POST", "/admin/playtime/bind", request -> {
+            Map<String, Object> body = request.json();
+            return service.bindPlayer(
+                    required(text(body.get("serverId")), "serverId"),
+                    required(text(body.get("uuid")), "uuid"),
+                    required(text(body.get("userId")), "userId"));
         });
 
         ctx.info("活动插件已就绪（活动 " + store.activities().size() + " 个）");
@@ -161,6 +180,18 @@ public final class ActivityPlugin implements SkinPlugin {
     private static AuthUser requireUser(PluginRequest request) {
         if (request.user() == null) throw Web.unauthorized("请先登录");
         return request.user();
+    }
+
+    /** 兼容不同宿主版本：有带 filename 的重载时设置下载名，否则回退到原四参 file()。 */
+    private static PluginResponse fileResponse(Path file, String contentType, String filename, String cacheControl) {
+        try {
+            Method method = PluginResponse.class.getMethod(
+                    "file", Path.class, String.class, String.class, String.class, String.class);
+            return (PluginResponse) method.invoke(null, file, contentType,
+                    filename == null ? "" : filename, "", cacheControl);
+        } catch (Throwable ignored) {
+            return PluginResponse.file(file, contentType, "", cacheControl);
+        }
     }
 
     private static String required(String value, String name) {

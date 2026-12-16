@@ -147,7 +147,7 @@ export async function renderUsers(main, ctx) {
       });
       rows = data.items;
       tableHost.innerHTML = `
-        <table class="data-table user-table">
+        <table class="data-table user-table" data-table-key="admin-users">
           <thead><tr><th>用户</th><th>学籍资料</th><th>角色</th><th>部门</th><th>状态</th><th>角色额度</th><th>材质</th><th class="table-actions-col">操作</th></tr></thead>
           <tbody>
             ${data.items
@@ -374,7 +374,7 @@ export async function renderUsers(main, ctx) {
         <div class="field">
           <span>角色</span>
           ${roleCheckboxes(selectedRoles, { allowAll: ctx.user.wildcard })}
-          <small class="field-hint">角色所需的部门会自动加入用户部门；当前部门：${ui.escapeHtml(
+          <small class="field-hint">角色所需的部门会自动加入用户部门；不再拥有任何角色的部门会自动退出。当前部门：${ui.escapeHtml(
             user?.deptNames?.join(' / ') || '根部门（新建时）'
           )}</small>
         </div>

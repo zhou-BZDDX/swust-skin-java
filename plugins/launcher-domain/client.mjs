@@ -259,7 +259,7 @@ export async function mount(root, ctx) {
           </div>
           <p class="field-hint">按 12 列网格设置卡片位置和大小；保存后域内所有玩家统一使用该布局，启动器内不再允许拖动/缩放。</p>
           <div class="ld-home-layout">
-            <div class="table-panel"><table class="data-table ld-home-table">
+            <div class="table-panel"><table class="data-table ld-home-table" data-table-key="ld-home-cards">
               <thead><tr><th>卡片</th><th>显示</th><th>起始列</th><th>宽度</th><th>起始行</th><th>高度</th></tr></thead>
               <tbody>${HOME_CARDS.map(([id, label]) => {
                 const card = (homeLayout.cards || {})[id] || {};
@@ -282,7 +282,7 @@ export async function mount(root, ctx) {
           <p class="field-hint">在启动器「版本管理 → 发布到域」中填写。令牌只显示一次，可随时吊销；持有令牌的人可以发布整合包版本。</p>
           ${
             tokens.length
-              ? `<div class="table-panel"><table class="data-table">
+              ? `<div class="table-panel"><table class="data-table" data-table-key="ld-tokens">
                   <thead><tr><th>名称</th><th>前缀</th><th>有效期</th><th>最后使用</th><th>状态</th><th class="table-actions-col">操作</th></tr></thead>
                   <tbody>${tokens
                     .map(
@@ -308,7 +308,7 @@ export async function mount(root, ctx) {
           <p class="field-hint">由管理员在启动器「版本管理 → 发布到域」上传。每个服务器最多绑定一个整合包；同一实例再次发布只会上传变化文件。</p>
           ${
             packs.length
-              ? `<div class="table-panel"><table class="data-table ld-pack-table">
+              ? `<div class="table-panel"><table class="data-table ld-pack-table" data-table-key="ld-packs">
                   <thead><tr><th>整合包</th><th>服务器</th><th>绑定方式</th><th>最低 Java</th><th>版本</th><th>大小</th><th>更新</th><th class="table-actions-col">操作</th></tr></thead>
                   <tbody>${packs
                     .map(
@@ -339,7 +339,7 @@ export async function mount(root, ctx) {
           <div class="panel-head"><div><p class="eyebrow">SERVERS</p><h3>官方服务器</h3><small class="field-hint">数据来自 Minecraft 服务器插件；服务器名称、地址、端口、公开状态与排序请到插件页维护，修改后这里会自动同步。</small></div></div>
           ${
             servers.length
-              ? `<div class="table-panel"><table class="data-table">
+              ? `<div class="table-panel"><table class="data-table" data-table-key="ld-servers">
                   <thead><tr><th>服务器</th><th>地址</th><th>关联统计</th><th>公开</th><th>排序</th></tr></thead>
                   <tbody>${servers
                     .map(
@@ -369,7 +369,7 @@ export async function mount(root, ctx) {
           <p class="field-hint">这里保留旧版资源包/光影外链；新整合包请用启动器发布。</p>
           ${
             resources.length
-              ? `<div class="table-panel"><table class="data-table">
+              ? `<div class="table-panel"><table class="data-table" data-table-key="ld-resources">
                   <thead><tr><th>资源</th><th>类型</th><th>版本</th><th>大小</th><th>公开</th><th class="table-actions-col">操作</th></tr></thead>
                   <tbody>${resources
                     .map(
@@ -602,7 +602,7 @@ export async function mount(root, ctx) {
           const versions = data.versions || [];
           const content = document.createElement('div');
           content.innerHTML = versions.length
-            ? `<div class="table-panel"><table class="data-table">
+            ? `<div class="table-panel"><table class="data-table" data-table-key="ld-pack-versions">
                 <thead><tr><th>版本</th><th>文件</th><th>大小</th><th>说明</th><th>发布时间</th><th class="table-actions-col">操作</th></tr></thead>
                 <tbody>${versions
                   .map(

@@ -318,7 +318,17 @@ final class BackupService {
                         continue;
                     }
                     if (!Files.isRegularFile(path)) continue;
-                    long size = Files.size(path);
+                    if (!Files.isReadable(path)) {
+                        context.warn("备份跳过不可读文件：" + path);
+                        continue;
+                    }
+                    long size;
+                    try {
+                        size = Files.size(path);
+                    } catch (IOException e) {
+                        context.warn("备份跳过无法读取的文件：" + path + "（" + e.getMessage() + "）");
+                        continue;
+                    }
                     ZipArchiveEntry entry = new ZipArchiveEntry(name);
                     entry.setMethod(ZipMethod.DEFLATED.getCode());
                     entry.setTime(Files.getLastModifiedTime(path).toMillis());

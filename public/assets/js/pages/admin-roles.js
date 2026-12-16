@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { bindPager, pagerHtml } from '../admin-pagination.js';
-import { can, roleLevelLabel, roleStatusLabel } from '../authz-client.js';
+import { can, displayName, roleLevelLabel, roleStatusLabel, userStatusLabel } from '../authz-client.js';
 import { icon } from '../icons.js';
 import * as ui from '../ui.js';
 
@@ -12,6 +12,10 @@ function statusPill(status) {
 
 function canManageRole(operator, role) {
   return Boolean(operator?.wildcard) || Number(operator?.levelWeight || 0) >= Number(role?.levelWeight || 0);
+}
+
+function canManageUser(operator, user) {
+  return Boolean(operator?.wildcard) || Number(operator?.levelWeight || 0) >= Number(user?.levelWeight || 0);
 }
 
 const LEVELS = [
@@ -86,7 +90,7 @@ export async function renderRoles(main, ctx) {
       });
       rows = data.items;
       tableHost.innerHTML = `
-        <table class="data-table role-table">
+        <table class="data-table role-table" data-table-key="admin-roles">
           <thead><tr><th>角色</th><th>部门</th><th>等级</th><th>权限</th><th>用户</th><th>状态</th><th class="table-actions-col">操作</th></tr></thead>
           <tbody>
             ${data.items
@@ -107,7 +111,7 @@ export async function renderRoles(main, ctx) {
                   <td data-label="部门">${ui.escapeHtml(role.deptName || '未分配')}</td>
                   <td data-label="等级"><span class="role-level">${roleLevelLabel(role.level)}</span><small class="role-weight">${role.levelWeight}</small></td>
                   <td data-label="权限"><span class="role-permission-count">${role.permissions.includes('*') ? '通配 *' : `${role.permissionCount} 项`}</span></td>
-                  <td data-label="用户">${role.userCount ?? 0}</td>
+                  <td data-label="用户"><button class="btn btn-ghost btn-sm role-users-link" data-action="view-role-users" data-id="${ui.escapeHtml(role.id)}" title="查看该角色下的用户">${icon('users')}<span>${role.userCount ?? 0}</span></button></td>
                   <td data-label="状态">${statusPill(role.status)}</td>
                   <td data-label="操作" class="table-actions">
                     ${can(ctx.user, 'system:role:edit') && canManageRole(ctx.user, role) ? `<button class="btn btn-ghost btn-sm" data-action="edit-role" data-id="${ui.escapeHtml(role.id)}">${icon('edit')}编辑</button>` : ''}
@@ -304,6 +308,356 @@ export async function renderRoles(main, ctx) {
     return modal;
   }
 
+  function roleTitleHtml(role) {
+    return `
+      <div class="role-name-cell">
+        <i class="role-dot" style="background:${ui.escapeHtml(role.color || '#64748b')}"></i>
+        <div>
+          <strong>${ui.escapeHtml(role.name)}</strong>
+          <span>${ui.escapeHtml(role.code)} · ${ui.escapeHtml(role.deptName || '未分配部门')}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function openAddRoleUsers(role, onChanged) {
+    const userState = { q: '', page: 1, pageSize: 10 };
+    const selectedIds = new Set();
+    const content = document.createElement('div');
+    content.innerHTML = `
+      <div class="form-stack role-users-panel">
+        <div class="role-users-summary">
+          ${roleTitleHtml(role)}
+          <span class="role-permission-count" data-candidate-total>正在统计…</span>
+        </div>
+        <label class="search-box">${icon('search')}<input type="search" placeholder="搜索用户名、昵称或邮箱" data-candidate-search /></label>
+        <div class="panel table-panel" data-candidate-table>${ui.loadingBlock('正在加载可添加用户…')}</div>
+        <div data-candidate-pager></div>
+        <small class="field-hint">已选 <b data-candidate-selected>0</b> 人；添加后会同时加入该角色所属部门，并可在角色用户列表中移除。</small>
+      </div>
+    `;
+    const tableHost = content.querySelector('[data-candidate-table]');
+    const pagerHost = content.querySelector('[data-candidate-pager]');
+    const totalHost = content.querySelector('[data-candidate-total]');
+    const selectedHost = content.querySelector('[data-candidate-selected]');
+    const searchInput = content.querySelector('[data-candidate-search]');
+
+    const syncSelected = () => {
+      selectedHost.textContent = String(selectedIds.size);
+    };
+
+    content.addEventListener('change', (event) => {
+      const input = event.target.closest('[data-candidate-user]');
+      if (!input) return;
+      const userId = String(input.dataset.candidateUser || '');
+      if (!userId) return;
+      if (input.checked) selectedIds.add(userId);
+      else selectedIds.delete(userId);
+      syncSelected();
+    });
+
+    async function loadCandidates() {
+      tableHost.innerHTML = ui.loadingBlock('正在加载可添加用户…');
+      try {
+        const data = await api.get(`/admin/roles/${encodeURIComponent(role.id)}/users/candidates`, {
+          keyword: userState.q,
+          page: userState.page,
+          size: userState.pageSize,
+        });
+        if (!data.items.length && data.total > 0 && userState.page > data.pages) {
+          userState.page = data.pages;
+          return loadCandidates();
+        }
+        totalHost.textContent = `可添加 ${data.total ?? 0} 名用户`;
+        tableHost.innerHTML = `
+          <table class="data-table role-users-table candidate-table">
+            <thead><tr><th>选择</th><th>用户</th><th>当前角色</th><th>部门</th><th>状态</th></tr></thead>
+            <tbody>
+              ${data.items
+                .map((user) => {
+                  const manageable = canManageUser(ctx.user, user);
+                  const checked = selectedIds.has(String(user.id)) ? 'checked' : '';
+                  return `
+                  <tr>
+                    <td data-label="选择">
+                      <label class="candidate-check" title="${manageable ? '选择该用户' : '无权操作高于自身等级的用户'}">
+                        <input type="checkbox" data-candidate-user="${ui.escapeHtml(user.id)}" ${checked} ${
+                          manageable ? '' : 'disabled'
+                        } />
+                      </label>
+                    </td>
+                    <td data-label="用户">
+                      <div class="user-cell">${ui.avatarHtml(displayName(user), {
+                        size: 'sm',
+                        avatar: user.avatar,
+                      })}<div><strong>${ui.escapeHtml(displayName(user))}</strong><span>@${ui.escapeHtml(
+                        user.username
+                      )} · ${ui.escapeHtml(user.email || '未设置邮箱')}</span></div></div>
+                    </td>
+                    <td data-label="当前角色">
+                      <div class="role-chip-list">
+                        ${(user.roles || [])
+                          .map(
+                            (item) => `
+                            <span class="role-chip" style="border-color:${ui.escapeHtml(item.color || '#64748b')}66;color:${ui.escapeHtml(
+                              item.color || '#64748b'
+                            )}">
+                              <i class="role-dot" style="background:${ui.escapeHtml(item.color || '#64748b')}"></i>
+                              ${ui.escapeHtml(item.name)}
+                            </span>
+                          `
+                          )
+                          .join('') || '<span class="role-chip muted">无角色</span>'}
+                      </div>
+                    </td>
+                    <td data-label="部门">${ui.escapeHtml(user.deptNames?.join(' / ') || '未分配')}</td>
+                    <td data-label="状态"><span class="status-pill ${user.status === 'ACTIVE' ? 'online' : 'offline'}"><span class="status-dot"></span>${userStatusLabel(
+                      user.status
+                    )}</span></td>
+                  </tr>
+                `;
+                })
+                .join('')}
+            </tbody>
+          </table>
+          ${data.items.length ? '' : `<div class="empty-state compact"><span class="empty-icon">${icon('users')}</span><p>${
+            userState.q ? '没有匹配的可添加用户' : '所有用户都已拥有该角色'
+          }</p></div>`}
+        `;
+        pagerHost.innerHTML = pagerHtml(data.page, data.pages, data.total, userState.pageSize);
+        bindPager(
+          pagerHost,
+          (page) => {
+            userState.page = page;
+            loadCandidates();
+          },
+          (size) => {
+            userState.pageSize = size;
+            userState.page = 1;
+            loadCandidates();
+          }
+        );
+      } catch (error) {
+        totalHost.textContent = '';
+        tableHost.innerHTML = `<div class="empty-state compact"><p>${ui.escapeHtml(error.message)}</p></div>`;
+        pagerHost.innerHTML = '';
+      }
+    }
+
+    searchInput.addEventListener(
+      'input',
+      ui.debounce(() => {
+        userState.q = searchInput.value.trim();
+        userState.page = 1;
+        loadCandidates();
+      }, 300)
+    );
+
+    ui.openModal({
+      title: `添加用户 · ${role.name}`,
+      content,
+      size: 'lg',
+      actions: [
+        { label: '取消', className: 'btn-ghost' },
+        {
+          label: '添加所选用户',
+          className: 'btn-primary',
+          onClick: async ({ close, button }) => {
+            if (!selectedIds.size) {
+              ui.toast('请先选择要添加的用户', 'error');
+              return false;
+            }
+            ui.setButtonLoading(button, true, '添加中…');
+            try {
+              const userIds = [...selectedIds];
+              await api.post(`/admin/roles/${encodeURIComponent(role.id)}/users`, { userIds });
+              ui.setButtonLoading(button, false);
+              ui.toast(`已添加 ${userIds.length} 名用户`, 'success');
+              close();
+              await onChanged?.();
+              return true;
+            } catch (error) {
+              ui.setButtonLoading(button, false);
+              ui.toast(error.message, 'error');
+              return false;
+            }
+          },
+        },
+      ],
+    });
+    syncSelected();
+    loadCandidates();
+  }
+
+  function openRoleUsers(role) {
+    const userState = { q: '', page: 1, pageSize: 10 };
+    const canAssignUsers = can(ctx.user, 'system:user:assign-role') && canManageRole(ctx.user, role);
+    const content = document.createElement('div');
+    content.innerHTML = `
+      <div class="form-stack role-users-panel">
+        <div class="role-users-summary">
+          ${roleTitleHtml(role)}
+          <div class="role-users-summary-actions">
+            <span class="role-permission-count" data-role-users-total>正在统计…</span>
+            ${
+              canAssignUsers
+                ? `<button class="btn btn-primary btn-sm" type="button" data-action="add-role-users">${icon('plus')}添加用户</button>`
+                : ''
+            }
+          </div>
+        </div>
+        <label class="search-box">${icon('search')}<input type="search" placeholder="搜索用户名、昵称或邮箱" data-role-users-search /></label>
+        <div class="panel table-panel" data-role-users-table>${ui.loadingBlock('正在加载用户…')}</div>
+        <div data-role-users-pager></div>
+      </div>
+    `;
+    const tableHost = content.querySelector('[data-role-users-table]');
+    const pagerHost = content.querySelector('[data-role-users-pager]');
+    const totalHost = content.querySelector('[data-role-users-total]');
+    const searchInput = content.querySelector('[data-role-users-search]');
+
+    async function loadUsers() {
+      tableHost.innerHTML = ui.loadingBlock('正在加载用户…');
+      try {
+        const data = await api.get(`/admin/roles/${encodeURIComponent(role.id)}/users`, {
+          keyword: userState.q,
+          page: userState.page,
+          size: userState.pageSize,
+        });
+        if (!data.items.length && data.total > 0 && userState.page > data.pages) {
+          userState.page = data.pages;
+          return loadUsers();
+        }
+        totalHost.textContent = `共 ${data.total ?? 0} 名用户`;
+        tableHost.innerHTML = `
+          <table class="data-table role-users-table">
+            <thead><tr><th>用户</th><th>角色</th><th>部门</th><th>状态</th>${canAssignUsers ? '<th class="table-actions-col">操作</th>' : ''}</tr></thead>
+            <tbody>
+              ${data.items
+                .map(
+                  (user) => `
+                  <tr>
+                    <td data-label="用户">
+                      <div class="user-cell">${ui.avatarHtml(displayName(user), {
+                        size: 'sm',
+                        avatar: user.avatar,
+                      })}<div><strong>${ui.escapeHtml(displayName(user))}</strong><span>@${ui.escapeHtml(
+                        user.username
+                      )} · ${ui.escapeHtml(user.email || '未设置邮箱')}</span></div></div>
+                    </td>
+                    <td data-label="角色">
+                      <div class="role-chip-list">
+                        ${(user.roles || [])
+                          .map(
+                            (item) => `
+                            <span class="role-chip" style="border-color:${ui.escapeHtml(item.color || '#64748b')}66;color:${ui.escapeHtml(
+                              item.color || '#64748b'
+                            )}">
+                              <i class="role-dot" style="background:${ui.escapeHtml(item.color || '#64748b')}"></i>
+                              ${ui.escapeHtml(item.name)}
+                            </span>
+                          `
+                          )
+                          .join('') || '<span class="role-chip muted">无角色</span>'}
+                      </div>
+                    </td>
+                    <td data-label="部门">${ui.escapeHtml(user.deptNames?.join(' / ') || '未分配')}</td>
+                    <td data-label="状态"><span class="status-pill ${user.status === 'ACTIVE' ? 'online' : 'offline'}"><span class="status-dot"></span>${userStatusLabel(
+                      user.status
+                    )}</span></td>
+                    ${
+                      canAssignUsers
+                        ? `<td data-label="操作" class="table-actions">
+                            ${
+                              canManageUser(ctx.user, user)
+                                ? `<button class="btn btn-ghost btn-sm danger-text" type="button" data-action="remove-role-user" data-user-id="${ui.escapeHtml(
+                                    user.id
+                                  )}" data-user-name="${ui.escapeHtml(displayName(user))}">${icon('trash')}移除</button>`
+                                : `<span class="field-hint">无权操作</span>`
+                            }
+                          </td>`
+                        : ''
+                    }
+                  </tr>
+                `
+                )
+                .join('')}
+            </tbody>
+          </table>
+          ${data.items.length ? '' : `<div class="empty-state compact"><span class="empty-icon">${icon('users')}</span><p>${
+            userState.q ? '没有找到匹配的用户' : '该角色下暂无用户'
+          }</p></div>`}
+        `;
+        pagerHost.innerHTML = pagerHtml(data.page, data.pages, data.total, userState.pageSize);
+        bindPager(
+          pagerHost,
+          (page) => {
+            userState.page = page;
+            loadUsers();
+          },
+          (size) => {
+            userState.pageSize = size;
+            userState.page = 1;
+            loadUsers();
+          }
+        );
+      } catch (error) {
+        totalHost.textContent = '';
+        tableHost.innerHTML = `<div class="empty-state compact"><p>${ui.escapeHtml(error.message)}</p></div>`;
+        pagerHost.innerHTML = '';
+      }
+    }
+
+    content.addEventListener('click', async (event) => {
+      const addButton = event.target.closest('[data-action="add-role-users"]');
+      if (addButton) {
+        openAddRoleUsers(role, async () => {
+          await loadUsers();
+          await load();
+        });
+        return;
+      }
+      const removeButton = event.target.closest('[data-action="remove-role-user"]');
+      if (!removeButton) return;
+      const userId = removeButton.dataset.userId || '';
+      const userName = removeButton.dataset.userName || '该用户';
+      const confirmed = await ui.confirmDialog({
+        title: '移除角色用户',
+        message: `确定将「${userName}」从角色「${role.name}」中移除吗？若其不再拥有所属部门下的其他角色，会自动退出对应部门。`,
+        confirmText: '移除',
+        danger: true,
+      });
+      if (!confirmed) return;
+      ui.setButtonLoading(removeButton, true, '移除中…');
+      try {
+        await api.del(`/admin/roles/${encodeURIComponent(role.id)}/users/${encodeURIComponent(userId)}`);
+        ui.toast('用户已移除', 'success');
+        await loadUsers();
+        await load();
+      } catch (error) {
+        ui.setButtonLoading(removeButton, false);
+        ui.toast(error.message, 'error');
+      }
+    });
+
+    searchInput.addEventListener(
+      'input',
+      ui.debounce(() => {
+        userState.q = searchInput.value.trim();
+        userState.page = 1;
+        loadUsers();
+      }, 300)
+    );
+
+    ui.openModal({
+      title: `角色用户 · ${role.name}`,
+      content,
+      size: 'lg',
+      actions: [{ label: '关闭', className: 'btn-ghost' }],
+    });
+    loadUsers();
+  }
+
   async function openDepartmentManager() {
     const canCreate = can(ctx.user, 'system:role:create');
     const canDelete = can(ctx.user, 'system:role:delete');
@@ -329,7 +683,7 @@ export async function renderRoles(main, ctx) {
     const listHost = content.querySelector('[data-dept-list]');
     const renderList = () => {
       listHost.innerHTML = departments.length
-        ? `<table class="data-table">
+        ? `<table class="data-table" data-table-key="admin-role-departments">
             <thead><tr><th>部门</th><th>说明</th><th>类型</th><th class="table-actions-col">操作</th></tr></thead>
             <tbody>
               ${departments
@@ -451,7 +805,9 @@ export async function renderRoles(main, ctx) {
     }
     const role = rows.find((item) => String(item.id) === String(button.dataset.id));
     if (!role) return;
-    if (button.dataset.action === 'edit-role') {
+    if (button.dataset.action === 'view-role-users') {
+      openRoleUsers(role);
+    } else if (button.dataset.action === 'edit-role') {
       openEditor(role);
     } else if (button.dataset.action === 'disable-role') {
       const confirmed = await ui.confirmDialog({

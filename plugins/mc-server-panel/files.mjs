@@ -2,7 +2,8 @@ import { API, copy, esc, formatBytes, formatDateTime, formatDuration, setLoading
 import { openSftpToken } from './sftp.mjs';
 import { getCsrf } from '/assets/js/api.js';
 
-const MAX_UPLOAD = 300 * 1024 * 1024;
+const MAX_UPLOAD = 1024 * 1024 * 1024;
+const MAX_UPLOAD_LABEL = '1 GB';
 
 export async function openFileManager(ctx, instance, onChange, container = null) {
   const content = document.createElement('div');
@@ -16,6 +17,13 @@ export async function openFileManager(ctx, instance, onChange, container = null)
   let sftpToken = null;
   let sftpExpiresAt = 0;
   let sftpTicker = null;
+  let searchQuery = '';
+  let searchResults = null;
+  let searchTruncated = false;
+  let searchError = '';
+  let searchLoading = false;
+  let searchTimer = null;
+  let composing = false;
 
   const modal = container ? null : ctx.ui.openModal({
     title: `文件管理 · ${instance.name}`,
@@ -24,9 +32,31 @@ export async function openFileManager(ctx, instance, onChange, container = null)
     actions: [{ label: '关闭', className: 'btn-ghost' }],
   });
 
-  async function load(nextPath = path, { keepSelection = false } = {}) {
+  const dropOverlay = document.createElement('div');
+  dropOverlay.className = 'mcp-file-drop';
+  dropOverlay.setAttribute('aria-hidden', 'true');
+  dropOverlay.innerHTML = `
+    <div class="mcp-file-drop-card">
+      ${ctx.icon('upload')}
+      <strong>松开即可上传到当前目录</strong>
+      <span>单文件最大 ${MAX_UPLOAD_LABEL}，同时最多 5 个文件</span>
+    </div>`;
+
+  async function load(nextPath = path, { keepSelection = false, keepSearch = false } = {}) {
     path = nextPath || '';
     if (!keepSelection) selected = new Set();
+    if (!keepSearch) {
+      searchQuery = '';
+      searchResults = null;
+      searchTruncated = false;
+      searchError = '';
+      searchLoading = false;
+      composing = false;
+      if (searchTimer) {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+      }
+    }
     content.innerHTML = ctx.ui.loadingBlock('正在读取目录…');
     try {
       data = await ctx.api.get(`${API}/admin/files`, { instance: instance.id, path });
@@ -56,23 +86,57 @@ export async function openFileManager(ctx, instance, onChange, container = null)
       </nav>`;
   }
 
+  function visibleEntries() {
+    return searchQuery ? (searchResults || []) : (data?.entries || []);
+  }
+
+  function findItem(itemPath) {
+    return visibleEntries().find((entry) => entry.path === itemPath);
+  }
+
+  async function refreshView({ keepSelection = false } = {}) {
+    if (searchQuery) await runSearch(searchQuery);
+    else await load(path, { keepSelection });
+  }
+
   function render() {
-    const entries = data?.entries || [];
+    const showingSearch = Boolean(searchQuery);
+    const entries = showingSearch ? (searchResults || []) : (data?.entries || []);
     const selectedEntries = entries.filter((item) => selected.has(item.path));
+    const emptyHtml = showingSearch
+      ? searchLoading
+        ? ctx.ui.loadingBlock('正在搜索…')
+        : `<div class="empty-state compact"><span class="empty-icon">${ctx.icon('search')}</span><p>${
+            searchError ? esc(searchError) : `没有找到包含「${esc(searchQuery)}」的文件或目录。`
+          }</p></div>`
+      : `<div class="empty-state compact"><span class="empty-icon">${ctx.icon('folder')}</span><p>这个目录是空的，上传服务端文件或新建目录开始；也可以把文件从桌面直接拖进来。</p></div>`;
     content.innerHTML = `
       <div class="mcp-file-toolbar">
         <div class="mcp-file-nav">
           <button class="icon-btn" data-up title="返回上级" ${path ? '' : 'disabled'}>${ctx.icon('arrow')}</button>
           ${breadcrumbs()}
         </div>
+        <label class="mcp-file-search" title="搜索当前目录及子目录中的文件">
+          ${ctx.icon('search')}
+          <input type="search" data-search aria-label="搜索文件" value="${esc(searchQuery)}" placeholder="搜索当前目录及子目录…" autocomplete="off" spellcheck="false" />
+          ${searchQuery ? '<button type="button" class="mcp-search-clear" data-search-clear title="清除搜索">×</button>' : ''}
+        </label>
         <div class="mcp-file-actions">
           <button class="btn btn-ghost btn-sm" data-refresh>${ctx.icon('refresh')}刷新</button>
           <button class="btn btn-ghost btn-sm" data-sftp>${ctx.icon('sftp')}临时 SFTP</button>
           <button class="btn btn-ghost btn-sm" data-new-folder>${ctx.icon('folder')}新建目录</button>
-          <button class="btn btn-primary btn-sm" data-upload>${ctx.icon('upload')}上传文件</button>
+          <button class="btn btn-primary btn-sm" data-upload title="也可以直接从桌面拖入文件">${ctx.icon('upload')}上传文件</button>
           <input type="file" multiple hidden data-upload-input />
         </div>
       </div>
+      ${
+        showingSearch
+          ? `<div class="mcp-search-status">
+              <span>${searchLoading ? '正在搜索…' : searchError ? esc(searchError) : `搜索「${esc(searchQuery)}」 · ${entries.length} 项${searchTruncated ? '（仅显示前 200 项）' : ''}`}</span>
+              <button class="btn btn-ghost btn-xs" data-search-exit>返回目录</button>
+            </div>`
+          : ''
+      }
       <div class="mcp-upload-status" data-upload-status hidden></div>
       <div class="mcp-file-bulk ${selected.size ? 'is-active' : ''}">
         <span>已选择 <strong data-selected-count>${selected.size}</strong> 项</span>
@@ -86,25 +150,109 @@ export async function openFileManager(ctx, instance, onChange, container = null)
       <div class="mcp-file-table-wrap">
         ${
           entries.length
-            ? `<table class="data-table mcp-file-table">
+            ? `<table class="data-table mcp-file-table" data-table-key="mcp-files">
                 <thead><tr>
                   <th class="mcp-check-col"><input type="checkbox" data-check-all ${selected.size && selected.size === entries.length ? 'checked' : ''} /></th>
                   <th>名称</th><th>大小</th><th>修改日期</th><th>类型</th><th class="table-actions-col">操作</th>
                 </tr></thead>
                 <tbody>${entries.map(rowHtml).join('')}</tbody>
               </table>`
-            : `<div class="empty-state compact"><span class="empty-icon">${ctx.icon('folder')}</span><p>这个目录是空的，上传服务端文件或新建目录开始。</p></div>`
+            : emptyHtml
         }
       </div>
       <div class="mcp-file-foot">
-        <span>${entries.length} 项 · 网页下载上限 512 MB</span>
-        <span>目录：${esc(data?.path || '/')}</span>
+        <span>${showingSearch ? `搜索结果 ${entries.length} 项${searchTruncated ? ' · 已截断' : ''}` : `${entries.length} 项`} · 网页上传上限 ${MAX_UPLOAD_LABEL} · 下载上限 512 MB · 支持拖拽上传</span>
+        <span>${showingSearch ? `搜索：${esc(searchQuery)}` : `目录：${esc(data?.path || '/')}`}</span>
       </div>
       <div class="mcp-sftp-inline-slot" data-sftp-inline hidden></div>
     `;
+    content.append(dropOverlay);
     bind();
     renderSftpInline();
     if (sftpToken) startSftpTicker();
+  }
+
+  function paintSearch() {
+    // 输入法组合期间不要重绘：替换 input 会直接打断中文候选词。
+    if (composing) return;
+    const input = content.querySelector('[data-search]');
+    const focused = Boolean(input && document.activeElement === input);
+    const caret = input && typeof input.selectionStart === 'number' ? input.selectionStart : null;
+    render();
+    if (!focused) return;
+    const next = content.querySelector('[data-search]');
+    if (!next) return;
+    next.focus();
+    if (caret != null) {
+      try { next.setSelectionRange(caret, caret); } catch {}
+    }
+  }
+
+  async function clearSearch() {
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    searchQuery = '';
+    searchResults = null;
+    searchTruncated = false;
+    searchError = '';
+    searchLoading = false;
+    composing = false;
+    selected = new Set();
+    await load(path, { keepSelection: true });
+    content.querySelector('[data-search]')?.focus();
+  }
+
+  function scheduleSearch(value) {
+    const query = String(value || '').trim();
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    if (!query) {
+      clearSearch();
+      return;
+    }
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
+      runSearch(query);
+    }, 280);
+  }
+
+  async function runSearch(query) {
+    const q = String(query || '').trim();
+    if (!q) {
+      clearSearch();
+      return;
+    }
+    searchQuery = q;
+    searchResults = null;
+    searchTruncated = false;
+    searchError = '';
+    searchLoading = true;
+    selected = new Set();
+    paintSearch();
+    try {
+      const result = await ctx.api.get(`${API}/admin/files/search`, {
+        instance: instance.id,
+        path,
+        q,
+        limit: 200,
+      });
+      if (searchQuery !== q) return;
+      searchResults = Array.isArray(result?.entries) ? result.entries : [];
+      searchTruncated = Boolean(result?.truncated);
+    } catch (error) {
+      if (searchQuery !== q) return;
+      searchResults = [];
+      searchError = error.message || '搜索失败';
+    } finally {
+      if (searchQuery === q) {
+        searchLoading = false;
+        paintSearch();
+      }
+    }
   }
 
   function rowHtml(item) {
@@ -116,7 +264,10 @@ export async function openFileManager(ctx, instance, onChange, container = null)
         <td data-label="名称">
           <button class="mcp-file-name" data-file-open="${esc(item.path)}">
             ${ctx.icon(icon)}
-            <span>${esc(item.name)}</span>
+            <span class="mcp-file-text">
+              <span>${esc(item.name)}</span>
+              ${searchQuery && item.path !== item.name ? `<small class="mcp-file-path">${esc(item.path)}</small>` : ''}
+            </span>
             ${item.type === 'link' ? '<span class="type-pill muted">链接</span>' : ''}
             ${item.large ? '<span class="type-pill muted">大文件</span>' : ''}
           </button>
@@ -140,6 +291,7 @@ export async function openFileManager(ctx, instance, onChange, container = null)
               ? `<button class="btn btn-ghost btn-sm" data-decompress="${esc(item.path)}">${ctx.icon('archive')}解压</button>`
               : ''
           }
+          <button class="btn btn-ghost btn-sm" data-rename="${esc(item.path)}">${ctx.icon('edit')}重命名</button>
           <button class="btn btn-ghost btn-sm danger-text" data-delete="${esc(item.path)}">${ctx.icon('trash')}删除</button>
         </td>
       </tr>`;
@@ -157,7 +309,7 @@ export async function openFileManager(ctx, instance, onChange, container = null)
    * 重建 innerHTML 会把滚动容器清零，导致选中文件后列表跳回顶部。
    */
   function updateSelectionUi() {
-    const entries = data?.entries || [];
+    const entries = visibleEntries();
     content.querySelectorAll('tr[data-path]').forEach((row) => {
       row.classList.toggle('is-selected', selected.has(row.dataset.path));
     });
@@ -182,7 +334,29 @@ export async function openFileManager(ctx, instance, onChange, container = null)
   }
 
   function bind() {
-    content.querySelector('[data-refresh]')?.addEventListener('click', () => load(path, { keepSelection: true }));
+    content.querySelector('[data-refresh]')?.addEventListener('click', () => refreshView({ keepSelection: true }));
+    const searchInput = content.querySelector('[data-search]');
+    searchInput?.addEventListener('compositionstart', () => {
+      composing = true;
+    });
+    searchInput?.addEventListener('compositionend', () => {
+      composing = false;
+      scheduleSearch(searchInput.value);
+    });
+    searchInput?.addEventListener('input', (event) => {
+      // 中文输入法组合期间只保留候选词，不触发搜索/重绘。
+      if (composing || event.isComposing) return;
+      scheduleSearch(searchInput.value);
+    });
+    searchInput?.addEventListener('keydown', (event) => {
+      if (event.isComposing || composing) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        clearSearch();
+      }
+    });
+    content.querySelector('[data-search-clear]')?.addEventListener('click', clearSearch);
+    content.querySelector('[data-search-exit]')?.addEventListener('click', clearSearch);
     content.querySelector('[data-up]')?.addEventListener('click', () => {
       if (!path) return;
       load(data?.parent || '');
@@ -192,7 +366,7 @@ export async function openFileManager(ctx, instance, onChange, container = null)
     });
     content.querySelectorAll('[data-file-open]').forEach((button) => {
       button.addEventListener('click', () => {
-        const item = (data?.entries || []).find((entry) => entry.path === button.dataset.fileOpen);
+        const item = findItem(button.dataset.fileOpen);
         if (!item) return;
         if (item.type === 'dir') load(item.path);
         else editFile(item);
@@ -206,19 +380,25 @@ export async function openFileManager(ctx, instance, onChange, container = null)
       });
     });
     content.querySelector('[data-check-all]')?.addEventListener('change', (event) => {
-      selected = event.target.checked ? new Set((data?.entries || []).map((item) => item.path)) : new Set();
+      selected = event.target.checked ? new Set(visibleEntries().map((item) => item.path)) : new Set();
       updateSelectionUi();
     });
     content.querySelectorAll('[data-download]').forEach((button) => {
       button.addEventListener('click', () => {
-        const item = (data?.entries || []).find((entry) => entry.path === button.dataset.download);
+        const item = findItem(button.dataset.download);
         if (item) download(item);
       });
     });
     content.querySelectorAll('[data-edit]').forEach((button) => {
       button.addEventListener('click', () => {
-        const item = (data?.entries || []).find((entry) => entry.path === button.dataset.edit);
+        const item = findItem(button.dataset.edit);
         if (item) editFile(item);
+      });
+    });
+    content.querySelectorAll('[data-rename]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const item = findItem(button.dataset.rename);
+        if (item) renameItem(item);
       });
     });
     content.querySelectorAll('[data-decompress]').forEach((button) => {
@@ -239,7 +419,7 @@ export async function openFileManager(ctx, instance, onChange, container = null)
       uploadInput.value = '';
     });
     content.querySelector('[data-bulk-download]')?.addEventListener('click', () => {
-      const item = (data?.entries || []).find((entry) => selected.has(entry.path) && entry.downloadable);
+      const item = visibleEntries().find((entry) => selected.has(entry.path) && entry.downloadable);
       if (item) download(item);
     });
     content.querySelector('[data-bulk-move]')?.addEventListener('click', moveSelected);
@@ -287,7 +467,49 @@ export async function openFileManager(ctx, instance, onChange, container = null)
                 path: joinPath(path, name),
               });
               ctx.toast('目录已创建', 'success');
-              await load(path, { keepSelection: true });
+              await refreshView({ keepSelection: true });
+              return true;
+            } catch (error) {
+              ctx.toast(error.message, 'error');
+              setLoading(ctx, button, false);
+              return false;
+            }
+          },
+        },
+      ],
+    });
+  }
+
+  function renameItem(item) {
+    const form = document.createElement('div');
+    form.innerHTML = `
+      <form class="form-stack">
+        <label class="field"><span>新名称</span><input name="name" required maxlength="255" value="${esc(item.name)}" autofocus /></label>
+        <p class="field-hint">只修改名称，文件仍留在当前目录；目录会连同内部文件一起改名。</p>
+      </form>`;
+    ctx.ui.openModal({
+      title: `重命名 · ${item.name}`,
+      content: form,
+      size: 'sm',
+      actions: [
+        { label: '取消', className: 'btn-ghost' },
+        {
+          label: '重命名',
+          className: 'btn-primary',
+          onClick: async ({ button }) => {
+            const name = form.querySelector('input[name="name"]').value.trim();
+            if (!name) return false;
+            if (name === item.name) return true;
+            setLoading(ctx, button, true, '重命名中…');
+            try {
+              await ctx.api.post(`${API}/admin/files/rename`, {
+                instance: instance.id,
+                path: item.path,
+                name,
+              });
+              ctx.toast('已重命名', 'success');
+              await refreshView();
+              onChange?.();
               return true;
             } catch (error) {
               ctx.toast(error.message, 'error');
@@ -334,7 +556,7 @@ export async function openFileManager(ctx, instance, onChange, container = null)
                   content: contentBox.querySelector('[data-editor]').value,
                 });
                 ctx.toast('文件已保存', 'success');
-                await load(path, { keepSelection: true });
+                await refreshView({ keepSelection: true });
                 return true;
               } catch (error) {
                 ctx.toast(error.message, 'error');
@@ -476,7 +698,7 @@ export async function openFileManager(ctx, instance, onChange, container = null)
               });
               ctx.toast('文件已移动', 'success');
               selected = new Set();
-              await load(path);
+              await refreshView();
               return true;
             } catch (error) {
               ctx.toast(error.message, 'error');
@@ -517,7 +739,7 @@ export async function openFileManager(ctx, instance, onChange, container = null)
               });
               ctx.toast('压缩完成', 'success');
               selected = new Set();
-              await load(path);
+              await refreshView();
               return true;
             } catch (error) {
               ctx.toast(error.message, 'error');
@@ -544,7 +766,7 @@ export async function openFileManager(ctx, instance, onChange, container = null)
         target: parentPath(filePath),
       });
       ctx.toast('解压完成', 'success');
-      await load(path, { keepSelection: true });
+      await refreshView({ keepSelection: true });
       onChange?.();
     } catch (error) {
       ctx.toast(error.message, 'error');
@@ -567,7 +789,7 @@ export async function openFileManager(ctx, instance, onChange, container = null)
       });
       ctx.toast('已删除', 'success');
       selected = new Set();
-      await load(path);
+      await refreshView();
       onChange?.();
     } catch (error) {
       ctx.toast(error.message, 'error');
@@ -638,13 +860,17 @@ export async function openFileManager(ctx, instance, onChange, container = null)
 
   async function uploadFiles(files) {
     if (!files.length) return;
+    if (uploading) {
+      ctx.toast('文件正在上传，请等待完成后再拖入', 'warn');
+      return;
+    }
     if (files.length > 5) {
       ctx.toast('同时最多上传 5 个文件', 'error');
       return;
     }
     const oversized = files.find((file) => file.size > MAX_UPLOAD);
     if (oversized) {
-      ctx.toast(`${oversized.name} 超过 300 MB，请使用 SFTP 上传`, 'error');
+      ctx.toast(`${oversized.name} 超过 ${MAX_UPLOAD_LABEL}，请使用 SFTP 上传`, 'error', 6000);
       return;
     }
     uploading = true;
@@ -699,12 +925,64 @@ export async function openFileManager(ctx, instance, onChange, container = null)
     }
     const status = content.querySelector('[data-upload-status]');
     if (status) status.hidden = true;
-    await load(path, { keepSelection: true });
+    await refreshView({ keepSelection: true });
     onChange?.();
   }
 
+  let dragActive = false;
+  function isFileDrag(event) {
+    return Boolean(event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files'));
+  }
+  function showDrop(visible) {
+    if (visible && !dropOverlay.isConnected) content.append(dropOverlay);
+    dropOverlay.classList.toggle('is-visible', visible);
+    content.classList.toggle('is-dragging', visible);
+  }
+  function onDragEnter(event) {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    dragActive = true;
+    showDrop(true);
+  }
+  function onDragOver(event) {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    dragActive = true;
+    showDrop(true);
+  }
+  function onDragLeave(event) {
+    if (!dragActive) return;
+    const next = event.relatedTarget;
+    if (next && content.contains(next)) return;
+    dragActive = false;
+    showDrop(false);
+  }
+  function onDrop(event) {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    dragActive = false;
+    showDrop(false);
+    const files = [...(event.dataTransfer?.files || [])];
+    if (!files.length) {
+      ctx.toast('没有检测到文件；暂不支持直接拖入文件夹', 'warn');
+      return;
+    }
+    uploadFiles(files);
+  }
+  function onDragEnd() {
+    dragActive = false;
+    showDrop(false);
+  }
+  content.addEventListener('dragenter', onDragEnter);
+  content.addEventListener('dragover', onDragOver);
+  content.addEventListener('dragleave', onDragLeave);
+  content.addEventListener('drop', onDrop);
+  window.addEventListener('dragend', onDragEnd);
+
   await load('');
   return () => {
+    window.removeEventListener('dragend', onDragEnd);
     stopSftpTicker();
     if (modal) modal.close?.();
     else content.remove();

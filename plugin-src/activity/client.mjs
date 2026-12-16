@@ -10,6 +10,7 @@ const ELIGIBILITY_LABELS = {
   INVALID: '学号无效',
   NONE: '未填写',
 };
+const NON_STUDENT_CLASS = '非本校/已毕业';
 
 const STYLE = `
 .acv-tabs { display: inline-flex; gap: 6px; padding: 4px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line); }
@@ -39,7 +40,23 @@ const STYLE = `
 .acv-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
 .acv-panel-head h2 { font-family: var(--font-display); font-size: 22px; color: var(--navy); }
 .acv-panel-head p { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+.acv-panel-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .acv-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.acv-form-grid.acv-form-grid-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.acv-time-pair { display: flex; gap: 8px; align-items: center; }
+.acv-time-pair .acv-date-wrap { position: relative; flex: 1.25; min-width: 0; }
+.acv-date-wrap input[type="text"] { width: 100%; padding-right: 34px; }
+.acv-date-pick { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; }
+.acv-date-pick:hover { background: var(--paper); color: var(--navy); }
+.acv-date-wrap input.acv-date-native { position: absolute; right: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.acv-time-pair input[type="time"] { flex: 0.75; min-width: 0; }
+.acv-profile-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.acv-profile-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.acv-profile-item span { font-size: 10px; font-weight: 700; letter-spacing: .06em; color: var(--muted); }
+.acv-profile-item strong { font-size: 13px; font-weight: 600; color: var(--navy); overflow-wrap: anywhere; }
+.acv-playtime { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.acv-playtime .acv-profile-item { background: var(--paper); }
+.acv-playtime strong { font-family: var(--font-display); font-size: 20px; }
 .acv-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .acv-field span { font-size: 10.5px; font-weight: 700; color: var(--muted); }
 .acv-field input, .acv-field textarea, .acv-field select { width: 100%; border: 1px solid var(--line); border-radius: 9px; background: #fff; padding: 9px 11px; font-size: 12.5px; color: var(--text); }
@@ -82,7 +99,14 @@ const STYLE = `
 .acv-detail-meta strong { color: var(--navy); font-weight: 600; }
 .acv-detail-desc { font-size: 12.5px; line-height: 1.9; color: var(--text); white-space: pre-wrap; }
 .acv-check-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; font-size: 12px; }
+.acv-check-row.is-wide { grid-column: 1 / -1; }
 .acv-check-row input { width: 15px; height: 15px; }
+.acv-server-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-height: 220px; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); }
+.acv-server-picker input[type="checkbox"] { width: 15px; height: 15px; padding: 0; border: 0; border-radius: 3px; background: transparent; accent-color: var(--navy); }
+.acv-server-picker .acv-check-row { background: #fff; }
+.acv-server-picker .acv-check-row > span { font-size: 12px; font-weight: 400; color: var(--text); }
+.acv-server-picker .acv-check-row .acv-note { font-size: 10.5px; font-weight: 400; color: var(--muted); }
+.acv-server-picker .acv-note { display: inline; }
 .acv-activity-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; max-height: 260px; overflow: auto; }
 .acv-preview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .acv-note { font-size: 11px; color: var(--muted); line-height: 1.75; }
@@ -92,6 +116,12 @@ const STYLE = `
 .acv-inline-input { width: 100%; min-width: 90px; border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; font-size: 12px; background: #fff; }
 .acv-picker-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; font-size: 12.5px; color: var(--muted); }
 .acv-picker-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acv-bind-results { height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.acv-bind-results.is-loading { opacity: .55; pointer-events: none; }
+.acv-bind-results .acv-table { min-width: 0; }
+.acv-bind-results .acv-table thead th { position: sticky; top: 0; z-index: 1; }
+.acv-bind-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 11px; color: var(--muted); }
+.acv-bind-empty { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; color: var(--muted); font-size: 12px; }
 .acv-file-picker { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 9px; background: #fff; cursor: pointer; }
 .acv-file-picker:hover { border-color: var(--line-strong); }
 .acv-file-name { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -101,6 +131,8 @@ const STYLE = `
 .acv-template strong { color: var(--navy); }
 @media (max-width: 860px) {
   .acv-form-grid, .acv-preview-grid, .acv-detail-meta { grid-template-columns: 1fr; }
+  .acv-profile-grid, .acv-playtime { grid-template-columns: 1fr; }
+  .acv-server-picker { grid-template-columns: 1fr; }
   .acv-stats { grid-template-columns: repeat(2, 1fr); }
   .acv-stat:nth-child(2) { border-right: 0; }
   .acv-stat:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
@@ -118,7 +150,7 @@ export async function mount(root, ctx) {
   let searchTimer = null;
 
   const square = { keyword: '', status: '', items: [] };
-  const mine = { data: null, stamped: { items: [] }, continueSelected: false, sub: 'identity' };
+  const mine = { data: null, stamped: { items: [] }, serverPlaytime: null, continueSelected: false, sub: 'identity' };
   const admin = {
     sub: 'activities',
     activities: { keyword: '', status: '', page: 1, size: 20, data: null },
@@ -159,12 +191,55 @@ export async function mount(root, ctx) {
 
   function timeText(value) {
     if (!value) return '待定';
-    return formatDate(value, { time: true });
+    const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2})?)?$/);
+    if (!match) return formatDate(value, { time: true });
+    const [, year, month, day, hour = '00', minute = '00'] = match;
+    return `${Number(year)}.${month}.${day} ${hour}:${minute}`;
   }
 
   function todayLabel() {
     const now = new Date();
     return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`;
+  }
+
+  function displayDate(value) {
+    return value ? String(value).replaceAll('-', '/') : '';
+  }
+
+  /** 手动日期输入只保留数字，并按 4 位年 / 2 位月 / 2 位日自动补斜杠。 */
+  function formatDateDigits(raw) {
+    const digits = String(raw || '').replace(/\D/g, '').slice(0, 8);
+    if (digits.length <= 4) return digits;
+    if (digits.length <= 6) return `${digits.slice(0, 4)}/${digits.slice(4)}`;
+    return `${digits.slice(0, 4)}/${digits.slice(4, 6)}/${digits.slice(6)}`;
+  }
+
+  /** 解析日期输入文本，返回 YYYY-MM-DD；空值返回空字符串。 */
+  function parseDateText(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return { value: '', error: null };
+    const match = text.match(/^(\d+)\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?$/);
+    if (!match) return { value: '', error: 'format' };
+    const [, yearText, monthText, dayText] = match;
+    if (yearText.length !== 4) return { value: '', error: 'year' };
+    const year = Number(yearText);
+    const month = Number(monthText);
+    const day = Number(dayText);
+    if (month < 1 || month > 12 || day < 1) return { value: '', error: 'format' };
+    const probe = new Date(0);
+    probe.setUTCHours(0, 0, 0, 0);
+    probe.setUTCFullYear(year, month - 1, day);
+    if (
+      probe.getUTCFullYear() !== year ||
+      probe.getUTCMonth() !== month - 1 ||
+      probe.getUTCDate() !== day
+    ) {
+      return { value: '', error: 'format' };
+    }
+    return {
+      value: `${yearText}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+      error: null,
+    };
   }
 
   function statusBadge(status) {
@@ -173,6 +248,22 @@ export async function mount(root, ctx) {
 
   function verifyBadge(verify) {
     return `<span class="acv-badge ${VERIFY_CLASS[verify] || ''}">${esc(VERIFY_LABELS[verify] || verify)}</span>`;
+  }
+
+  function minutesText(minutes) {
+    const value = Math.max(0, Number(minutes) || 0);
+    const hours = Math.floor(value / 60);
+    const rest = value % 60;
+    if (hours <= 0) return `${rest} 分钟`;
+    return rest ? `${hours} 小时 ${rest} 分钟` : `${hours} 小时`;
+  }
+
+  function millisText(millis) {
+    return minutesText(Math.floor(Math.max(0, Number(millis) || 0) / 60000));
+  }
+
+  function profileItem(label, value) {
+    return `<div class="acv-profile-item"><span>${esc(label)}</span><strong>${value ? esc(value) : '—'}</strong></div>`;
   }
 
   function eligibilityOf(studentNo, graduationYear) {
@@ -220,12 +311,108 @@ export async function mount(root, ctx) {
       : '默认参与活动证明，填写学号后显示停止参与时间。';
   }
 
+  function isNonStudent(identity) {
+    return Boolean(identity?.nonStudent || String(identity?.className || '').trim() === NON_STUDENT_CLASS);
+  }
+
+  function identityIncomplete(identity) {
+    if (!identity || isNonStudent(identity)) return false;
+    return (
+      !identity.realName ||
+      !/^51\d{8}$/.test(String(identity.studentNo || '')) ||
+      !identity.className
+    );
+  }
+
+  function openProfilePage() {
+    if (navigate) navigate('/profile');
+    else location.hash = '#/profile';
+  }
+
+  function identityReminderKey() {
+    return `activity.identityReminderDismissed.v1:${user?.id || user?.username || 'anonymous'}`;
+  }
+
+  function identityReminderDismissed() {
+    try {
+      return localStorage.getItem(identityReminderKey()) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function rememberIdentityReminderDismissed() {
+    try {
+      localStorage.setItem(identityReminderKey(), '1');
+    } catch {
+      // 忽略隐私模式下的存储错误
+    }
+  }
+
+  function openIdentityReminderModal() {
+    return new Promise((resolve) => {
+      let settled = false;
+      const settle = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const dialog = openModal({
+        title: '个人资料尚未填写完整',
+        subtitle: '报名前提醒',
+        body: `
+          <p class="acv-note" style="font-size:12.5px;line-height:1.9;color:var(--text)">你的个人资料中姓名、学号或班级还未填写完整。活动证明会读取站点「个人资料」中的信息，建议报名前先补充完整。</p>
+          <label class="acv-check-row" style="cursor:pointer">
+            <input type="checkbox" data-dismiss-identity-reminder />
+            <span>我已知悉，不再提醒</span>
+          </label>`,
+        onClose: () => settle('cancel'),
+        actions: [
+          {
+            label: '跳转填写',
+            className: 'btn-ghost',
+            onClick: (close) => {
+              settle('profile');
+              close();
+              openProfilePage();
+            },
+          },
+          {
+            label: '确认',
+            className: 'btn-primary',
+            onClick: (close) => {
+              if (dialog.overlay.querySelector('[data-dismiss-identity-reminder]')?.checked) {
+                rememberIdentityReminderDismissed();
+              }
+              settle('confirm');
+              close();
+            },
+          },
+        ],
+      });
+    });
+  }
+
+  async function checkIdentityBeforeSignup() {
+    let identity;
+    try {
+      const data = await api.get(`${base}/me`);
+      identity = data.identity || {};
+    } catch {
+      // 身份信息读取失败时不阻断报名，由报名接口继续校验活动状态。
+      return true;
+    }
+    if (!identityIncomplete(identity) || identityReminderDismissed()) return true;
+    const choice = await openIdentityReminderModal();
+    return choice === 'confirm';
+  }
+
   function requireLogin() {
     toast('请先登录后再报名活动', 'info');
     if (navigate) navigate('/login?next=' + encodeURIComponent('/plugin/activity'));
   }
 
-  function openModal({ title, subtitle = '', body, wide = false, actions = [] }) {
+  function openModal({ title, subtitle = '', body, wide = false, actions = [], onClose }) {
     const overlay = document.createElement('div');
     overlay.className = 'acv-overlay';
     overlay.innerHTML = `
@@ -240,6 +427,7 @@ export async function mount(root, ctx) {
     const close = () => {
       document.removeEventListener('keydown', onKey);
       overlay.remove();
+      onClose?.();
     };
     const onKey = (event) => {
       if (event.key === 'Escape') close();
@@ -262,6 +450,30 @@ export async function mount(root, ctx) {
       overlay.querySelector('.acv-dialog-actions').append(button);
     }
     return { overlay, close };
+  }
+
+  /** 插件内部下载请求：直接使用同源会话 Cookie，不依赖宿主 api.raw。 */
+  function raw(path, { method = 'GET', body } = {}) {
+    const url = path.startsWith('/api/') || path === '/api' ? path : `/api${path}`;
+    const options = { method, credentials: 'same-origin', headers: {} };
+    if (body !== undefined && !['GET', 'HEAD'].includes(method)) {
+      options.headers['Content-Type'] = 'application/json';
+      options.body = JSON.stringify(body);
+    }
+    return fetch(url, options).then(async (response) => {
+      if (response.ok) return response;
+      const type = response.headers.get('content-type') || '';
+      const data = type.includes('application/json')
+        ? await response.json().catch(() => null)
+        : await response.text().catch(() => '');
+      const message =
+        (data && data.error && data.error.message) ||
+        (typeof data === 'string' && data) ||
+        `请求失败（${response.status}）`;
+      const error = new Error(message);
+      error.status = response.status;
+      throw error;
+    });
   }
 
   async function download(responsePromise, fallbackName) {
@@ -370,6 +582,8 @@ export async function mount(root, ctx) {
   function activityCard(item) {
     const mine = item.mine;
     const joined = mine && mine.status === 'JOINED';
+    const minPlaytime = Number(item.minPlaytimeMinutes) || 0;
+    const scopedServers = Array.isArray(item.playtimeServerIds) && item.playtimeServerIds.length > 0;
     const actions = [
       `<button class="btn btn-ghost btn-sm" data-open-activity="${esc(item.id)}">详情</button>`,
       user
@@ -393,6 +607,15 @@ export async function mount(root, ctx) {
         <div class="acv-card-meta">
           <span>时间：${esc(timeText(item.startTime))}${item.endTime ? ` – ${esc(timeText(item.endTime))}` : ''}</span>
           <span>地点：${esc(item.location || '线上 / 待通知')}</span>
+          ${
+            minPlaytime > 0
+              ? `<span>参与要求：${scopedServers ? '指定服务器' : '服务器'}累计活跃 ≥ ${esc(
+                  minutesText(minPlaytime)
+                )}</span>`
+              : scopedServers
+                ? '<span>参与要求：进入过所选服务器</span>'
+                : ''
+          }
           ${joined ? `<span>我的状态：${verifyBadge(mine.verify)}</span>` : ''}
         </div>
         <div class="acv-card-actions">${actions}</div>
@@ -407,6 +630,16 @@ export async function mount(root, ctx) {
       const stats = data.stats;
       const mineRow = data.mine;
       const joined = mineRow && mineRow.status === 'JOINED';
+      const minPlaytime = Number(activity.minPlaytimeMinutes) || 0;
+      const serverNames = Array.isArray(data.playtimeServerNames)
+        ? data.playtimeServerNames.filter(Boolean)
+        : [];
+      const playtimeScope = serverNames.length
+        ? `所选服务器（${serverNames.join('、')}）`
+        : '服务器';
+      const hasServerScope =
+        serverNames.length > 0 ||
+        (Array.isArray(activity.playtimeServerIds) && activity.playtimeServerIds.length > 0);
       const body = `
         <div class="acv-detail-meta">
           <div>状态：${statusBadge(activity.status)}</div>
@@ -415,6 +648,15 @@ export async function mount(root, ctx) {
           <div>地点：<strong>${esc(activity.location || '线上 / 待通知')}</strong></div>
           <div>报名截止：<strong>${activity.signupEnd ? esc(timeText(activity.signupEnd)) : '活动开始前'}</strong></div>
           <div>名额：<strong>${activity.capacity > 0 ? activity.capacity : '不限'}</strong></div>
+          ${
+            minPlaytime > 0
+              ? `<div>参与要求：<strong>${esc(playtimeScope)}累计活跃时长 ≥ ${esc(
+                  minutesText(minPlaytime)
+                )}</strong></div>`
+              : hasServerScope
+                ? '<div>参与要求：<strong>进入过所选服务器</strong></div>'
+                : ''
+          }
         </div>
         <div class="acv-detail-desc">${esc(activity.description || activity.summary || '暂无详细说明。')}</div>
         ${
@@ -445,8 +687,8 @@ export async function mount(root, ctx) {
         requireLogin();
       });
       row.querySelector('[data-detail-signup]')?.addEventListener('click', async () => {
-        await signup(activity.id);
-        dialog.close();
+        const saved = await signup(activity.id);
+        if (saved) dialog.close();
       });
       row.querySelector('[data-detail-cancel]')?.addEventListener('click', async () => {
         await cancelSignup(activity.id);
@@ -458,14 +700,20 @@ export async function mount(root, ctx) {
   }
 
   async function signup(activityId) {
-    if (!user) return requireLogin();
+    if (!user) {
+      requireLogin();
+      return false;
+    }
+    if (!(await checkIdentityBeforeSignup())) return false;
     try {
       await api.post(`${base}/signup`, { activityId });
       toast('报名成功，等待管理员核验', 'success');
       await loadSquare();
       if (tab === 'mine') await renderMine();
+      return true;
     } catch (error) {
       toast(error.message || '报名失败', 'error');
+      return false;
     }
   }
 
@@ -490,12 +738,14 @@ export async function mount(root, ctx) {
     }
     view.innerHTML = '<div class="plugin-loading">正在读取我的活动…</div>';
     try {
-      const [me, stamped] = await Promise.all([
+      const [me, stamped, serverMine] = await Promise.all([
         api.get(`${base}/me`),
         api.get(`${base}/my/stamped`).catch(() => ({ items: [] })),
+        api.get('/plugins/minecraft-server/me').catch(() => null),
       ]);
       mine.data = me;
       mine.stamped = stamped;
+      mine.serverPlaytime = serverMine && Array.isArray(serverMine.servers) ? serverMine : null;
       if (disposed || tab !== 'mine') return;
       paintMine();
     } catch (error) {
@@ -509,14 +759,17 @@ export async function mount(root, ctx) {
     const eligibility = eligibilityOf(identity.studentNo, identity.graduationYear);
     const expired = eligibility.status === 'SENIOR' || eligibility.status === 'GRADUATED';
     mine.continueSelected = Boolean(identity.continueParticipate);
+    const nonStudent = isNonStudent(identity);
     const effectiveAllowed =
-      Boolean(identity.proofOptIn) && (eligibility.allowed || (expired && mine.continueSelected));
+      !nonStudent &&
+      Boolean(identity.proofOptIn) &&
+      (eligibility.allowed || (expired && mine.continueSelected));
     const activities = data.activities || [];
     const proofable = activities.filter((row) => row.verify === 'PASSED' && effectiveAllowed);
     view.innerHTML = `
       <div class="acv-subtabs">
         ${[
-          ['identity', '身份信息'],
+          ['identity', '身份与参与'],
           ['activities', `我的参与${activities.length ? ` ${activities.length}` : ''}`],
           ['proofs', '活动证明'],
         ]
@@ -542,47 +795,59 @@ export async function mount(root, ctx) {
       host.innerHTML = proofsPanelHtml();
       bindMineProofs();
     } else {
-      host.innerHTML = identityPanelHtml(identity, eligibility, expired, effectiveAllowed);
-      bindMineIdentity();
+      host.innerHTML = identityPanelHtml(identity, eligibility, expired, effectiveAllowed)
+          + playtimePanelHtml(data.playtime || {}, mine.serverPlaytime);
+      if (!isNonStudent(identity)) bindMineIdentity();
     }
   }
 
   function identityPanelHtml(identity, eligibility, expired, effectiveAllowed) {
+    const nonStudent = isNonStudent(identity);
+    const profileMissing = !nonStudent && identityIncomplete(identity);
+    const editProfileLink = '<a class="btn btn-ghost btn-sm" href="#/profile">修改个人信息</a>';
+    if (nonStudent) {
+      return `
+        <section class="acv-panel" data-non-student-panel>
+          <div class="acv-panel-head">
+            <div><h2>身份与参与设置</h2></div>
+            <div class="acv-panel-head-actions">${editProfileLink}</div>
+          </div>
+          <div class="acv-elig" data-non-student-hint>已选择「非本校学生 / 已毕业学生」，不进入活动证明名单。</div>
+        </section>`;
+    }
     return `
       <section class="acv-panel">
         <div class="acv-panel-head">
           <div>
-            <h2>活动证明身份</h2>
-            <p>只有开启活动证明并填写真实信息，核验通过后才会进入证明名单；默认参与至大三结束，大四及已毕业可手动继续参与。</p>
+            <h2>身份与参与设置</h2>
+            <p>姓名、学号、学院、专业和班级直接读取站点「个人资料」，无需在本插件中重复登记。默认参与至大三结束，大四及已毕业可手动继续参与。</p>
           </div>
-          <span class="acv-badge ${identity.proofOptIn ? 'is-passed' : ''}" data-proof-state>${
-            identity.proofOptIn ? '已开启' : '未开启'
-          }</span>
+          <div class="acv-panel-head-actions">
+            <span class="acv-badge ${profileMissing ? 'is-rejected' : 'is-passed'}">
+              ${profileMissing ? '资料待完善' : '资料已完善'}
+            </span>
+            ${editProfileLink}
+          </div>
         </div>
-        <label class="acv-switch"><input type="checkbox" data-proof-optin ${
-          identity.proofOptIn ? 'checked' : ''
-        } /> 参与活动证明</label>
-        <div class="acv-form-grid" style="margin-top:14px">
-          <label class="acv-field"><span>姓名 *</span><input type="text" data-field="realName" maxlength="30" value="${esc(
-            identity.realName || ''
-          )}" placeholder="用于证明文件署名" /></label>
-          <label class="acv-field"><span>学号 *</span><input type="text" data-field="studentNo" maxlength="10" value="${esc(
-            identity.studentNo || ''
-          )}" placeholder="5120241234" /></label>
-          <label class="acv-field"><span>预计毕业年份</span><input type="number" data-field="graduationYear" min="2000" max="2100" value="${esc(
-            identity.graduationYear || ''
-          )}" placeholder="根据学号自动推算，可修改" /></label>
-          <label class="acv-field"><span>专业班级 *</span><input type="text" data-field="className" maxlength="60" value="${esc(
-            identity.className || ''
-          )}" placeholder="例如 软件2301" /></label>
-          <label class="acv-field"><span>学院</span><input type="text" data-field="college" maxlength="60" value="${esc(
-            identity.college || ''
-          )}" placeholder="例如 计算机科学与技术学院" /></label>
-          <label class="acv-field"><span>专业</span><input type="text" data-field="major" maxlength="60" value="${esc(
-            identity.major || ''
-          )}" placeholder="例如 软件工程" /></label>
+        <div class="acv-profile-grid">
+          ${profileItem('姓名', identity.realName)}
+          ${profileItem('学号', identity.studentNo)}
+          ${profileItem('学校', identity.school)}
+          ${profileItem('学院', identity.college)}
+          ${profileItem('专业', identity.major)}
+          ${profileItem('班级', identity.className)}
         </div>
+        ${
+          profileMissing
+            ? `<div class="acv-elig is-warn" data-profile-warning style="margin-top:12px" ${
+                identity.proofOptIn ? '' : 'hidden'
+              }>资料不完整或学号格式不正确，请先前往 <a href="#/profile">个人资料</a> 填写姓名、51 开头的 10 位学号和班级，之后才能生成活动证明。</div>`
+            : ''
+        }
         <div class="acv-identity-footer">
+          <label class="acv-switch"><input type="checkbox" data-proof-optin ${
+            identity.proofOptIn ? 'checked' : ''
+          } /> 参与活动证明</label>
           <div class="acv-elig ${
             expired ? (mine.continueSelected ? 'is-ok' : 'is-warn') : effectiveAllowed ? 'is-ok' : ''
           }" data-eligibility>
@@ -592,9 +857,104 @@ export async function mount(root, ctx) {
             <button class="btn btn-ghost" data-continue-proof ${
               expired && !mine.continueSelected ? '' : 'hidden'
             }>继续参与</button>
-            <button class="btn btn-primary" data-save-identity>保存身份信息</button>
+            <button class="btn btn-primary" data-save-identity>保存参与设置</button>
           </div>
         </div>
+      </section>`;
+  }
+
+  function groupedServerPlaytimes(servers) {
+    const list = Array.isArray(servers) ? servers : [];
+    const visible = list.filter((server) => server.visible !== false);
+    const hidden = list.filter((server) => server.visible === false);
+    if (!hidden.length) return visible;
+    let totalMillis = 0;
+    let activeMillis = 0;
+    let afkMillis = 0;
+    let lastSeenAt = null;
+    for (const server of hidden) {
+      totalMillis += Number(server.totalMillis || 0);
+      activeMillis += Number(server.activeMillis || 0);
+      afkMillis += Number(server.afkMillis || 0);
+      if (server.lastSeenAt && (!lastSeenAt || server.lastSeenAt > lastSeenAt)) lastSeenAt = server.lastSeenAt;
+    }
+    return [
+      ...visible,
+      {
+        id: 'hidden-servers',
+        name: '已关闭的服务器',
+        totalMillis,
+        activeMillis,
+        afkMillis,
+        lastSeenAt,
+        closed: true,
+      },
+    ];
+  }
+
+  function playtimePanelHtml(playtime, serverMine) {
+    const source = serverMine && Array.isArray(serverMine.servers) ? serverMine : null;
+    const available = source ? true : Boolean(playtime.available);
+    const totals = source || playtime;
+    const servers = source ? groupedServerPlaytimes(source.servers) : [];
+    return `
+      <section class="acv-panel">
+        <div class="acv-panel-head">
+          <div>
+            <h2>服务器活跃时长</h2>
+            <p>直接复用 Minecraft 服务器插件「我的在线时长」的统计数据；挂机时间不计入活动参与校验。</p>
+          </div>
+        </div>
+        <div class="acv-playtime">
+          ${profileItem('累计活跃', available ? millisText(totals.activeMillis) : '—')}
+          ${profileItem('总在线', available ? millisText(totals.totalMillis) : '—')}
+          ${profileItem('挂机', available ? millisText(totals.afkMillis) : '—')}
+        </div>
+        ${
+          servers.length
+            ? `<div class="acv-table-wrap" style="margin-top:12px">
+                 <table class="acv-table">
+                   <thead><tr><th>服务器</th><th>总在线</th><th>活跃</th><th>挂机</th><th>最后在线</th></tr></thead>
+                   <tbody>${servers
+                     .map(
+                       (server) => `
+                     <tr>
+                       <td><strong>${esc(server.name || server.id)}</strong> ${
+                         server.closed
+                           ? '<span class="acv-badge">已关闭</span>'
+                           : server.online
+                             ? '<span class="acv-badge is-passed">在线</span>'
+                             : ''
+                       }</td>
+                       <td>${esc(millisText(server.totalMillis))}</td>
+                       <td>${esc(millisText(server.activeMillis))}</td>
+                       <td>${esc(millisText(server.afkMillis))}</td>
+                       <td>${server.lastSeenAt ? esc(formatDate(server.lastSeenAt, { time: true })) : '—'}</td>
+                     </tr>`
+                     )
+                     .join('')}</tbody>
+                 </table>
+               </div>`
+            : ''
+        }
+        ${
+          source && !servers.length
+            ? '<p class="acv-note">还没有匹配到你的游戏角色在线记录。</p>'
+            : ''
+        }
+        ${
+          source
+            ? ''
+            : `<p class="acv-note" style="margin-top:10px">${
+                available
+                  ? `服务器插件页面暂不可用，以上为活动插件读取的汇总${
+                      playtime.lastSeenAt
+                        ? `（最近上报：${esc(formatDate(playtime.lastSeenAt, { time: true }))}）`
+                        : ''
+                    }。`
+                  : '服务器插件尚未上报在线时长，或统计数据库暂不可用。'
+              }</p>`
+        }
       </section>`;
   }
 
@@ -641,7 +1001,7 @@ export async function mount(root, ctx) {
                      <td>${row.uploadedAt ? esc(formatDate(row.uploadedAt, { time: true })) : '—'}</td>
                      <td><button class="btn btn-primary btn-sm" data-download-stamped="${esc(
                        row.id
-                     )}">下载盖章证明</button></td>
+                     )}" data-download-name="${esc(row.filename || '盖章证明.pdf')}">下载盖章证明</button></td>
                    </tr>`
                    )
                    .join('')}</tbody>
@@ -653,9 +1013,11 @@ export async function mount(root, ctx) {
 
   function mineRowHtml(row) {
     const identity = mine.data.identity || {};
+    const nonStudent = isNonStudent(identity);
     const eligibility = eligibilityOf(identity.studentNo, identity.graduationYear);
     const expired = eligibility.status === 'SENIOR' || eligibility.status === 'GRADUATED';
     const canProof =
+      !nonStudent &&
       row.verify === 'PASSED' &&
       identity.proofOptIn &&
       (eligibility.allowed || (expired && mine.continueSelected));
@@ -670,7 +1032,7 @@ export async function mount(root, ctx) {
             canProof
               ? `<button class="btn btn-primary btn-sm" data-proof-one="${esc(row.activityId)}">生成证明</button>`
               : row.verify === 'PASSED'
-                ? `<span class="acv-note">需开启证明并填写有效学号</span>`
+                ? `<span class="acv-note">${nonStudent ? '不进入活动证明名单' : '需开启证明并填写有效学号'}</span>`
                 : ''
           }
           <button class="btn btn-ghost btn-sm" data-mine-cancel="${esc(row.activityId)}">取消报名</button>
@@ -681,64 +1043,22 @@ export async function mount(root, ctx) {
   function bindMineIdentity() {
     const host = view;
     const optIn = host.querySelector('[data-proof-optin]');
-    const studentNo = host.querySelector('[data-field="studentNo"]');
-    const graduationYear = host.querySelector('[data-field="graduationYear"]');
     const eligibilityHost = host.querySelector('[data-eligibility]');
     const continueButton = host.querySelector('[data-continue-proof]');
-    const stateBadge = host.querySelector('[data-proof-state]');
-    const syncGraduationRange = () => {
-      const value = studentNo.value.trim();
-      if (!/^51\d{8}$/.test(value)) {
-        graduationYear.removeAttribute('min');
-        graduationYear.removeAttribute('max');
-        return 0;
-      }
-      const enroll = Number(value.slice(2, 6));
-      graduationYear.min = String(enroll);
-      graduationYear.max = String(enroll + 10);
-      if (graduationYear.dataset.manual !== '1') graduationYear.value = String(enroll + 4);
-      let grad = Number(graduationYear.value) || enroll + 4;
-      if (grad < enroll || grad > enroll + 10) {
-        grad = enroll + 4;
-        graduationYear.value = String(grad);
-      }
-      return enroll;
-    };
-    const syncState = (eligibility) => {
+    const profileWarning = host.querySelector('[data-profile-warning]');
+    const identity = mine.data?.identity || {};
+    const profileMissing = identityIncomplete(identity);
+    const refreshEligibility = () => {
+      const eligibility = eligibilityOf(identity.studentNo, identity.graduationYear);
       const expired = eligibility.status === 'SENIOR' || eligibility.status === 'GRADUATED';
+      const effectiveAllowed = optIn.checked && (eligibility.allowed || (expired && mine.continueSelected));
       if (continueButton) continueButton.hidden = !(expired && !mine.continueSelected);
-      const effectiveAllowed =
-        optIn.checked && (eligibility.allowed || (expired && mine.continueSelected));
+      if (profileWarning) profileWarning.hidden = !(optIn.checked && profileMissing);
       eligibilityHost.className = `acv-elig ${
         expired ? (mine.continueSelected ? 'is-ok' : 'is-warn') : effectiveAllowed ? 'is-ok' : ''
       }`;
       eligibilityHost.textContent = identityHint(optIn.checked, eligibility, mine.continueSelected);
-      if (stateBadge) {
-        stateBadge.textContent = effectiveAllowed ? '已开启' : '未开启';
-        stateBadge.classList.toggle('is-passed', effectiveAllowed);
-      }
     };
-    const refreshEligibility = () => syncState(eligibilityOf(studentNo.value.trim(), graduationYear.value));
-    studentNo.addEventListener('input', () => {
-      syncGraduationRange();
-      refreshEligibility();
-    });
-    graduationYear.addEventListener('input', () => {
-      graduationYear.dataset.manual = '1';
-      refreshEligibility();
-    });
-    graduationYear.addEventListener('change', () => {
-      const enroll = syncGraduationRange();
-      if (enroll) {
-        const min = enroll;
-        const max = enroll + 10;
-        let value = Number(graduationYear.value);
-        if (!Number.isFinite(value) || value < min) value = min;
-        if (value > max) value = max;
-        graduationYear.value = String(value);
-      }
-      refreshEligibility();
-    });
     optIn.addEventListener('change', refreshEligibility);
     continueButton?.addEventListener('click', () => {
       mine.continueSelected = true;
@@ -746,30 +1066,14 @@ export async function mount(root, ctx) {
       refreshEligibility();
       toast('已选择继续参与活动证明，请保存后生效', 'info');
     });
-    syncGraduationRange();
     refreshEligibility();
     host.querySelector('[data-save-identity]').addEventListener('click', async () => {
-      const body = { proofOptIn: optIn.checked };
-      host.querySelectorAll('[data-field]').forEach((input) => {
-        body[input.dataset.field] = input.value.trim();
-      });
-      body.continueParticipate = Boolean(mine.continueSelected);
-      if (body.graduationYear) body.graduationYear = Number(body.graduationYear);
-      if (body.proofOptIn && (!body.realName || !body.studentNo || !body.className)) {
-        toast('开启活动证明需要填写姓名、学号和专业班级', 'error');
-        return;
-      }
-      if (/^51\d{8}$/.test(body.studentNo || '')) {
-        const enroll = Number(body.studentNo.slice(2, 6));
-        if (!body.graduationYear) body.graduationYear = enroll + 4;
-        if (body.graduationYear < enroll || body.graduationYear > enroll + 10) {
-          toast('预计毕业年份应在入学年份至入学年份 + 10 年之间', 'error');
-          return;
-        }
-      }
       try {
-        await api.post(`${base}/identity`, body);
-        toast('身份信息已保存', 'success');
+        await api.post(`${base}/preferences`, {
+          proofOptIn: optIn.checked,
+          continueParticipate: Boolean(mine.continueSelected),
+        });
+        toast('参与设置已保存', 'success');
         await renderMine();
       } catch (error) {
         toast(error.message || '保存失败', 'error');
@@ -798,8 +1102,8 @@ export async function mount(root, ctx) {
       button.addEventListener('click', async () => {
         try {
           await download(
-            api.raw(`${base}/my/stamped/download?id=${encodeURIComponent(button.dataset.downloadStamped)}`),
-            '盖章证明.pdf'
+            raw(`${base}/my/stamped/download?id=${encodeURIComponent(button.dataset.downloadStamped)}`),
+            button.dataset.downloadName || '盖章证明.pdf'
           );
         } catch (error) {
           toast(error.message || '下载失败', 'error');
@@ -810,10 +1114,9 @@ export async function mount(root, ctx) {
 
   async function generateMyProof(activityIds) {
     try {
-      await download(
-        api.raw(`${base}/my/proof`, { method: 'POST', body: { activityIds } }),
-        '活动证明.docx'
-      );
+      const query = activityIds?.length ? `?activityIds=${encodeURIComponent(activityIds.join(','))}` : '';
+      const fileName = `${mine.data?.identity?.realName || user?.username || '活动证明'}_活动证明.docx`;
+      await download(raw(`${base}/my/proof${query}`), fileName);
       toast('证明文件已开始下载', 'success');
     } catch (error) {
       toast(error.message || '证明生成失败', 'error');
@@ -1018,7 +1321,59 @@ export async function mount(root, ctx) {
         return;
       }
     }
+    let servers = [];
+    let serverSource = null;
+    try {
+      const data = await api.get(`${base}/admin/playtime/servers`);
+      servers = data.items || [];
+      serverSource = data.source || null;
+    } catch (error) {
+      serverSource = { available: false, lastError: error.message || '服务器列表读取失败' };
+    }
+    const selectedServerIds = new Set((activity?.playtimeServerIds || []).map(String));
+    const serverPicker = servers.length
+      ? servers
+          .map((server) => {
+            const serverId = String(server.id);
+            const hidden = server.visible === false ? ' · 隐藏（仍统计）' : '';
+            return `<label class="acv-check-row">
+              <input type="checkbox" data-server-id="${esc(serverId)}" ${
+                selectedServerIds.has(serverId) ? 'checked' : ''
+              } />
+              <span>${esc(server.name || serverId)}<br /><span class="acv-note">${esc(
+                server.address || ''
+              )}${hidden}</span></span>
+            </label>`;
+          })
+          .join('')
+      : `<p class="acv-note">${
+          serverSource?.lastError
+            ? `服务器列表读取失败：${esc(serverSource.lastError)}`
+            : '尚未在 Minecraft 服务器插件中添加服务器。'
+        }</p>`;
     const value = (key) => esc(activity?.[key] ?? '');
+    const timeParts = (key) => {
+      const raw = String(activity?.[key] ?? '').replace(' ', 'T');
+      const [date = '', clock = ''] = raw.split('T');
+      return { date, clock: (clock || '00:00').slice(0, 5) };
+    };
+    const timeDateValue = (key) => esc(displayDate(timeParts(key).date));
+    const timeClockValue = (key) => esc(timeParts(key).clock);
+    const calendarSvg =
+      '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"></rect><path d="M16 2v4M8 2v4M3 10h18"></path></svg>';
+    const dateTimeField = (key, title, dateLabel, clockLabel) => `
+        <div class="acv-field"><span>${title}</span>
+          <div class="acv-time-pair">
+            <div class="acv-date-wrap">
+              <input type="text" inputmode="numeric" autocomplete="off" maxlength="10" data-time-date="${key}" value="${timeDateValue(
+                key
+              )}" placeholder="yyyy/mm/dd" aria-label="${dateLabel}" />
+              <button type="button" class="acv-date-pick" data-time-pick="${key}" aria-label="${dateLabel}" title="选择日期">${calendarSvg}</button>
+              <input class="acv-date-native" type="date" max="9999-12-31" tabindex="-1" aria-hidden="true" data-time-picker="${key}" />
+            </div>
+            <input type="time" data-time-clock="${key}" value="${timeClockValue(key)}" step="60" aria-label="${clockLabel}" />
+          </div>
+        </div>`;
     const body = `
       <div class="acv-form-grid">
         <label class="acv-field is-wide"><span>活动名称 *</span><input type="text" data-edit="title" maxlength="80" value="${value(
@@ -1036,26 +1391,24 @@ export async function mount(root, ctx) {
         <label class="acv-field"><span>名额（0 为不限）</span><input type="number" data-edit="capacity" min="0" max="9999" value="${
           activity?.capacity ?? 0
         }" /></label>
-        <label class="acv-field"><span>开始时间</span><input type="datetime-local" data-edit="startTime" value="${value(
-          'startTime'
-        )}" /></label>
-        <label class="acv-field"><span>结束时间</span><input type="datetime-local" data-edit="endTime" value="${value(
-          'endTime'
-        )}" /></label>
-        <label class="acv-field"><span>报名开始</span><input type="datetime-local" data-edit="signupStart" value="${value(
-          'signupStart'
-        )}" /></label>
-        <label class="acv-field"><span>报名截止</span><input type="datetime-local" data-edit="signupEnd" value="${value(
-          'signupEnd'
-        )}" /></label>
-        <label class="acv-check-row"><input type="checkbox" data-edit="proofEnabled" ${
-          activity?.proofEnabled === false ? '' : 'checked'
-        } /> 允许生成参与证明</label>
-        <label class="acv-check-row"><input type="checkbox" data-edit="autoSignup" ${
-          activity?.autoSignup ? 'checked' : ''
-        } /> 服务器在线自动报名（待接入服务器插件）</label>
-        <p class="acv-note is-wide">自动报名需要服务器插件提供在线玩家数据，当前版本暂未接入，可先使用自助报名。</p>
+        ${dateTimeField('startTime', '开始时间', '开始日期', '开始时间')}
+        ${dateTimeField('endTime', '结束时间', '结束日期', '结束时间')}
+        ${dateTimeField('signupStart', '报名开始', '报名开始日期', '报名开始时间')}
+        ${dateTimeField('signupEnd', '报名截止', '报名截止日期', '报名截止时间')}
+        <p class="acv-note is-wide">时间请分别选择日期和时分；日期支持 6 位年份，只选日期时按 00:00 保存。</p>
+        <label class="acv-field"><span>最低服务器活跃时长（分钟，0 为不限）</span><input type="number" data-edit="minPlaytimeMinutes" min="0" max="5256000" value="${
+          activity?.minPlaytimeMinutes ?? 0
+        }" /></label>
+        <div class="acv-field is-wide">
+          <span>统计服务器（可多选，设置最低时长时必选）</span>
+          <div class="acv-server-picker" data-playtime-servers>${serverPicker}</div>
+          <small class="acv-note">只有勾选服务器上的活跃时长会计入最低时长校验；可同时勾选多台。</small>
+        </div>
       </div>
+      <p class="acv-note">在线时长来自 Minecraft 服务器插件统计的累计活跃时间，挂机不计入。最低时长为 0 但勾选了服务器时，仍会校验玩家是否进入过所选服务器；报名时校验一次，管理员也可以在「参与核验」中批量核验并自动加入达标玩家。</p>
+      <label class="acv-check-row"><input type="checkbox" data-edit="proofEnabled" ${
+        activity?.proofEnabled === false ? '' : 'checked'
+      } /> 允许生成参与证明</label>
     `;
     const dialog = openModal({
       title: id ? '编辑活动' : '新建活动',
@@ -1072,6 +1425,27 @@ export async function mount(root, ctx) {
               bodyData[input.dataset.edit] =
                 input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value;
             });
+            let dateError = '';
+            ['startTime', 'endTime', 'signupStart', 'signupEnd'].forEach((key) => {
+              const dateText = dialog.overlay.querySelector(`[data-time-date="${key}"]`)?.value || '';
+              const clock = dialog.overlay.querySelector(`[data-time-clock="${key}"]`)?.value || '';
+              const parsed = parseDateText(dateText);
+              if (!dateError && parsed.error) {
+                dateError = parsed.error === 'year' ? '年份仅支持 4 位' : '日期格式不正确，请使用 yyyy/mm/dd';
+              }
+              bodyData[key] = parsed.value ? `${parsed.value} ${clock || '00:00'}` : '';
+            });
+            if (dateError) {
+              toast(dateError, 'error');
+              return;
+            }
+            bodyData.playtimeServerIds = [...dialog.overlay.querySelectorAll('[data-server-id]:checked')].map(
+              (input) => input.dataset.serverId
+            );
+            if ((Number(bodyData.minPlaytimeMinutes) || 0) > 0 && !bodyData.playtimeServerIds.length) {
+              toast('设置最低在线时长时，请至少选择一台统计服务器', 'error');
+              return;
+            }
             if (id) bodyData.id = id;
             try {
               await api.post(`${base}/admin/activity/save`, bodyData);
@@ -1084,6 +1458,45 @@ export async function mount(root, ctx) {
           },
         },
       ],
+    });
+    dialog.overlay.querySelectorAll('[data-time-date]').forEach((input) => {
+      const key = input.dataset.timeDate;
+      const picker = dialog.overlay.querySelector(`[data-time-picker="${key}"]`);
+      const pickButton = dialog.overlay.querySelector(`[data-time-pick="${key}"]`);
+      input.addEventListener('input', () => {
+        const formatted = formatDateDigits(input.value);
+        if (input.value !== formatted) input.value = formatted;
+      });
+      input.addEventListener('change', () => {
+        const parsed = parseDateText(input.value);
+        if (!input.value.trim()) return;
+        if (parsed.error === 'year') {
+          input.value = '';
+          toast('年份仅支持 4 位', 'error');
+          return;
+        }
+        if (!parsed.error) input.value = displayDate(parsed.value);
+      });
+      pickButton?.addEventListener('click', (event) => {
+        event.preventDefault();
+        if (!picker) return;
+        const parsed = parseDateText(input.value);
+        picker.value = parsed.value || '';
+        try {
+          if (typeof picker.showPicker === 'function') picker.showPicker();
+          else {
+            picker.focus();
+            picker.click();
+          }
+        } catch {
+          picker.focus();
+          picker.click();
+        }
+      });
+      picker?.addEventListener('change', () => {
+        if (!picker.value) return;
+        input.value = displayDate(picker.value);
+      });
     });
     dialog.overlay.querySelector('[data-edit="title"]')?.focus();
   }
@@ -1141,7 +1554,7 @@ export async function mount(root, ctx) {
           </select></label>
         </div>
         <div class="acv-row-actions">
-          <button class="btn btn-ghost" data-sync-server>服务器自动报名</button>
+          <button class="btn btn-ghost" data-playtime-verify>按在线时长核验</button>
           <button class="btn btn-ghost" data-bulk="PASSED">批量通过</button>
           <button class="btn btn-ghost" data-bulk="REJECTED">批量拒绝</button>
         </div>
@@ -1169,12 +1582,16 @@ export async function mount(root, ctx) {
         loadAdminVerify();
       }, 300);
     });
-    host.querySelector('[data-sync-server]').addEventListener('click', async () => {
+    host.querySelector('[data-playtime-verify]').addEventListener('click', async () => {
       try {
-        const result = await api.post(`${base}/admin/sync`, {});
-        toast(result.message || '暂未接入服务器同步', 'info');
+        const result = await api.post(`${base}/admin/playtime/verify`, {
+          activityId: admin.verify.activityId,
+        });
+        toast(result.message || '已按在线时长核验', 'success');
+        admin.verify.selected.clear();
+        await loadAdminVerify();
       } catch (error) {
-        toast(error.message || '暂未接入服务器同步', 'error');
+        toast(error.message || '在线时长核验失败', 'error');
       }
     });
     host.querySelectorAll('[data-bulk]').forEach((button) => {
@@ -1213,6 +1630,22 @@ export async function mount(root, ctx) {
     const data = admin.verify.data;
     if (!host || !data) return;
     const stats = data.stats || {};
+    const minPlaytime = Number(data.minPlaytimeMinutes) || 0;
+    const source = data.playtimeSource || {};
+    const serverIds = Array.isArray(data.playtimeServerIds) ? data.playtimeServerIds : [];
+    const serverNames = (data.playtimeServers || []).map((server) => server.name).filter(Boolean);
+    const playtimeScope = serverNames.length ? `所选服务器（${serverNames.join('、')}）` : '服务器';
+    const playtimeMode = minPlaytime > 0 ? 'DURATION' : serverIds.length ? 'ENTERED' : 'NONE';
+    const playtimeButton = view.querySelector('[data-playtime-verify]');
+    if (playtimeButton) {
+      playtimeButton.disabled = playtimeMode === 'NONE' || source.available === false;
+      playtimeButton.title =
+        playtimeMode === 'NONE'
+          ? '请先设置最低在线时长或勾选统计服务器'
+          : source.available === false
+            ? '服务器在线时长数据暂不可用'
+            : '';
+    }
     const totalPages = Math.max(1, Math.ceil(data.total / data.size));
     host.innerHTML = `
       <div class="acv-stats">
@@ -1221,16 +1654,27 @@ export async function mount(root, ctx) {
         <div class="acv-stat"><span>已通过</span><strong>${stats.passed || 0}</strong></div>
         <div class="acv-stat"><span>未通过</span><strong>${stats.rejected || 0}</strong></div>
       </div>
+      <p class="acv-note" style="margin-bottom:12px">${
+        playtimeMode === 'DURATION'
+          ? `本活动要求${esc(playtimeScope)}累计活跃时长 ≥ ${esc(minutesText(minPlaytime))}；${
+              source.available
+                ? '在线时长数据已就绪，核验时会自动加入所有达标玩家。'
+                : '在线时长数据暂不可用，请确认服务器插件已收到上报。'
+            }`
+          : playtimeMode === 'ENTERED'
+            ? `本活动未设置最低时长，但会校验玩家是否进入过${esc(playtimeScope)}；核验时会自动加入所有进入过服务器的玩家。`
+            : '本活动未设置在线时长要求；设置最低时长或勾选统计服务器后即可核验。'
+      }</p>
       <div class="acv-table-wrap"><table class="acv-table">
         <thead><tr>
           <th><input type="checkbox" data-check-all /></th>
-          <th>用户</th><th>姓名 / 学号</th><th>报名时间</th><th>来源</th><th>核验</th><th>操作</th>
+          <th>用户</th><th>姓名 / 学号</th><th>活跃时长 / 进入</th><th>报名时间</th><th>来源</th><th>核验</th><th>操作</th>
         </tr></thead>
         <tbody>
           ${
             data.records.length
               ? data.records.map(verifyRowHtml).join('')
-              : '<tr><td colspan="7"><span class="acv-note">没有匹配的报名记录。</span></td></tr>'
+              : '<tr><td colspan="8"><span class="acv-note">没有匹配的报名记录。</span></td></tr>'
           }
         </tbody>
       </table></div>
@@ -1243,6 +1687,7 @@ export async function mount(root, ctx) {
       admin.verify.page >= totalPages ? 'disabled' : ''
     }>下一页</button>
       </div>
+      ${serverPlayersPanelHtml(data)}
     `;
     host.querySelectorAll('[data-check-user]').forEach((input) => {
       input.checked = admin.verify.selected.has(input.dataset.checkUser);
@@ -1268,9 +1713,206 @@ export async function mount(root, ctx) {
         loadAdminVerify();
       });
     });
+    host.querySelectorAll('[data-bind-player]').forEach((button) => {
+      button.addEventListener('click', () => openBindPlayerDialog({
+        serverId: button.dataset.serverId,
+        serverName: button.dataset.serverName,
+        uuid: button.dataset.playerUuid,
+        playerName: button.dataset.playerName,
+      }));
+    });
+  }
+
+  function serverPlayersPanelHtml(data) {
+    const players = Array.isArray(data.playtimePlayers) ? data.playtimePlayers : [];
+    const serverIds = Array.isArray(data.playtimeServerIds) ? data.playtimeServerIds : [];
+    if (!serverIds.length) return '';
+    const mode = Number(data.minPlaytimeMinutes) > 0 ? 'DURATION' : 'ENTERED';
+    const showStatus = true;
+    const rows = players
+      .map((player) => {
+        const bindButton = `<button type="button" class="btn btn-ghost btn-sm"
+          data-bind-player
+          data-server-id="${esc(player.serverId)}"
+          data-server-name="${esc(player.serverName || '')}"
+          data-player-uuid="${esc(player.uuid)}"
+          data-player-name="${esc(player.playerName || player.sitePlayerName || '')}">
+          ${player.siteUsername ? '改绑' : '绑定'}
+        </button>`;
+        const siteAccount = player.siteUsername
+          ? `@${esc(player.siteUsername)} ${bindButton}`
+          : `未绑定 ${bindButton}`;
+        const status =
+          mode === 'DURATION'
+            ? player.playtimeEligible
+              ? '<span class="acv-badge is-passed">达标</span>'
+              : '<span class="acv-badge is-rejected">未达标</span>'
+            : '<span class="acv-badge is-passed">已进入</span>';
+        return `
+          <tr>
+            <td>${esc(player.serverName || player.serverId)}</td>
+            <td><strong>${esc(player.playerName || player.sitePlayerName || player.uuid)}</strong></td>
+            <td>${siteAccount}</td>
+            <td>${esc(millisText(player.activeMillis))}</td>
+            <td>${esc(millisText(player.totalMillis))}</td>
+            <td>${esc(millisText(player.afkMillis))}</td>
+            <td>${player.lastSeenAt ? esc(formatDate(player.lastSeenAt, { time: true })) : '—'}</td>
+            ${showStatus ? `<td>${status}</td>` : ''}
+          </tr>`;
+      })
+      .join('');
+    return `
+      <section class="acv-panel" style="margin-top:16px">
+        <div class="acv-panel-head">
+          <div>
+            <h2>所选服务器玩家在线时长</h2>
+            <p>包含该活动所选服务器上所有已上报玩家；未绑定站点账号的玩家不会自动加入报名。</p>
+          </div>
+          <span class="acv-badge">${players.length} 人</span>
+        </div>
+        ${
+          players.length
+            ? `<div class="acv-table-wrap" style="max-height:360px">
+                 <table class="acv-table">
+                   <thead><tr>
+                     <th>服务器</th><th>玩家</th><th>站点账号</th><th>活跃</th><th>总在线</th><th>挂机</th><th>最后在线</th>
+                     ${showStatus ? '<th>状态</th>' : ''}
+                   </tr></thead>
+                   <tbody>${rows}</tbody>
+                 </table>
+               </div>`
+            : '<p class="acv-note">所选服务器暂无玩家上报记录。</p>'
+        }
+      </section>`;
+  }
+
+  function openBindPlayerDialog(player) {
+    const body = `
+      <p class="acv-note">服务器玩家：<strong>${esc(player.playerName)}</strong> · ${esc(
+        player.serverName || player.serverId
+      )}</p>
+      <label class="search-box" style="width:100%;max-width:none;margin-top:12px">
+        <input type="search" data-bind-search placeholder="搜索用户名 / 昵称 / 姓名 / 学号" />
+      </label>
+      <div class="acv-bind-results" data-bind-list style="margin-top:12px"><div class="plugin-loading">正在读取用户…</div></div>
+      <div class="acv-bind-footer">
+        <span data-bind-total></span>
+        <div class="acv-row-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-bind-prev>上一页</button>
+          <span data-bind-page></span>
+          <button type="button" class="btn btn-ghost btn-sm" data-bind-next>下一页</button>
+        </div>
+      </div>`;
+    const dialog = openModal({
+      title: '手动绑定站点账号',
+      subtitle: '将该服务器玩家绑定到选中的站点账号',
+      body,
+      wide: true,
+    });
+    const listHost = dialog.overlay.querySelector('[data-bind-list]');
+    const search = dialog.overlay.querySelector('[data-bind-search]');
+    const totalEl = dialog.overlay.querySelector('[data-bind-total]');
+    const pageEl = dialog.overlay.querySelector('[data-bind-page]');
+    const prev = dialog.overlay.querySelector('[data-bind-prev]');
+    const next = dialog.overlay.querySelector('[data-bind-next]');
+    const state = { keyword: '', page: 1, size: 20, total: 0, pages: 1 };
+    let timer = null;
+    let requestId = 0;
+    const render = (data) => {
+      const items = data.items || [];
+      state.total = Number(data.total) || 0;
+      state.page = Number(data.page) || state.page;
+      state.size = Number(data.size) || state.size;
+      state.pages = Math.max(1, Math.ceil(state.total / state.size));
+      totalEl.textContent = `共 ${state.total} 个账号`;
+      pageEl.textContent = `第 ${state.page} / ${state.pages} 页`;
+      prev.disabled = state.page <= 1;
+      next.disabled = state.page >= state.pages;
+      if (!items.length) {
+        listHost.innerHTML = '<div class="acv-bind-empty">没有匹配的站点账号。</div>';
+        return;
+      }
+      listHost.innerHTML = `<table class="acv-table" style="min-width:0">
+        <thead><tr><th>账号</th><th>姓名 / 学号</th><th>操作</th></tr></thead>
+        <tbody>${items
+          .map(
+            (row) => `
+          <tr>
+            <td><strong>@${esc(row.username)}</strong><br /><span class="acv-note">${esc(row.nickname || '')}</span></td>
+            <td>${esc(row.realName || '—')}<br /><span class="acv-note">${esc(row.studentNo || '')}</span></td>
+            <td><button class="btn btn-primary btn-sm" data-bind-user="${esc(row.id)}">绑定</button></td>
+          </tr>`
+          )
+          .join('')}</tbody>
+      </table>`;
+      listHost.querySelectorAll('[data-bind-user]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          try {
+            await api.post(`${base}/admin/playtime/bind`, {
+              serverId: player.serverId,
+              uuid: player.uuid,
+              userId: button.dataset.bindUser,
+            });
+            toast('已绑定站点账号', 'success');
+            dialog.close();
+            await loadAdminVerify();
+          } catch (error) {
+            toast(error.message || '绑定失败', 'error');
+          }
+        });
+      });
+    };
+    const load = async () => {
+      const current = ++requestId;
+      listHost.classList.add('is-loading');
+      try {
+        const data = await api.get(`${base}/admin/playtime/users`, {
+          keyword: state.keyword,
+          page: state.page,
+          size: state.size,
+        });
+        if (current !== requestId) return;
+        render(data);
+      } catch (error) {
+        if (current !== requestId) return;
+        listHost.innerHTML = `<div class="acv-bind-empty">用户读取失败：${esc(error.message || '未知错误')}</div>`;
+      } finally {
+        if (current === requestId) listHost.classList.remove('is-loading');
+      }
+    };
+    search.addEventListener('input', () => {
+      state.keyword = search.value.trim();
+      state.page = 1;
+      clearTimeout(timer);
+      timer = setTimeout(load, 300);
+    });
+    prev.addEventListener('click', () => {
+      if (state.page <= 1) return;
+      state.page -= 1;
+      load();
+    });
+    next.addEventListener('click', () => {
+      if (state.page >= state.pages) return;
+      state.page += 1;
+      load();
+    });
+    load();
   }
 
   function verifyRowHtml(row) {
+    const check = row.playtimeCheck;
+    const playtimeAvailable = row.playtimeAvailable !== false;
+    const playtimeText = playtimeAvailable ? millisText(row.playtimeActiveMillis) : '数据不可用';
+    const playtimeState =
+      !playtimeAvailable || check === 'NONE'
+        ? ''
+        : check === 'ENTERED'
+          ? row.playtimeEligible
+            ? '<span class="acv-badge is-passed">已进入</span>'
+            : '<span class="acv-badge is-rejected">未进入</span>'
+          : row.playtimeEligible
+            ? '<span class="acv-badge is-passed">达标</span>'
+            : '<span class="acv-badge is-rejected">未达标</span>';
     return `
       <tr>
         <td><input type="checkbox" data-check-user="${esc(row.userId)}" /></td>
@@ -1278,6 +1920,7 @@ export async function mount(root, ctx) {
           row.username
         )}</span></td>
         <td>${esc(row.realName || '—')}<br /><span class="acv-note">${esc(row.studentNo || '未填写学号')}</span></td>
+        <td>${esc(playtimeText)}<br /><span class="acv-note">${playtimeState}</span></td>
         <td>${row.joinedAt ? esc(formatDate(row.joinedAt, { time: true })) : '—'}</td>
         <td>${esc(SOURCE_LABELS[row.source] || row.source || '自助报名')}</td>
         <td>${verifyBadge(row.verify)}${row.verifyNote ? `<br /><span class="acv-note">${esc(row.verifyNote)}</span>` : ''}</td>
@@ -1362,21 +2005,24 @@ export async function mount(root, ctx) {
                 ).toFixed(0)} KB · ${esc(formatDate(settings.templateUploadedAt, { time: true }))}`
               : '尚未上传模板，请先上传活动证明 DOCX。'
           }</span>
-          <span class="acv-note">占位符：{{proofNo}} {{issueDate}} {{issuer}} {{activities}} {{activityCount}} {{generatedAt}} {{name}} {{studentNo}} {{college}} {{className}} {{major}} {{enrollmentYear}} {{graduationYear}}</span>
+          <span class="acv-note">占位符：{{proofNo}} {{issueDate}} {{issuer}} {{activities}} {{activityCount}} {{generatedAt}} {{name}} {{studentNo}} {{college}} {{className}} {{major}} {{enrollmentYear}} {{graduationYear}} {{活动年份}} {{活动月份}} {{活动日期}} {{活动名称}} {{挂靠单位}} {{签发单位}} {{编号前缀}}</span>
         </div>
       </section>
 
       <section class="acv-panel">
-        <div class="acv-panel-head"><div><h2>导出设置</h2><p>默认签发单位与编号前缀，可在生成时覆盖。</p></div></div>
-        <div class="acv-form-grid">
+        <div class="acv-panel-head"><div><h2>导出设置</h2><p>默认签发单位、挂靠单位与编号前缀，可在生成时覆盖。</p></div></div>
+        <div class="acv-form-grid acv-form-grid-three">
           <label class="acv-field"><span>默认签发单位</span><input type="text" data-setting="defaultIssuer" maxlength="60" value="${esc(
             settings.defaultIssuer || ''
           )}" placeholder="例如 共青团西南科技大学计算机科学与技术学院分委员会" /></label>
           <label class="acv-field"><span>默认编号前缀</span><input type="text" data-setting="defaultProofPrefix" maxlength="30" value="${esc(
-            settings.defaultProofPrefix || 'SWUSTMC'
+            settings.defaultProofPrefix || 'CS'
           )}" /></label>
+          <label class="acv-field"><span>默认挂靠单位</span><input type="text" data-setting="defaultAffiliatedUnit" maxlength="80" value="${esc(
+            settings.defaultAffiliatedUnit || '计算机科学与技术学院'
+          )}" placeholder="例如 计算机科学与技术学院" /></label>
         </div>
-        <div class="acv-dialog-actions"><button class="btn btn-ghost" data-save-settings>保存设置</button></div>
+        <div class="acv-dialog-actions" style="margin-top:18px"><button class="btn btn-ghost" data-save-settings>保存设置</button></div>
       </section>
 
       <section class="acv-panel">
@@ -1463,7 +2109,7 @@ export async function mount(root, ctx) {
                     <td>${row.count}${row.excludedCount ? ` <span class="acv-note">（排除 ${row.excludedCount}）</span>` : ''}</td>
                     <td><code>${esc(row.filename)}</code></td>
                     <td><div class="acv-row-actions">
-                      <button class="btn btn-ghost btn-sm" data-download-export="${esc(row.id)}">下载</button>
+                      <button class="btn btn-ghost btn-sm" data-download-export="${esc(row.id)}" data-download-name="${esc(row.filename)}">下载</button>
                       <button class="btn btn-ghost btn-sm" data-delete-export="${esc(row.id)}">删除</button>
                     </div></td>
                   </tr>`
@@ -1494,7 +2140,7 @@ export async function mount(root, ctx) {
                     <td>${row.participantCount || 0}</td>
                     <td>${row.uploadedAt ? esc(formatDate(row.uploadedAt, { time: true })) : '—'}</td>
                     <td><div class="acv-row-actions">
-                      <button class="btn btn-ghost btn-sm" data-download-stamped-admin="${esc(row.id)}">下载</button>
+                      <button class="btn btn-ghost btn-sm" data-download-stamped-admin="${esc(row.id)}" data-download-name="${esc(row.filename || '盖章证明.pdf')}">下载</button>
                       <button class="btn btn-ghost btn-sm" data-delete-stamped="${esc(row.id)}">删除</button>
                     </div></td>
                   </tr>`
@@ -1531,7 +2177,8 @@ export async function mount(root, ctx) {
     });
     host.querySelector('[data-download-template]')?.addEventListener('click', async () => {
       try {
-        await download(api.raw(`${base}/admin/template/download`), 'template.docx');
+        const name = admin.proof.settings?.templateName || 'template.docx';
+        await download(raw(`${base}/admin/template/download`), name);
       } catch (error) {
         toast(error.message || '模板下载失败', 'error');
       }
@@ -1556,8 +2203,8 @@ export async function mount(root, ctx) {
       button.addEventListener('click', async () => {
         try {
           await download(
-            api.raw(`${base}/admin/stamped/download?id=${encodeURIComponent(button.dataset.downloadStampedAdmin)}`),
-            '盖章证明.pdf'
+            raw(`${base}/admin/stamped/download?id=${encodeURIComponent(button.dataset.downloadStampedAdmin)}`),
+            button.dataset.downloadName || '盖章证明.pdf'
           );
         } catch (error) {
           toast(error.message || '下载失败', 'error');
@@ -1652,8 +2299,8 @@ export async function mount(root, ctx) {
       button.addEventListener('click', async () => {
         try {
           await download(
-            api.raw(`${base}/admin/export/download?id=${encodeURIComponent(button.dataset.downloadExport)}`),
-            '活动证明.docx'
+            raw(`${base}/admin/export/download?id=${encodeURIComponent(button.dataset.downloadExport)}`),
+            button.dataset.downloadName || '活动证明.docx'
           );
         } catch (error) {
           toast(error.message || '下载失败', 'error');
@@ -1969,7 +2616,7 @@ export async function mount(root, ctx) {
 
   async function openFixedImport() {
     const body = `
-      <p class="acv-note">从已填写活动身份信息的用户中选择，导入后会出现在固定参与人员名单中。</p>
+      <p class="acv-note">从站点个人资料中已填写姓名与学号的用户中选择，导入后会出现在固定参与人员名单中。</p>
       <label class="search-box" style="width:100%;max-width:none;margin-bottom:10px">
         <input type="search" data-import-search placeholder="搜索用户名 / 姓名 / 学号 / 班级" />
       </label>
@@ -2062,6 +2709,9 @@ export async function mount(root, ctx) {
         <label class="acv-field is-wide"><span>签发单位</span><input type="text" data-doc="issuer" maxlength="60" value="${esc(
           defaults.issuer || ''
         )}" /></label>
+        <label class="acv-field is-wide"><span>挂靠单位</span><input type="text" data-doc="affiliatedUnit" maxlength="80" value="${esc(
+          defaults.affiliatedUnit || ''
+        )}" placeholder="例如 计算机科学与技术学院" /></label>
         <label class="acv-field is-wide"><span>正文中的活动名称（多活动用顿号分隔）</span><input type="text" data-doc="activityText" maxlength="300" value="${esc(
           defaults.activityText || ''
         )}" /></label>
@@ -2115,12 +2765,13 @@ export async function mount(root, ctx) {
                 issuer: doc.issuer,
                 issueDate: doc.issueDate,
                 proofNo: doc.proofNo,
+                affiliatedUnit: doc.affiliatedUnit,
                 activityText: doc.activityText,
                 rows: editedRows,
               });
               toast(`已生成包含 ${result.count} 人的证明`, 'success');
               close();
-              await download(api.raw(`${base}/admin/export/download?id=${encodeURIComponent(result.id)}`), result.filename);
+              await download(raw(`${base}/admin/export/download?id=${encodeURIComponent(result.id)}`), result.filename);
               await renderAdminProof();
             } catch (error) {
               toast(error.message || '生成失败', 'error');
@@ -2161,7 +2812,7 @@ export async function mount(root, ctx) {
     const host = view.querySelector('[data-admin-view]');
     host.innerHTML = `
       <div class="acv-toolbar">
-        <div class="filter-chips"><span class="acv-note">学号前四位为入学年份；大四及已毕业同学不再进入后续证明名单。</span></div>
+        <div class="filter-chips"><span class="acv-note">身份信息读取站点「个人资料」；学号前四位为入学年份，大四及已毕业同学不再默认进入证明名单。</span></div>
         <div class="acv-toolbar-right">
           <label class="search-box"><input type="search" data-identity-search placeholder="搜索用户名 / 姓名 / 学号" value="${esc(
             admin.identities.keyword
@@ -2247,7 +2898,7 @@ export async function mount(root, ctx) {
               </tr>`
                 )
                 .join('')
-            : '<tr><td colspan="7"><span class="acv-note">还没有用户填写活动身份信息。</span></td></tr>'
+            : '<tr><td colspan="7"><span class="acv-note">还没有社员在个人资料中填写学籍信息。</span></td></tr>'
         }</tbody>
       </table></div>
       <div class="acv-pager">
