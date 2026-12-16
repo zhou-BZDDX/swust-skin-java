@@ -236,6 +236,13 @@ public final class Plugins {
         }
     }
 
+    /** JVM 退出前卸载插件，让后台线程与子进程有机会释放。 */
+    public synchronized void shutdown() {
+        for (String id : new ArrayList<>(records.keySet())) {
+            unload(id);
+        }
+    }
+
     public synchronized void enable(String id) {
         Record record = records.get(id);
         if (record == null) throw Web.notFound("插件不存在");
