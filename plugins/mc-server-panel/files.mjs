@@ -177,14 +177,22 @@ export async function openFileManager(ctx, instance, onChange, container = null)
     if (composing) return;
     const input = content.querySelector('[data-search]');
     const focused = Boolean(input && document.activeElement === input);
-    const caret = input && typeof input.selectionStart === 'number' ? input.selectionStart : null;
+    const liveValue = input ? input.value : searchQuery;
+    const selectionStart = input && typeof input.selectionStart === 'number' ? input.selectionStart : null;
+    const selectionEnd = input && typeof input.selectionEnd === 'number' ? input.selectionEnd : selectionStart;
     render();
-    if (!focused) return;
     const next = content.querySelector('[data-search]');
     if (!next) return;
+    if (next.value !== liveValue) next.value = liveValue;
+    if (!focused) return;
     next.focus();
-    if (caret != null) {
-      try { next.setSelectionRange(caret, caret); } catch {}
+    if (selectionStart != null) {
+      try {
+        const max = next.value.length;
+        const start = Math.min(Math.max(0, selectionStart), max);
+        const end = Math.min(Math.max(start, selectionEnd ?? start), max);
+        next.setSelectionRange(start, end);
+      } catch {}
     }
   }
 
