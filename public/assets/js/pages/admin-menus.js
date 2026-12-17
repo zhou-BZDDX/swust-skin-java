@@ -1,12 +1,6 @@
 import { api } from '../api.js';
 import { can } from '../authz-client.js';
-import {
-  icon,
-  ALL_MENU_ICON_NAMES,
-  MENU_ICON_STYLES,
-  MENU_ICON_STYLE_VALUES,
-  menuIcon,
-} from '../icons.js';
+import { icon, ALL_MENU_ICON_NAMES } from '../icons.js';
 import * as ui from '../ui.js';
 
 const SCOPE_META = {
@@ -139,10 +133,6 @@ function parentOptionsHtml(scope, current, selectedParentId) {
   return options.join('');
 }
 
-function iconStyleLabel(style) {
-  return MENU_ICON_STYLES.find((item) => item.value === style)?.label || '线性';
-}
-
 const ICON_GRID_PAGE_SIZE = 144;
 
 function iconOptionHtml(name, active) {
@@ -156,33 +146,17 @@ function iconOptionHtml(name, active) {
   `;
 }
 
-function iconPickerHtml(selected, selectedStyle = 'plain') {
+function iconPickerHtml(selected) {
   const active = ALL_MENU_ICON_NAMES.includes(selected) ? selected : 'star';
-  const activeStyle = MENU_ICON_STYLE_VALUES.includes(selectedStyle) ? selectedStyle : 'plain';
   const initialNames = ALL_MENU_ICON_NAMES.slice(0, ICON_GRID_PAGE_SIZE);
   return `
     <div class="menu-icon-preview-row">
-      <span class="menu-icon-preview" data-icon-preview>${menuIcon(active, activeStyle, 'icon')}</span>
+      <span class="menu-icon-preview" data-icon-preview>${icon(active)}</span>
       <div>
-        <strong data-icon-name>${ui.escapeHtml(iconStyleLabel(activeStyle))} · ${ui.escapeHtml(active)}</strong>
-        <small>内置图标与本地 Lucide 图标库（${ALL_MENU_ICON_NAMES.length} 个），支持搜索与 5 种样式</small>
+        <strong data-icon-name>${ui.escapeHtml(active)}</strong>
+        <small>内置图标与本地 Lucide 图标库（${ALL_MENU_ICON_NAMES.length} 个），支持搜索与加载更多</small>
       </div>
       <input type="hidden" name="icon" value="${ui.escapeHtml(active)}" />
-      <input type="hidden" name="iconStyle" value="${ui.escapeHtml(activeStyle)}" />
-    </div>
-    <div class="menu-icon-style-row">
-      <span class="menu-icon-style-title">图标样式</span>
-      <div class="menu-icon-style-options" data-icon-style-options>
-        ${MENU_ICON_STYLES.map(
-          (option) => `
-          <button type="button" class="menu-icon-style-option ${option.value === activeStyle ? 'is-selected' : ''}"
-            data-icon-style-option="${ui.escapeHtml(option.value)}" title="${ui.escapeHtml(option.label)}">
-            <span class="menu-icon-style-sample" data-style-sample>${menuIcon(active, option.value, 'icon')}</span>
-            <span>${ui.escapeHtml(option.label)}</span>
-          </button>
-        `
-        ).join('')}
-      </div>
     </div>
     <label class="search-box menu-icon-filter-wrap">${icon('search')}<input type="search" placeholder="搜索图标名称（支持英文关键词）…" data-icon-filter /></label>
     <div class="menu-icon-grid" data-icon-grid>
@@ -226,7 +200,6 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
   const initialIsGroup = Boolean(item?.isGroup);
   const isAdminTopLevel = currentScope === 'admin' && initialDepth === 1;
   const selectedIcon = item?.icon || 'star';
-  const selectedIconStyle = item?.iconStyle || 'plain';
   const defaultChildren = isEdit ? item.children || [] : [];
   const initialPath = isEdit ? item?.path || '' : currentScope === 'admin' ? '/admin' : '';
   const levelLabel = initialDepth === 1 ? '一级菜单' : initialDepth === 2 ? '二级菜单' : '三级菜单';
@@ -246,7 +219,7 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
       </label>
       <div class="field" data-icon-field ${isAdminTopLevel ? 'hidden' : ''}>
         <span>菜单图标</span>
-        ${iconPickerHtml(selectedIcon, selectedIconStyle)}
+        ${iconPickerHtml(selectedIcon)}
       </div>
       <label class="switch-field menu-group-switch">
         <span><strong>设为分组</strong><small>分组作为菜单容器，不跳转页面；勾选后将隐藏路径输入，只有分组可以添加子菜单。</small></span>
@@ -280,7 +253,15 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
                   )
                   .join('')}
               </select>
-              <small class="field-hint">设为默认子菜单后，点击该分组会直接跳转到它，同时它不再显示在下拉菜单中。</small>
+              <small class="field-hint">设为默认子菜单后，点击该分组会直接跳转到该子菜单。</small>
+            </label>
+            <label class="switch-field" data-default-child-dropdown-field${
+              item?.defaultChildId ? '' : ' hidden'
+            }>
+              <span><strong>默认子菜单仍在下拉菜单中显示</strong><small>关闭后默认子菜单只用于点击分组跳转，不再出现在下拉列表中；开启后两者同时保留。</small></span>
+              <input type="checkbox" name="defaultChildInDropdown" ${
+                item?.defaultChildInDropdown ? 'checked' : ''
+              } />
             </label>`
           : ''
       }
@@ -337,6 +318,18 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
   const pathInput = form.elements.path;
   const levelLabelEl = form.querySelector('[data-level-label]');
   const pathHintEl = form.querySelector('[data-path-hint]');
+  const defaultChildSelect = form.elements.defaultChildId;
+  const defaultChildDropdownField = form.querySelector('[data-default-child-dropdown-field]');
+
+  const syncDefaultChildFields = () => {
+    if (!defaultChildSelect) return;
+    const hasDefaultChild = Boolean(defaultChildSelect.value.trim());
+    if (defaultChildDropdownField) defaultChildDropdownField.hidden = !hasDefaultChild;
+    if (!hasDefaultChild && form.elements.defaultChildInDropdown) {
+      form.elements.defaultChildInDropdown.checked = false;
+    }
+  };
+  defaultChildSelect?.addEventListener('change', syncDefaultChildFields);
 
   const parentDepth = () => {
     const value = parentSelect.value.trim();
@@ -376,12 +369,11 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
   parentSelect?.addEventListener('change', syncEditorState);
   groupCheckbox?.addEventListener('change', syncEditorState);
   syncEditorState();
+  syncDefaultChildFields();
 
   const hiddenIcon = form.querySelector('input[name="icon"]');
-  const hiddenIconStyle = form.querySelector('input[name="iconStyle"]');
   const preview = content.querySelector('[data-icon-preview]');
   const iconName = content.querySelector('[data-icon-name]');
-  const styleButtons = [...content.querySelectorAll('[data-icon-style-option]')];
   const iconGrid = content.querySelector('[data-icon-grid]');
   const iconCount = content.querySelector('[data-icon-count]');
   const iconMore = content.querySelector('[data-icon-more]');
@@ -391,15 +383,8 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
 
   const renderIconPreview = () => {
     const name = hiddenIcon.value || 'star';
-    const style = hiddenIconStyle?.value || 'plain';
-    preview.innerHTML = menuIcon(name, style, 'icon');
-    iconName.textContent = `${iconStyleLabel(style)} · ${name}`;
-    styleButtons.forEach((button) => {
-      const optionStyle = button.dataset.iconStyleOption || 'plain';
-      button.classList.toggle('is-selected', optionStyle === style);
-      const sample = button.querySelector('[data-style-sample]');
-      if (sample) sample.innerHTML = menuIcon(name, optionStyle, 'icon');
-    });
+    preview.innerHTML = icon(name);
+    iconName.textContent = name;
   };
 
   const renderIconGrid = () => {
@@ -428,13 +413,6 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
     renderIconPreview();
     iconGrid.querySelectorAll('[data-icon-option]').forEach((itemButton) => {
       itemButton.classList.toggle('is-selected', itemButton === button);
-    });
-  });
-
-  styleButtons.forEach((button) => {
-    button.addEventListener('click', () => {
-      if (hiddenIconStyle) hiddenIconStyle.value = button.dataset.iconStyleOption || 'plain';
-      renderIconPreview();
     });
   });
 
@@ -468,20 +446,23 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
           const itemDepth = parentValue ? parentDepth() + 1 : 1;
           const adminTopLevel = currentScope === 'admin' && itemDepth === 1;
           const isGroup = Boolean(form.elements.isGroup?.checked);
+          const defaultChildIdValue = form.elements.defaultChildId
+            ? form.elements.defaultChildId.value.trim()
+            : '';
           const payload = {
             scope: currentScope,
             label: form.elements.label.value.trim(),
             icon: adminTopLevel ? '' : form.elements.icon.value || 'star',
-            iconStyle: form.elements.iconStyle?.value || 'plain',
             path: isPluginMenu ? item?.path || '' : isGroup ? '' : form.elements.path.value.trim(),
             parentId: parentValue,
             permission: isPluginMenu
               ? item?.permission || ''
               : form.elements.permission.value || '',
             isGroup,
-            defaultChildId: form.elements.defaultChildId
-              ? form.elements.defaultChildId.value.trim()
-              : '',
+            defaultChildId: defaultChildIdValue,
+            defaultChildInDropdown: defaultChildIdValue
+              ? Boolean(form.elements.defaultChildInDropdown?.checked)
+              : false,
             sortOrder: Number.isFinite(sortValue) ? sortValue : 10,
             visible: form.elements.visible.checked,
             authRequired:
@@ -541,14 +522,20 @@ function menuRowsHtml(scope, items, canCreate, canEdit, canDelete) {
         <td data-label="菜单">
           <div class="menu-name-cell${depth > 1 ? ' menu-name-child' : ''}" style="--menu-depth:${depth}">
             ${depth > 1 ? '<span class="menu-child-branch" aria-hidden="true">↳</span>' : ''}
-            ${showIcon ? `<span class="menu-icon-badge${depth > 1 ? ' sm' : ''}">${menuIcon(item.icon, item.iconStyle || 'plain')}</span>` : ''}
+            ${showIcon ? `<span class="menu-icon-badge${depth > 1 ? ' sm' : ''}">${icon(item.icon)}</span>` : ''}
             <div>
               <strong>${ui.escapeHtml(item.label)}${sourceBadge(item)}${
                 isDefaultChild ? ' <span class="default-menu-badge">默认</span>' : ''
               }</strong>
               <small>${levelLabel}${isGroup ? '分组' : '菜单'}${
                 isGroup && children.length ? ` · ${children.length} 个子菜单` : ''
-              }${defaultChild ? ` · 点击跳转：${ui.escapeHtml(defaultChild.label)}` : ''}${
+              }${
+                defaultChild
+                  ? ` · 点击跳转：${ui.escapeHtml(defaultChild.label)}${
+                      item.defaultChildInDropdown ? ' · 仍在下拉显示' : ''
+                    }`
+                  : ''
+              }${
                 parentLabel ? ` · 隶属于 ${ui.escapeHtml(parentLabel)}` : ''
               }${item.authRequired && scope === 'site' ? ' · 仅登录可见' : ''}</small>
             </div>

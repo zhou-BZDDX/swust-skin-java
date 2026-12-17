@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS menus (
   visible INTEGER NOT NULL DEFAULT 1,
   is_group INTEGER NOT NULL DEFAULT 0,
   default_child_id TEXT,
-  icon_style TEXT NOT NULL DEFAULT 'plain',
+  default_child_in_dropdown INTEGER NOT NULL DEFAULT 0,
   source TEXT NOT NULL DEFAULT 'core',
   plugin_id TEXT,
   plugin_key TEXT,

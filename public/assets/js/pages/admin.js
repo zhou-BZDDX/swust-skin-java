@@ -6,7 +6,7 @@ import {
   openTextureDetail,
   textureCardHtml,
 } from '../components/texture.js';
-import { icon, menuIcon } from '../icons.js';
+import { icon } from '../icons.js';
 import * as ui from '../ui.js';
 import { drawCapePreview, drawSkinCard } from '../skin2d.js';
 import { renderRoles } from './admin-roles.js';
@@ -51,7 +51,6 @@ function buildAdminNav(ctx, currentPath, currentQuery) {
       key: item.path,
       label: item.label,
       icon: item.icon || 'star',
-      iconStyle: item.iconStyle || 'plain',
       permission: item.permission || '',
       children: children.map(mapItem),
     };
@@ -202,7 +201,7 @@ export async function render(root, ctx) {
       <a href="${ui.escapeHtml(item.href)}" class="${isActive ? 'is-active' : ''}" data-nav-key="${ui.escapeHtml(
         item.key
       )}" title="${ui.escapeHtml(item.label)}">
-        ${item.icon ? menuIcon(item.icon, item.iconStyle || 'plain') : ''}
+        ${item.icon ? icon(item.icon) : ''}
         <span>${ui.escapeHtml(item.label)}</span>
       </a>
     `;
@@ -219,7 +218,7 @@ export async function render(root, ctx) {
     return `
       <div class="yd-admin-menu-subgroup${open ? ' is-open' : ''}">
         <button class="yd-admin-menu-sublabel" type="button" data-subgroup-toggle aria-expanded="${open ? 'true' : 'false'}">
-          ${item.icon ? menuIcon(item.icon, item.iconStyle || 'plain', 'subgroup-icon') : ''}
+          ${item.icon ? icon(item.icon, 'subgroup-icon') : ''}
           <span>${ui.escapeHtml(item.label)}</span>
           ${icon('chevron', 'subgroup-chevron')}
         </button>

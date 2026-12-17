@@ -13,7 +13,6 @@ public final class Menus {
     private static final Set<String> SCOPES = Set.of(SCOPE_SITE, SCOPE_ADMIN);
     private static final String SEED_VERSION = "1";
     private static final String ICON_PATTERN = "^[a-zA-Z][a-zA-Z0-9-]{0,47}$";
-    private static final Set<String> ICON_STYLES = Set.of("plain", "soft", "solid", "gold", "ring");
     private static final int MAX_LABEL = 24;
 
     private static final List<String> MENU_PERMISSIONS = List.of(
@@ -154,6 +153,7 @@ public final class Menus {
             String defaultChildId = row.get("default_child_id") == null ? "" : Authz.str(row.get("default_child_id")).trim();
             if (!defaultChildId.isEmpty() && !visibleIds.contains(defaultChildId)) {
                 row.put("default_child_id", null);
+                row.put("default_child_in_dropdown", 0);
             }
         }
         return tree(filtered, true);
@@ -201,14 +201,13 @@ public final class Menus {
         item.put("parentId", row.get("parent_id") == null ? null : Authz.str(row.get("parent_id")));
         item.put("label", Authz.str(row.get("label")));
         item.put("icon", Authz.str(row.get("icon")));
-        String iconStyle = Authz.str(row.get("icon_style")).trim();
-        item.put("iconStyle", ICON_STYLES.contains(iconStyle) ? iconStyle : "plain");
         item.put("path", Authz.str(row.get("path")));
         item.put("permission", Authz.str(row.get("permission")));
         item.put("authRequired", Authz.bool(row.get("auth_required")));
         item.put("isGroup", Authz.bool(row.get("is_group")));
         String defaultChildId = row.get("default_child_id") == null ? "" : Authz.str(row.get("default_child_id")).trim();
         item.put("defaultChildId", defaultChildId.isEmpty() ? null : defaultChildId);
+        item.put("defaultChildInDropdown", Authz.bool(row.get("default_child_in_dropdown")));
         item.put("sortOrder", Authz.num(row.get("sort_order")));
         item.put("visible", Authz.bool(row.get("visible")));
         String source = Authz.str(row.get("source"));
@@ -383,12 +382,13 @@ public final class Menus {
         String id = Security.nextId(config.snowflakeDataCenter, config.snowflakeMachine);
         db.update("""
                 INSERT INTO menus
-                (id, scope, parent_id, label, icon, icon_style, path, permission, auth_required, sort_order, visible,
-                 is_group, default_child_id, create_time, update_time)
+                (id, scope, parent_id, label, icon, path, permission, auth_required, sort_order, visible,
+                 is_group, default_child_id, default_child_in_dropdown, create_time, update_time)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, id, scope, data.get("parentId"), data.get("label"), data.get("icon"), data.get("iconStyle"),
+                """, id, scope, data.get("parentId"), data.get("label"), data.get("icon"),
                 data.get("path"), data.get("permission"), data.get("authRequired"), data.get("sortOrder"),
-                data.get("visible"), data.get("isGroup"), data.get("defaultChildId"), now, now);
+                data.get("visible"), data.get("isGroup"), data.get("defaultChildId"),
+                data.get("defaultChildInDropdown"), now, now);
         return serialize(db.one("SELECT * FROM menus WHERE id = ?", id));
     }
 
@@ -404,13 +404,14 @@ public final class Menus {
         Map<String, Object> data = validate(db, payload, current);
         db.update("""
                 UPDATE menus SET
-                  parent_id = ?, label = ?, icon = ?, icon_style = ?, path = ?, permission = ?,
-                  auth_required = ?, is_group = ?, default_child_id = ?, sort_order = ?, visible = ?,
-                  update_time = ?
+                  parent_id = ?, label = ?, icon = ?, path = ?, permission = ?,
+                  auth_required = ?, is_group = ?, default_child_id = ?, default_child_in_dropdown = ?,
+                  sort_order = ?, visible = ?, update_time = ?
                 WHERE id = ?
-                """, data.get("parentId"), data.get("label"), data.get("icon"), data.get("iconStyle"),
+                """, data.get("parentId"), data.get("label"), data.get("icon"),
                 data.get("path"), data.get("permission"), data.get("authRequired"), data.get("isGroup"),
-                data.get("defaultChildId"), data.get("sortOrder"), data.get("visible"), Security.isoNow(), id);
+                data.get("defaultChildId"), data.get("defaultChildInDropdown"), data.get("sortOrder"),
+                data.get("visible"), Security.isoNow(), id);
         String oldParentId = current.get("parent_id") == null ? "" : Authz.str(current.get("parent_id")).trim();
         String newParentId = data.get("parentId") == null ? "" : Authz.str(data.get("parentId")).trim();
         if (!oldParentId.isEmpty() && !oldParentId.equals(newParentId)) {
@@ -554,10 +555,6 @@ public final class Menus {
         boolean visible = Authz.bool(field(payload, current, "visible", "visible", Boolean.TRUE));
         boolean authRequired = SCOPE_SITE.equals(scope)
                 && Authz.bool(field(payload, current, "authRequired", "auth_required", Boolean.FALSE));
-        String iconStyle = Authz.str(field(payload, current, "iconStyle", "icon_style", "plain"))
-                .trim().toLowerCase();
-        if (!ICON_STYLES.contains(iconStyle)) throw Web.badRequest("图标样式不合法");
-
         String defaultChildRaw = Authz.str(field(payload, current, "defaultChildId", "default_child_id", "")).trim();
         String defaultChildId = defaultChildRaw.isEmpty() ? null : defaultChildRaw;
         if (defaultChildId != null) {
@@ -573,16 +570,19 @@ public final class Menus {
             if (!validChild) throw Web.badRequest("默认子菜单必须是该分组下的二级菜单");
         }
 
+        boolean defaultChildInDropdown = defaultChildId != null
+                && Authz.bool(field(payload, current, "defaultChildInDropdown", "default_child_in_dropdown", Boolean.FALSE));
+
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("parentId", parentId);
         data.put("label", label);
         data.put("icon", icon);
-        data.put("iconStyle", iconStyle);
         data.put("path", path);
         data.put("permission", permission);
         data.put("authRequired", authRequired ? 1 : 0);
         data.put("isGroup", isGroup ? 1 : 0);
         data.put("defaultChildId", defaultChildId);
+        data.put("defaultChildInDropdown", defaultChildInDropdown ? 1 : 0);
         data.put("sortOrder", sortOrder);
         data.put("visible", visible ? 1 : 0);
         return data;

@@ -1,4 +1,4 @@
-import { LUCIDE_ICON_NAMES } from './lucide-icons.js';
+import { LUCIDE_ICON_NAMES, LUCIDE_ICON_PATHS } from './lucide-icons.js';
 
 const paths = {
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/>',
@@ -102,38 +102,13 @@ const paths = {
 
 export const ICON_NAMES = Object.keys(paths);
 
-const LUCIDE_ICON_SET = new Set(LUCIDE_ICON_NAMES);
-
 export const ALL_MENU_ICON_NAMES = [
   ...ICON_NAMES,
   ...LUCIDE_ICON_NAMES.filter((name) => !Object.prototype.hasOwnProperty.call(paths, name)),
 ];
 
-export const MENU_ICON_STYLES = [
-  { value: 'plain', label: '线性' },
-  { value: 'soft', label: '柔光' },
-  { value: 'solid', label: '实心' },
-  { value: 'gold', label: '鎏金' },
-  { value: 'ring', label: '描边' },
-];
-
-export const MENU_ICON_STYLE_VALUES = MENU_ICON_STYLES.map((item) => item.value);
-
-export function menuIcon(name, style = 'plain', className = 'icon') {
-  const value = MENU_ICON_STYLE_VALUES.includes(style) ? style : 'plain';
-  if (value === 'plain') return icon(name, className);
-  return `<span class="menu-icon-style menu-icon-style-${value}">${icon(name, className)}</span>`;
-}
-
 export function icon(name, className = 'icon') {
   const key = String(name || '');
-  if (paths[key]) {
-    return `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[key]}</svg>`;
-  }
-  if (LUCIDE_ICON_SET.has(key)) {
-    const url = `/assets/icons/lucide/${key}.svg`;
-    return `<span class="${className} lucide-icon" style="--lucide-icon-url:url('${url}')" aria-hidden="true"></span>`;
-  }
-  const body = paths.star;
+  const body = paths[key] || LUCIDE_ICON_PATHS[key] || paths.star;
   return `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }

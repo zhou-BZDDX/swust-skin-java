@@ -1,7 +1,7 @@
 import { api, setCsrf } from './api.js';
 import { initCustomSelects } from './custom-select.js';
 import { initTableResize } from './table-resize.js';
-import { icon, menuIcon } from './icons.js';
+import { icon } from './icons.js';
 import { drawCapePreview, drawSkinCard, placeholderSkinCanvas } from './skin2d.js';
 import * as ui from './ui.js';
 import { promptInitialPassword } from './initial-password.js?v=20261117';
@@ -114,8 +114,8 @@ function navigationItems() {
       path: item.path || '',
       label: item.label || '',
       icon: item.icon || 'star',
-      iconStyle: item.iconStyle || 'plain',
       defaultChildId: item.defaultChildId || '',
+      defaultChildInDropdown: Boolean(item.defaultChildInDropdown),
       children: Array.isArray(item.children) ? item.children : [],
     }))
     .filter((item) => item.path || (item.children && item.children.length));
@@ -149,9 +149,8 @@ function navLinkHtml(item, className = '') {
   const external = isExternalRoute(item.path);
   const attrs = external ? ' target="_blank" rel="noopener noreferrer"' : '';
   const pathAttr = external ? '' : ` data-nav-path="${ui.escapeHtml(item.path)}"`;
-  return `<a class="nav-link ${className}" href="${ui.escapeHtml(href)}"${pathAttr}${attrs}>${menuIcon(
+  return `<a class="nav-link ${className}" href="${ui.escapeHtml(href)}"${pathAttr}${attrs}>${icon(
     item.icon || 'star',
-    item.iconStyle || 'plain',
     'nav-icon'
   )}<span>${ui.escapeHtml(item.label)}</span>${
     external ? icon('external', 'nav-external-icon') : ''
@@ -163,14 +162,15 @@ function navEntryHtml(item) {
   if (!children.length) return `<div class="nav-entry">${navLinkHtml(item)}</div>`;
   const defaultChildId = item.defaultChildId || '';
   const defaultChild = defaultChildId ? children.find((child) => child.id === defaultChildId) : null;
-  const dropdownChildren = defaultChild
+  const keepDefaultInDropdown = Boolean(item.defaultChildInDropdown);
+  const dropdownChildren = defaultChild && !keepDefaultInDropdown
     ? children.filter((child) => child.id !== defaultChild.id)
     : children;
   const hasDropdown = dropdownChildren.length > 0;
   const defaultHref = defaultChild ? routeHref(defaultChild.path) : '';
   const defaultPath = defaultChild ? String(defaultChild.path || '') : '';
   return `
-    <div class="nav-entry${hasDropdown ? ' has-children' : ''}${defaultHref ? ' has-default' : ''}" data-nav-entry>
+    <div class="nav-entry${hasDropdown ? ' has-children' : ''}" data-nav-entry>
       <button class="nav-link nav-parent" type="button" data-action="toggle-nav-group" aria-expanded="false" aria-haspopup="${
         hasDropdown ? 'true' : 'false'
       }"${
@@ -180,7 +180,7 @@ function navEntryHtml(item) {
             )}"`
           : ''
       }>
-        ${menuIcon(item.icon || 'star', item.iconStyle || 'plain', 'nav-icon')}
+        ${icon(item.icon || 'star', 'nav-icon')}
         <span>${ui.escapeHtml(item.label)}</span>
         ${hasDropdown ? icon('chevron', 'nav-parent-chevron') : ''}
       </button>
