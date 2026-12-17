@@ -1,7 +1,7 @@
 import { api, setCsrf } from './api.js';
 import { initCustomSelects } from './custom-select.js';
 import { initTableResize } from './table-resize.js';
-import { icon } from './icons.js';
+import { icon, menuIcon } from './icons.js';
 import { drawCapePreview, drawSkinCard, placeholderSkinCanvas } from './skin2d.js';
 import * as ui from './ui.js';
 import { promptInitialPassword } from './initial-password.js?v=20261117';
@@ -114,6 +114,8 @@ function navigationItems() {
       path: item.path || '',
       label: item.label || '',
       icon: item.icon || 'star',
+      iconStyle: item.iconStyle || 'plain',
+      defaultChildId: item.defaultChildId || '',
       children: Array.isArray(item.children) ? item.children : [],
     }))
     .filter((item) => item.path || (item.children && item.children.length));
@@ -147,8 +149,9 @@ function navLinkHtml(item, className = '') {
   const external = isExternalRoute(item.path);
   const attrs = external ? ' target="_blank" rel="noopener noreferrer"' : '';
   const pathAttr = external ? '' : ` data-nav-path="${ui.escapeHtml(item.path)}"`;
-  return `<a class="nav-link ${className}" href="${ui.escapeHtml(href)}"${pathAttr}${attrs}>${icon(
+  return `<a class="nav-link ${className}" href="${ui.escapeHtml(href)}"${pathAttr}${attrs}>${menuIcon(
     item.icon || 'star',
+    item.iconStyle || 'plain',
     'nav-icon'
   )}<span>${ui.escapeHtml(item.label)}</span>${
     external ? icon('external', 'nav-external-icon') : ''
@@ -158,16 +161,36 @@ function navLinkHtml(item, className = '') {
 function navEntryHtml(item) {
   const children = Array.isArray(item.children) ? item.children : [];
   if (!children.length) return `<div class="nav-entry">${navLinkHtml(item)}</div>`;
+  const defaultChildId = item.defaultChildId || '';
+  const defaultChild = defaultChildId ? children.find((child) => child.id === defaultChildId) : null;
+  const dropdownChildren = defaultChild
+    ? children.filter((child) => child.id !== defaultChild.id)
+    : children;
+  const hasDropdown = dropdownChildren.length > 0;
+  const defaultHref = defaultChild ? routeHref(defaultChild.path) : '';
+  const defaultPath = defaultChild ? String(defaultChild.path || '') : '';
   return `
-    <div class="nav-entry has-children" data-nav-entry>
-      <button class="nav-link nav-parent" type="button" data-action="toggle-nav-group" aria-expanded="false" aria-haspopup="true">
-        ${icon(item.icon || 'star', 'nav-icon')}
+    <div class="nav-entry${hasDropdown ? ' has-children' : ''}${defaultHref ? ' has-default' : ''}" data-nav-entry>
+      <button class="nav-link nav-parent" type="button" data-action="toggle-nav-group" aria-expanded="false" aria-haspopup="${
+        hasDropdown ? 'true' : 'false'
+      }"${
+        defaultHref
+          ? ` data-default-href="${ui.escapeHtml(defaultHref)}" data-default-path="${ui.escapeHtml(
+              defaultPath
+            )}"`
+          : ''
+      }>
+        ${menuIcon(item.icon || 'star', item.iconStyle || 'plain', 'nav-icon')}
         <span>${ui.escapeHtml(item.label)}</span>
-        ${icon('chevron', 'nav-parent-chevron')}
+        ${hasDropdown ? icon('chevron', 'nav-parent-chevron') : ''}
       </button>
-      <div class="nav-dropdown dropdown-panel" data-nav-dropdown aria-hidden="true">
-        ${children.map((child) => navLinkHtml(child)).join('')}
-      </div>
+      ${
+        hasDropdown
+          ? `<div class="nav-dropdown dropdown-panel" data-nav-dropdown aria-hidden="true">
+        ${dropdownChildren.map((child) => navLinkHtml(child)).join('')}
+      </div>`
+          : ''
+      }
     </div>
   `;
 }
@@ -177,11 +200,13 @@ function updateHeaderActive() {
   headerEl.querySelectorAll('.main-nav .nav-link[data-nav-path]').forEach((link) => {
     link.classList.toggle('is-active', isActive(link.dataset.navPath || '', current.path));
   });
-  headerEl.querySelectorAll('.main-nav .nav-entry.has-children').forEach((entry) => {
+  headerEl.querySelectorAll('.main-nav .nav-entry').forEach((entry) => {
     const parent = entry.querySelector(':scope > .nav-parent');
-    const childActive = Boolean(entry.querySelector('.nav-dropdown .nav-link.is-active'));
     if (!parent) return;
-    parent.classList.toggle('is-active', childActive);
+    const childActive = Boolean(entry.querySelector('.nav-dropdown .nav-link.is-active'));
+    const defaultPath = parent.dataset.defaultPath || '';
+    const defaultActive = defaultPath ? isActive(defaultPath, current.path) : false;
+    parent.classList.toggle('is-active', childActive || defaultActive);
   });
   const moreToggle = headerEl.querySelector('[data-action="toggle-nav-more"]');
   const morePanel = headerEl.querySelector('[data-nav-more-panel]');
@@ -426,6 +451,21 @@ function renderHeader() {
       event.stopPropagation();
       const entry = button.closest('.nav-entry');
       if (!entry) return;
+      const defaultHref = button.dataset.defaultHref;
+      if (defaultHref) {
+        headerEl.querySelectorAll('.nav-entry.is-open').forEach((other) => setNavEntryOpen(other, false));
+        setUserMenuOpen(false);
+        setNavMoreOpen(false);
+        headerEl.classList.remove('nav-open');
+        if (/^https?:\/\//i.test(defaultHref)) {
+          window.open(defaultHref, '_blank', 'noopener,noreferrer');
+        } else if (defaultHref.startsWith('#')) {
+          if (location.hash !== defaultHref) location.hash = defaultHref;
+        } else {
+          location.href = defaultHref;
+        }
+        return;
+      }
       const open = !entry.classList.contains('is-open');
       headerEl.querySelectorAll('.nav-entry.is-open').forEach((other) => {
         if (other !== entry) setNavEntryOpen(other, false);

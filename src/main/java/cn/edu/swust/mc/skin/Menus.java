@@ -12,7 +12,8 @@ public final class Menus {
     public static final String SCOPE_ADMIN = "admin";
     private static final Set<String> SCOPES = Set.of(SCOPE_SITE, SCOPE_ADMIN);
     private static final String SEED_VERSION = "1";
-    private static final String ICON_PATTERN = "^[a-zA-Z][a-zA-Z0-9-]{0,31}$";
+    private static final String ICON_PATTERN = "^[a-zA-Z][a-zA-Z0-9-]{0,47}$";
+    private static final Set<String> ICON_STYLES = Set.of("plain", "soft", "solid", "gold", "ring");
     private static final int MAX_LABEL = 24;
 
     private static final List<String> MENU_PERMISSIONS = List.of(
@@ -138,12 +139,22 @@ public final class Menus {
                 ORDER BY sort_order ASC, create_time ASC, id ASC
                 """, scope);
         List<Map<String, Object>> filtered = new ArrayList<>();
+        Set<String> visibleIds = new LinkedHashSet<>();
         for (Map<String, Object> row : rows) {
             String pluginId = Authz.str(row.get("plugin_id"));
             if (!pluginId.isEmpty() && !app.plugins.isActive(pluginId)) continue;
             if (SCOPE_SITE.equals(scope) && Authz.bool(row.get("auth_required")) && user == null) continue;
             if (!canSee(db, user, Authz.str(row.get("permission")))) continue;
+            String id = Authz.str(row.get("id"));
             filtered.add(row);
+            visibleIds.add(id);
+        }
+        // 默认子菜单若当前用户不可见，则取消该分组的默认跳转，避免点击无响应。
+        for (Map<String, Object> row : filtered) {
+            String defaultChildId = row.get("default_child_id") == null ? "" : Authz.str(row.get("default_child_id")).trim();
+            if (!defaultChildId.isEmpty() && !visibleIds.contains(defaultChildId)) {
+                row.put("default_child_id", null);
+            }
         }
         return tree(filtered, true);
     }
@@ -190,10 +201,14 @@ public final class Menus {
         item.put("parentId", row.get("parent_id") == null ? null : Authz.str(row.get("parent_id")));
         item.put("label", Authz.str(row.get("label")));
         item.put("icon", Authz.str(row.get("icon")));
+        String iconStyle = Authz.str(row.get("icon_style")).trim();
+        item.put("iconStyle", ICON_STYLES.contains(iconStyle) ? iconStyle : "plain");
         item.put("path", Authz.str(row.get("path")));
         item.put("permission", Authz.str(row.get("permission")));
         item.put("authRequired", Authz.bool(row.get("auth_required")));
         item.put("isGroup", Authz.bool(row.get("is_group")));
+        String defaultChildId = row.get("default_child_id") == null ? "" : Authz.str(row.get("default_child_id")).trim();
+        item.put("defaultChildId", defaultChildId.isEmpty() ? null : defaultChildId);
         item.put("sortOrder", Authz.num(row.get("sort_order")));
         item.put("visible", Authz.bool(row.get("visible")));
         String source = Authz.str(row.get("source"));
@@ -368,12 +383,12 @@ public final class Menus {
         String id = Security.nextId(config.snowflakeDataCenter, config.snowflakeMachine);
         db.update("""
                 INSERT INTO menus
-                (id, scope, parent_id, label, icon, path, permission, auth_required, sort_order, visible,
-                 is_group, create_time, update_time)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, id, scope, data.get("parentId"), data.get("label"), data.get("icon"), data.get("path"),
-                data.get("permission"), data.get("authRequired"), data.get("sortOrder"), data.get("visible"),
-                data.get("isGroup"), now, now);
+                (id, scope, parent_id, label, icon, icon_style, path, permission, auth_required, sort_order, visible,
+                 is_group, default_child_id, create_time, update_time)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, id, scope, data.get("parentId"), data.get("label"), data.get("icon"), data.get("iconStyle"),
+                data.get("path"), data.get("permission"), data.get("authRequired"), data.get("sortOrder"),
+                data.get("visible"), data.get("isGroup"), data.get("defaultChildId"), now, now);
         return serialize(db.one("SELECT * FROM menus WHERE id = ?", id));
     }
 
@@ -389,12 +404,19 @@ public final class Menus {
         Map<String, Object> data = validate(db, payload, current);
         db.update("""
                 UPDATE menus SET
-                  parent_id = ?, label = ?, icon = ?, path = ?, permission = ?,
-                  auth_required = ?, is_group = ?, sort_order = ?, visible = ?, update_time = ?
+                  parent_id = ?, label = ?, icon = ?, icon_style = ?, path = ?, permission = ?,
+                  auth_required = ?, is_group = ?, default_child_id = ?, sort_order = ?, visible = ?,
+                  update_time = ?
                 WHERE id = ?
-                """, data.get("parentId"), data.get("label"), data.get("icon"), data.get("path"),
-                data.get("permission"), data.get("authRequired"), data.get("isGroup"),
-                data.get("sortOrder"), data.get("visible"), Security.isoNow(), id);
+                """, data.get("parentId"), data.get("label"), data.get("icon"), data.get("iconStyle"),
+                data.get("path"), data.get("permission"), data.get("authRequired"), data.get("isGroup"),
+                data.get("defaultChildId"), data.get("sortOrder"), data.get("visible"), Security.isoNow(), id);
+        String oldParentId = current.get("parent_id") == null ? "" : Authz.str(current.get("parent_id")).trim();
+        String newParentId = data.get("parentId") == null ? "" : Authz.str(data.get("parentId")).trim();
+        if (!oldParentId.isEmpty() && !oldParentId.equals(newParentId)) {
+            db.update("UPDATE menus SET default_child_id = NULL WHERE id = ? AND default_child_id = ?",
+                    oldParentId, id);
+        }
         return serialize(db.one("SELECT * FROM menus WHERE id = ?", id));
     }
 
@@ -404,6 +426,15 @@ public final class Menus {
         if ("plugin".equals(Authz.str(row.get("source")))) {
             throw Web.conflict("插件注册的菜单会随插件自动同步，可通过隐藏来移除显示");
         }
+        db.update("""
+                WITH RECURSIVE subtree(id) AS (
+                  SELECT id FROM menus WHERE id = ?
+                  UNION ALL
+                  SELECT m.id FROM menus m JOIN subtree s ON m.parent_id = s.id
+                )
+                UPDATE menus SET default_child_id = NULL
+                WHERE default_child_id IN (SELECT id FROM subtree)
+                """, id);
         db.update("""
                 WITH RECURSIVE descendants(id) AS (
                   SELECT id FROM menus WHERE parent_id = ?
@@ -523,15 +554,35 @@ public final class Menus {
         boolean visible = Authz.bool(field(payload, current, "visible", "visible", Boolean.TRUE));
         boolean authRequired = SCOPE_SITE.equals(scope)
                 && Authz.bool(field(payload, current, "authRequired", "auth_required", Boolean.FALSE));
+        String iconStyle = Authz.str(field(payload, current, "iconStyle", "icon_style", "plain"))
+                .trim().toLowerCase();
+        if (!ICON_STYLES.contains(iconStyle)) throw Web.badRequest("图标样式不合法");
+
+        String defaultChildRaw = Authz.str(field(payload, current, "defaultChildId", "default_child_id", "")).trim();
+        String defaultChildId = defaultChildRaw.isEmpty() ? null : defaultChildRaw;
+        if (defaultChildId != null) {
+            if (!SCOPE_SITE.equals(scope)) throw Web.badRequest("仅站点菜单分组可设置默认子菜单");
+            if (!isGroup) throw Web.badRequest("只有分组菜单可以设置默认子菜单");
+            if (current == null) throw Web.badRequest("请先保存分组并添加子菜单后再设置默认子菜单");
+            Map<String, Object> child = db.one("SELECT * FROM menus WHERE id = ?", defaultChildId);
+            boolean validChild = child != null
+                    && current.get("id") != null
+                    && Authz.str(child.get("parent_id")).equals(Authz.str(current.get("id")))
+                    && scope.equals(Authz.str(child.get("scope")))
+                    && !Authz.bool(child.get("is_group"));
+            if (!validChild) throw Web.badRequest("默认子菜单必须是该分组下的二级菜单");
+        }
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("parentId", parentId);
         data.put("label", label);
         data.put("icon", icon);
+        data.put("iconStyle", iconStyle);
         data.put("path", path);
         data.put("permission", permission);
         data.put("authRequired", authRequired ? 1 : 0);
         data.put("isGroup", isGroup ? 1 : 0);
+        data.put("defaultChildId", defaultChildId);
         data.put("sortOrder", sortOrder);
         data.put("visible", visible ? 1 : 0);
         return data;

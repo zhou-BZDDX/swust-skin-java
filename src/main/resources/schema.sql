@@ -170,6 +170,8 @@ CREATE TABLE IF NOT EXISTS menus (
   sort_order INTEGER NOT NULL DEFAULT 0,
   visible INTEGER NOT NULL DEFAULT 1,
   is_group INTEGER NOT NULL DEFAULT 0,
+  default_child_id TEXT,
+  icon_style TEXT NOT NULL DEFAULT 'plain',
   source TEXT NOT NULL DEFAULT 'core',
   plugin_id TEXT,
   plugin_key TEXT,

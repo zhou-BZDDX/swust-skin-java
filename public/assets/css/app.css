@@ -10080,3 +10080,233 @@ body.col-resizing * {
     margin-left: 3px;
   }
 }
+
+/* ===== 菜单图标样式 ===== */
+.menu-icon-style {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 9px;
+  color: inherit;
+}
+
+.menu-icon-style > .icon,
+.menu-icon-style > .nav-icon,
+.menu-icon-style > .subgroup-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.menu-icon-style-soft {
+  background: #e8f0f8;
+  color: #2f5f8a;
+}
+
+.menu-icon-style-solid {
+  background: linear-gradient(135deg, #315d86, #182a3d);
+  color: #fff;
+}
+
+.menu-icon-style-gold {
+  background: linear-gradient(135deg, #f5e3b5, #d9b25f);
+  color: #44310f;
+}
+
+.menu-icon-style-ring {
+  border: 1.5px solid #9db1c5;
+  background: transparent;
+  color: #43607a;
+}
+
+.nav-link .menu-icon-style {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+}
+
+.nav-link .menu-icon-style-soft {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.nav-link .menu-icon-style-solid {
+  background: linear-gradient(135deg, #f1d494, #d6ad5c);
+  color: #1d2f43;
+}
+
+.nav-link .menu-icon-style-gold {
+  background: rgba(241, 212, 148, 0.2);
+  color: #f3d99e;
+}
+
+.nav-link .menu-icon-style-ring {
+  border-color: rgba(255, 255, 255, 0.42);
+  background: transparent;
+  color: inherit;
+}
+
+@media (min-width: 641px) and (max-width: 1340px) {
+  .nav-link .menu-icon-style {
+    display: none;
+  }
+}
+
+.yd-admin-menu a .menu-icon-style,
+.yd-admin-menu-sublabel .menu-icon-style {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+}
+
+.yd-admin-menu a .menu-icon-style > .icon,
+.yd-admin-menu-sublabel .menu-icon-style > .subgroup-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.menu-icon-badge .menu-icon-style {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.menu-icon-badge.sm .menu-icon-style {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
+.menu-icon-preview .menu-icon-style {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+
+.menu-icon-preview .menu-icon-style > .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.menu-icon-style-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.menu-icon-style-title {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.menu-icon-style-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.menu-icon-style-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s var(--ease), background 0.15s var(--ease), color 0.15s var(--ease);
+}
+
+.menu-icon-style-option:hover {
+  border-color: var(--line-strong);
+  color: var(--navy);
+}
+
+.menu-icon-style-option.is-selected {
+  border-color: var(--navy);
+  background: var(--ice-soft);
+  color: var(--navy);
+}
+
+.menu-icon-style-sample {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+
+.menu-icon-style-sample .menu-icon-style {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+}
+
+.menu-icon-style-sample .menu-icon-style > .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.menu-icon-style-sample > .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.default-menu-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e8f3e6;
+  color: #3d6b35;
+  font-size: 9px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.nav-entry.has-default > .nav-parent {
+  cursor: pointer;
+}
+
+/* Lucide 本地 SVG 图标（CSS mask 渲染，自动继承当前文字颜色） */
+.lucide-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  background-color: currentColor;
+  -webkit-mask-image: var(--lucide-icon-url);
+  mask-image: var(--lucide-icon-url);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  vertical-align: middle;
+}
+
+.menu-icon-grid-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.menu-icon-grid-foot .btn[hidden] {
+  display: none;
+}
+
+.menu-icon-empty {
+  grid-column: 1 / -1;
+  padding: 18px 8px;
+}

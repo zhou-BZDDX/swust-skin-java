@@ -43,6 +43,8 @@ public final class Database implements AutoCloseable {
             ensureColumn("menus", "plugin_id", "TEXT");
             ensureColumn("menus", "plugin_key", "TEXT");
             ensureColumn("menus", "is_group", "INTEGER NOT NULL DEFAULT 0");
+            ensureColumn("menus", "default_child_id", "TEXT");
+            ensureColumn("menus", "icon_style", "TEXT NOT NULL DEFAULT 'plain'");
             exec("CREATE INDEX IF NOT EXISTS idx_menus_plugin ON menus(plugin_id)");
             exec("PRAGMA user_version = 4");
         } catch (Exception e) {
