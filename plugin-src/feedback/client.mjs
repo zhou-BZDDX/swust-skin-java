@@ -2229,7 +2229,8 @@ export async function mount(root, ctx) {
             <p>新反馈、处理人变动以及给出结论时会发送邮件提醒。发送前会先询问操作人是否发送；正文为纯文本模板，换行会保留。</p>
           </div>
         </div>
-        ${data.mailEnabled ? '' : '<div class="fb-notice">宿主邮件服务未启用（MAIL_ENABLED=0）或 SMTP 配置不完整，保存设置后也不会实际发信。</div>'}
+        ${data.capabilityEnabled === false ? '<div class="fb-notice">平台已在「系统 → 通知管理 → 业务通知」中停用问题反馈插件的通知能力；启用后邮件提醒与测试发送才会生效。</div>' : ''}
+        ${data.mailEnabled ? '' : '<div class="fb-notice">宿主邮件服务未启用或 SMTP 配置不完整，保存设置后也不会实际发信。</div>'}
         <div class="fb-form">
           <div class="fb-field is-wide">
             <span>邮件提醒</span>

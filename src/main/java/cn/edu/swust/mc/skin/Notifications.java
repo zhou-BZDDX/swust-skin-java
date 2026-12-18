@@ -1,0 +1,1703 @@
+package cn.edu.swust.mc.skin;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.StringJoiner;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 平台统一通知服务：内置邮件通道与可扩展的群机器人通道。
+ *
+ * <p>通道配置、模板与发送记录保存在 SQLite；事件由 {@link Plugins#emit} 统一分发。
+ * 实际投递在后台线程执行，后台管理页的测试发送同步返回结果并写入发送记录。</p>
+ */
+public final class Notifications {
+    public static final String CHANNEL_EMAIL = "email";
+    public static final String EVENT_TEST = "system.test";
+    public static final String WILDCARD = "*";
+
+    private static final int MAX_BOTS = 50;
+    private static final int MAX_LOGS = 1000;
+    private static final int MAX_RECIPIENTS = 20;
+    private static final Duration HTTP_CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration HTTP_REQUEST_TIMEOUT = Duration.ofSeconds(10);
+
+    private static final String DEFAULT_RECIPIENTS = "[]";
+    private static final String DEFAULT_EMAIL_EVENTS = "[\"user.registered\",\"user.password_reset\"]";
+    private static final String DEFAULT_BOT_EVENTS = "[\"*\"]";
+    private static final String DEFAULT_TITLE_TEMPLATE = "【{siteName}】{title}";
+    private static final String DEFAULT_BODY_TEMPLATE = """
+            {content}
+
+            时间：{time}
+            查看详情：{url}""";
+
+    private static final String KEY_EMAIL_ENABLED = "notify_email_enabled";
+    private static final String KEY_EMAIL_RECIPIENTS = "notify_email_recipients";
+    private static final String KEY_EMAIL_EVENTS = "notify_email_events";
+    private static final String KEY_EMAIL_RECEIVE_LIMIT = "notify_email_receive_limit";
+    private static final String KEY_EMAIL_SEND_LIMIT = "notify_email_send_limit";
+    private static final int DEFAULT_EMAIL_RECEIVE_LIMIT = 10;
+    private static final int DEFAULT_EMAIL_SEND_LIMIT = 10;
+    private static final String KEY_TITLE_TEMPLATE = "notify_title_template";
+    private static final String KEY_BODY_TEMPLATE = "notify_body_template";
+
+    private static final DateTimeFormatter DISPLAY_TIME =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
+
+    private static final List<EventDef> EVENTS = List.of(
+            new EventDef("user.registered", "新用户注册", "新账号完成注册后触发"),
+            new EventDef("user.password_reset", "密码重置", "用户通过邮箱验证重置密码后触发"),
+            new EventDef("user.email.changed", "邮箱变更", "用户更换账号邮箱后触发"),
+            new EventDef("texture.uploaded", "新材质上传", "用户上传新的皮肤或披风后触发"),
+            new EventDef("player.created", "新角色创建", "用户创建新的游戏角色后触发")
+    );
+
+    private static final Map<String, BotType> BOT_TYPES = new LinkedHashMap<>();
+
+    static {
+        BOT_TYPES.put("qqbot", new BotType("qqbot", "QQ 官方机器人",
+                "使用 QQ 开放平台机器人 AppID / AppSecret 主动发送消息，可投递到群聊或私聊 OpenID。", false));
+        BOT_TYPES.put("dingtalk", new BotType("dingtalk", "钉钉群机器人",
+                "钉钉群「自定义机器人」Webhook，可填写加签密钥。", true));
+        BOT_TYPES.put("feishu", new BotType("feishu", "飞书群机器人",
+                "飞书群「自定义机器人」Webhook，开启签名校验时填写密钥。", true));
+        BOT_TYPES.put("wecom", new BotType("wecom", "企业微信群机器人",
+                "企业微信群「群机器人」Webhook，无需签名密钥。", false));
+        BOT_TYPES.put("webhook", new BotType("webhook", "通用 Webhook",
+                "向任意 HTTP(S) 地址 POST JSON 载荷，包含 event、title、content、data 等字段。", false));
+    }
+
+    private static final List<TemplateVar> TEMPLATE_VARIABLES = List.of(
+            new TemplateVar("siteName", "站点简称"),
+            new TemplateVar("title", "事件标题"),
+            new TemplateVar("content", "事件摘要"),
+            new TemplateVar("event", "事件标识"),
+            new TemplateVar("eventLabel", "事件名称"),
+            new TemplateVar("time", "发送时间"),
+            new TemplateVar("url", "详情链接"),
+            new TemplateVar("recipient", "收件人邮箱（仅邮件）"),
+            new TemplateVar("username", "用户名（用户事件）"),
+            new TemplateVar("nickname", "昵称（用户事件）"),
+            new TemplateVar("email", "邮箱（用户事件）"),
+            new TemplateVar("textureName", "材质名称（材质事件）"),
+            new TemplateVar("textureType", "材质类型（材质事件）"),
+            new TemplateVar("playerName", "角色名称（角色事件）")
+    );
+
+    private final App app;
+    private final Database db;
+    private final Config config;
+    private final MailService mail;
+    private final NotificationBusiness business;
+    private final HttpClient http;
+    private final ExecutorService executor;
+    private final Map<String, QqToken> qqTokens = new ConcurrentHashMap<>();
+    private final AtomicInteger qqSequence = new AtomicInteger();
+
+    public Notifications(App app) {
+        this.app = app;
+        this.db = app.db;
+        this.config = app.config;
+        this.mail = app.mail;
+        this.business = new NotificationBusiness(app);
+        this.http = HttpClient.newBuilder()
+                .connectTimeout(HTTP_CONNECT_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+        this.executor = new ThreadPoolExecutor(2, 4, 60L, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(200), runnable -> {
+            Thread thread = new Thread(runnable, "notifications");
+            thread.setDaemon(true);
+            return thread;
+        }, new ThreadPoolExecutor.AbortPolicy());
+    }
+
+    public void shutdown() {
+        executor.shutdownNow();
+    }
+
+    public NotificationBusiness business() {
+        return business;
+    }
+
+    // ------------------------------------------------------------------ 概览
+
+    public Map<String, Object> overview(AuthUser operator) {
+        boolean botAvailable = botNotificationsAvailable();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("email", emailView());
+        data.put("botAvailable", botAvailable);
+        data.put("bots", botAvailable ? botViews() : List.of());
+        data.put("events", eventOptions());
+        data.put("botTypes", botTypeOptions());
+        data.put("templateVariables", templateVariableOptions());
+        data.put("templates", templatesView());
+        data.put("business", business.view());
+        data.put("summary", summary());
+        data.put("testEmail", testEmailFor(operator));
+        data.put("siteName", siteName());
+        return data;
+    }
+
+    public Map<String, Object> summary() {
+        List<Map<String, Object>> bots = botViews();
+        long enabledBots = bots.stream().filter(bot -> Boolean.TRUE.equals(bot.get("enabled"))).count();
+        String todayStart = LocalDate.now(ZoneId.systemDefault())
+                .atStartOfDay(ZoneId.systemDefault()).toInstant().toString();
+        int sentToday = count("SELECT COUNT(*) AS count FROM notification_logs WHERE status = 'SUCCESS' AND created_at >= ?",
+                todayStart);
+        int failedToday = count("SELECT COUNT(*) AS count FROM notification_logs WHERE status = 'FAILED' AND created_at >= ?",
+                todayStart);
+        int totalLogs = count("SELECT COUNT(*) AS count FROM notification_logs");
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("emailEnabled", emailChannelEnabled());
+        summary.put("mailReady", mail.ready());
+        summary.put("emailReady", emailChannelEnabled() && mail.ready());
+        summary.put("emailRecipients", effectiveRecipients().size());
+        summary.put("bots", bots.size());
+        summary.put("enabledBots", enabledBots);
+        summary.put("sentToday", sentToday);
+        summary.put("failedToday", failedToday);
+        summary.put("totalLogs", totalLogs);
+        return summary;
+    }
+
+    private List<Map<String, Object>> eventOptions() {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (EventDef event : EVENTS) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("key", event.key());
+            item.put("label", event.label());
+            item.put("description", event.description());
+            items.add(item);
+        }
+        return items;
+    }
+
+    private List<Map<String, Object>> botTypeOptions() {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (BotType type : BOT_TYPES.values()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("value", type.value());
+            item.put("label", type.label());
+            item.put("hint", type.hint());
+            item.put("needsSecret", type.needsSecret());
+            items.add(item);
+        }
+        return items;
+    }
+
+    private List<Map<String, Object>> templateVariableOptions() {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (TemplateVar variable : TEMPLATE_VARIABLES) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("key", variable.key());
+            item.put("label", variable.label());
+            items.add(item);
+        }
+        return items;
+    }
+
+    // ------------------------------------------------------------------ 邮件通道
+
+    public Map<String, Object> emailView() {
+        Map<String, Object> email = new LinkedHashMap<>();
+        email.put("enabled", emailChannelEnabled());
+        email.put("serviceEnabled", config.mailEnabled);
+        email.put("smtpReady", mail.ready());
+        email.put("host", config.mailHost);
+        email.put("port", config.mailPort);
+        email.put("ssl", config.mailSsl);
+        email.put("username", config.mailUsername);
+        email.put("passwordConfigured", config.mailPassword != null && !config.mailPassword.isBlank());
+        email.put("from", config.mailFrom);
+        email.put("fromName", config.mailFromName);
+        email.put("recipients", storedRecipients());
+        email.put("events", storedEvents(setting(KEY_EMAIL_EVENTS, DEFAULT_EMAIL_EVENTS),
+                parseEvents(DEFAULT_EMAIL_EVENTS)));
+        email.put("receiveLimit", emailLimit(KEY_EMAIL_RECEIVE_LIMIT, DEFAULT_EMAIL_RECEIVE_LIMIT));
+        email.put("sendLimit", emailLimit(KEY_EMAIL_SEND_LIMIT, DEFAULT_EMAIL_SEND_LIMIT));
+        email.put("sentToday", quotaUsed(LocalDate.now().toString(), "email_send", "*"));
+        email.put("defaultRecipient", config.adminEmail);
+        return email;
+    }
+
+    public synchronized Map<String, Object> saveEmail(Map<String, Object> body) {
+        boolean enabled = !body.containsKey("enabled") || Authz.bool(body.get("enabled"));
+        boolean serviceEnabled = body.containsKey("serviceEnabled")
+                ? Authz.bool(body.get("serviceEnabled")) : config.mailEnabled;
+        String host = cleanLine(Authz.str(body.get("host")), 200, "SMTP 服务器");
+        if (!host.isEmpty() && !host.matches("^[A-Za-z0-9._:\\-\\[\\]]+$")) {
+            throw Web.badRequest("SMTP 服务器地址格式不正确");
+        }
+        int port = intInRange(body.get("port"), 465, 1, 65535, "SMTP 端口");
+        boolean ssl = !body.containsKey("ssl") || Authz.bool(body.get("ssl"));
+        String username = cleanLine(Authz.str(body.get("username")), 200, "SMTP 用户名");
+        String password = Authz.str(body.get("password"));
+        if (password.length() > 500) throw Web.badRequest("SMTP 密码不能超过 500 个字符");
+        boolean clearPassword = Authz.bool(body.get("clearPassword"));
+        String from = cleanLine(Authz.str(body.get("from")), 200, "发件地址");
+        if (!from.isEmpty() && !Security.validEmail(from)) {
+            throw Web.badRequest("发件地址格式不正确");
+        }
+        String fromName = cleanLine(Authz.str(body.get("fromName")), 60, "发件人名称");
+        if (fromName.isEmpty()) fromName = "星空社皮肤站";
+        List<String> recipients = normalizeRecipients(body.get("recipients"));
+        List<String> events = normalizeEvents(body.get("events"), List.of());
+        int receiveLimit = body.containsKey("receiveLimit")
+                ? intInRange(body.get("receiveLimit"), DEFAULT_EMAIL_RECEIVE_LIMIT, 1, 1000, "单日接收上限")
+                : emailLimit(KEY_EMAIL_RECEIVE_LIMIT, DEFAULT_EMAIL_RECEIVE_LIMIT);
+        int sendLimit = body.containsKey("sendLimit")
+                ? intInRange(body.get("sendLimit"), DEFAULT_EMAIL_SEND_LIMIT, 1, 1000, "单日发送上限")
+                : emailLimit(KEY_EMAIL_SEND_LIMIT, DEFAULT_EMAIL_SEND_LIMIT);
+
+        Settings.set(db, KEY_EMAIL_ENABLED, enabled ? "1" : "0");
+        Settings.set(db, KEY_EMAIL_RECIPIENTS, Json.stringify(recipients));
+        Settings.set(db, KEY_EMAIL_EVENTS, Json.stringify(events));
+        Settings.set(db, KEY_EMAIL_RECEIVE_LIMIT, String.valueOf(receiveLimit));
+        Settings.set(db, KEY_EMAIL_SEND_LIMIT, String.valueOf(sendLimit));
+        Settings.set(db, "mail_enabled", serviceEnabled ? "1" : "0");
+        Settings.set(db, "mail_host", host);
+        Settings.set(db, "mail_port", String.valueOf(port));
+        Settings.set(db, "mail_ssl", ssl ? "1" : "0");
+        Settings.set(db, "mail_username", username);
+        Settings.set(db, "mail_from", from);
+        Settings.set(db, "mail_from_name", fromName);
+        if (clearPassword) {
+            Settings.set(db, "mail_password", "");
+        } else if (!password.isEmpty()) {
+            Settings.set(db, "mail_password", password);
+        }
+        mail.reload();
+        return emailView();
+    }
+
+    public Map<String, Object> testEmail(String rawTo, AuthUser operator) {
+        String to = rawTo == null ? "" : rawTo.trim().toLowerCase(Locale.ROOT);
+        if (to.isEmpty()) to = testEmailFor(operator).toLowerCase(Locale.ROOT);
+        if (!Security.validEmail(to)) {
+            throw Web.badRequest("请填写有效的测试收件邮箱");
+        }
+        Message message = testMessage("这是一封来自「" + siteName() + "」通知管理的测试邮件，收到即表示 SMTP 配置与邮件通道工作正常。");
+        long start = System.nanoTime();
+        if (!mail.ready()) {
+            String error = "邮件服务未启用或 SMTP 配置不完整";
+            log(CHANNEL_EMAIL, "邮件通知", CHANNEL_EMAIL, EVENT_TEST, message.title, message.content,
+                    maskEmail(to), false, error, elapsedMs(start));
+            throw new Web.HttpError(503, "mail_disabled", error + "，请先完善并启用邮件配置");
+        }
+        try {
+            String subject = renderTitle(setting(KEY_TITLE_TEMPLATE, DEFAULT_TITLE_TEMPLATE), message, to);
+            String html = renderEmailHtml(setting(KEY_BODY_TEMPLATE, DEFAULT_BODY_TEMPLATE), message, to);
+            mail.send(to, subject, html);
+            log(CHANNEL_EMAIL, "邮件通知", CHANNEL_EMAIL, EVENT_TEST, message.title, message.content,
+                    maskEmail(to), true, null, elapsedMs(start));
+        } catch (Exception e) {
+            String error = errorText(e);
+            log(CHANNEL_EMAIL, "邮件通知", CHANNEL_EMAIL, EVENT_TEST, message.title, message.content,
+                    maskEmail(to), false, error, elapsedMs(start));
+            throw new Web.HttpError(502, "mail_send_failed", "测试邮件发送失败：" + error);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ok", true);
+        result.put("message", "测试邮件已发送至 " + to);
+        result.put("to", to);
+        return result;
+    }
+
+    // ------------------------------------------------------------------ 模板
+
+    public Map<String, Object> templatesView() {
+        Map<String, Object> templates = new LinkedHashMap<>();
+        templates.put("titleTemplate", setting(KEY_TITLE_TEMPLATE, DEFAULT_TITLE_TEMPLATE));
+        templates.put("bodyTemplate", setting(KEY_BODY_TEMPLATE, DEFAULT_BODY_TEMPLATE));
+        return templates;
+    }
+
+    public synchronized Map<String, Object> saveTemplates(Map<String, Object> body) {
+        String title = normalizeTemplate(body.get("titleTemplate"), 240, "标题模板", DEFAULT_TITLE_TEMPLATE);
+        String bodyTemplate = normalizeTemplate(body.get("bodyTemplate"), 10000, "正文模板", DEFAULT_BODY_TEMPLATE);
+        Settings.set(db, KEY_TITLE_TEMPLATE, title);
+        Settings.set(db, KEY_BODY_TEMPLATE, bodyTemplate);
+        return templatesView();
+    }
+
+    // ------------------------------------------------------------------ 机器人通道
+
+    /** 机器人通知依赖「梦璃」插件，仅在该插件启用并加载成功时开放。 */
+    public boolean botNotificationsAvailable() {
+        return app.plugins.isActive("mengli");
+    }
+
+    private void assertBotAvailable() {
+        if (!botNotificationsAvailable()) {
+            throw new Web.HttpError(409, "mengli_disabled", "机器人通知依赖「梦璃」插件，请先在「插件管理」中启用梦璃插件");
+        }
+    }
+
+    public List<Map<String, Object>> botViews() {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map<String, Object> row : db.query("SELECT * FROM notification_bots ORDER BY created_at ASC, id ASC")) {
+            items.add(botView(row));
+        }
+        return items;
+    }
+
+    private Map<String, Object> botView(Map<String, Object> row) {
+        String id = Authz.str(row.get("id"));
+        String type = Authz.str(row.get("type"));
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", id);
+        item.put("name", Authz.str(row.get("name")));
+        item.put("type", type);
+        item.put("typeLabel", botTypeLabel(type));
+        item.put("enabled", Authz.bool(row.get("enabled")));
+        item.put("events", storedEvents(row.get("events"), List.of(WILDCARD)));
+        item.put("remark", Authz.str(row.get("remark")));
+        item.put("createdAt", Authz.str(row.get("created_at")));
+        item.put("updatedAt", Authz.str(row.get("updated_at")));
+        if (isQqBot(type)) {
+            String appId = Authz.str(row.get("app_id"));
+            String targetType = Authz.str(row.get("target_type"));
+            String targetId = Authz.str(row.get("target_id"));
+            boolean sandbox = Authz.bool(row.get("sandbox"));
+            item.put("webhookUrl", "");
+            item.put("webhookUrlMasked", maskQqTarget(appId, targetType, targetId, sandbox));
+            item.put("secretConfigured", false);
+            item.put("appId", appId);
+            item.put("appSecretConfigured", !Authz.str(row.get("app_secret")).isEmpty());
+            item.put("targetType", targetType);
+            item.put("targetId", targetId);
+            item.put("sandbox", sandbox);
+        } else {
+            String url = Authz.str(row.get("webhook_url"));
+            item.put("webhookUrl", url);
+            item.put("webhookUrlMasked", maskUrl(url));
+            item.put("secretConfigured", !Authz.str(row.get("secret")).isEmpty());
+            item.put("appId", "");
+            item.put("appSecretConfigured", false);
+            item.put("targetType", "");
+            item.put("targetId", "");
+            item.put("sandbox", false);
+        }
+        Map<String, Object> last = db.one("""
+                SELECT status, error, created_at, duration_ms
+                FROM notification_logs WHERE channel_id = ? ORDER BY id DESC LIMIT 1
+                """, id);
+        if (last != null) {
+            item.put("lastStatus", Authz.str(last.get("status")));
+            item.put("lastError", last.get("error") == null ? null : Authz.str(last.get("error")));
+            item.put("lastSentAt", Authz.str(last.get("created_at")));
+            item.put("lastDurationMs", Authz.num(last.get("duration_ms")));
+        }
+        return item;
+    }
+
+    public synchronized Map<String, Object> createBot(Map<String, Object> body) {
+        assertBotAvailable();
+        int count = count("SELECT COUNT(*) AS count FROM notification_bots");
+        if (count >= MAX_BOTS) throw Web.conflict("机器人通知渠道数量已达上限（" + MAX_BOTS + "）");
+        BotDraft draft = resolveBotDraft(body, null);
+        String now = Security.isoNow();
+        String id = Security.nextId(config.snowflakeDataCenter, config.snowflakeMachine);
+        db.update("""
+                INSERT INTO notification_bots
+                (id, name, type, enabled, webhook_url, secret, app_id, app_secret, target_type, target_id, sandbox,
+                 events, remark, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, id, draft.name(), draft.type(), draft.enabled() ? 1 : 0, draft.webhookUrl(), draft.secret(),
+                draft.appId(), draft.appSecret(), draft.targetType(), draft.targetId(), draft.sandbox() ? 1 : 0,
+                Json.stringify(draft.events()), draft.remark(), now, now);
+        return botView(botRow(id));
+    }
+
+    public synchronized Map<String, Object> updateBot(String id, Map<String, Object> body) {
+        assertBotAvailable();
+        Map<String, Object> existing = botRow(id);
+        if (existing == null) throw Web.notFound("机器人渠道不存在");
+        BotDraft draft = resolveBotDraft(body, existing);
+        db.update("""
+                UPDATE notification_bots
+                SET name = ?, type = ?, enabled = ?, webhook_url = ?, secret = ?, app_id = ?, app_secret = ?,
+                    target_type = ?, target_id = ?, sandbox = ?, events = ?, remark = ?, updated_at = ?
+                WHERE id = ?
+                """, draft.name(), draft.type(), draft.enabled() ? 1 : 0, draft.webhookUrl(), draft.secret(),
+                draft.appId(), draft.appSecret(), draft.targetType(), draft.targetId(), draft.sandbox() ? 1 : 0,
+                Json.stringify(draft.events()), draft.remark(), Security.isoNow(), id);
+        return botView(botRow(id));
+    }
+
+    public synchronized void deleteBot(String id) {
+        assertBotAvailable();
+        int changed = db.update("DELETE FROM notification_bots WHERE id = ?", id);
+        if (changed == 0) throw Web.notFound("机器人渠道不存在");
+    }
+
+    /** 读取「梦璃」插件最近的群聊 / 私聊会话，供 QQ 机器人通知选择推送目标。 */
+    public Map<String, Object> botTargets() {
+        assertBotAvailable();
+        Map<String, Object> row = db.one(
+                "SELECT value FROM plugin_data WHERE plugin_id = 'mengli' AND key = 'logs'");
+        Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
+        if (row != null) {
+            try {
+                List<Object> logs = Json.MAPPER.readValue(Authz.str(row.get("value")),
+                        new TypeReference<List<Object>>() {
+                        });
+                for (Object item : logs) {
+                    if (!(item instanceof Map<?, ?> raw)) continue;
+                    Map<String, Object> event = mapOf(raw);
+                    String name = Authz.str(event.get("event"));
+                    if (!name.isEmpty() && !"inbound".equals(name)) continue;
+                    String kind = Authz.str(event.get("kind"));
+                    if (!"group".equals(kind) && !"c2c".equals(kind)) continue;
+                    String peerId = Authz.str(event.get("peerId")).trim();
+                    if (peerId.length() < 2 || peerId.length() > 200) continue;
+                    String key = kind + ":" + peerId;
+                    long ts = 0L;
+                    Object rawTs = event.get("ts");
+                    if (rawTs instanceof Number number) {
+                        ts = number.longValue();
+                    } else {
+                        try {
+                            ts = Long.parseLong(Authz.str(rawTs));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    Map<String, Object> entry = byKey.get(key);
+                    if (entry == null) {
+                        String kindLabel = "group".equals(kind) ? "群聊" : "私聊";
+                        String masked = maskQqTarget("", kind, peerId, false);
+                        String tail = masked.startsWith("QQ " + kindLabel + " · ")
+                                ? masked.substring(("QQ " + kindLabel + " · ").length()) : masked;
+                        entry = new LinkedHashMap<>();
+                        entry.put("targetType", kind);
+                        entry.put("targetId", peerId);
+                        entry.put("label", kindLabel + " · " + tail);
+                        entry.put("count", 0);
+                        entry.put("lastTs", 0L);
+                        byKey.put(key, entry);
+                    }
+                    entry.put("count", Authz.num(entry.get("count")) + 1);
+                    if (ts > ((Number) entry.get("lastTs")).longValue()) entry.put("lastTs", ts);
+                }
+            } catch (Exception e) {
+                Log.warn("读取梦璃最近会话失败：" + e.getMessage());
+            }
+        }
+        List<Map<String, Object>> items = new ArrayList<>(byKey.values());
+        for (Map<String, Object> entry : items) {
+            long ts = ((Number) entry.remove("lastTs")).longValue();
+            entry.put("lastAt", ts > 0 ? Instant.ofEpochMilli(ts).toString() : "");
+        }
+        items.sort((a, b) -> {
+            long ta = parseInstant(a.get("lastAt"));
+            long tb = parseInstant(b.get("lastAt"));
+            if (ta != tb) return Long.compare(tb, ta);
+            return Integer.compare(Authz.num(b.get("count")), Authz.num(a.get("count")));
+        });
+        if (items.size() > 50) items = new ArrayList<>(items.subList(0, 50));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("items", items);
+        result.put("total", items.size());
+        return result;
+    }
+
+    private static long parseInstant(Object value) {
+        try {
+            String text = Authz.str(value).trim();
+            return text.isEmpty() ? 0L : Instant.parse(text).toEpochMilli();
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /**
+     * 测试发送。id 为空时使用请求体中的临时配置；id 非空时未提交的字段沿用已保存配置，
+     * 因此编辑弹窗可以在保存前直接验证当前表单。
+     */
+    public Map<String, Object> testBot(String id, Map<String, Object> body) {
+        assertBotAvailable();
+        Map<String, Object> existing = null;
+        if (id != null && !id.isBlank()) {
+            existing = botRow(id);
+            if (existing == null) throw Web.notFound("机器人渠道不存在");
+        }
+        BotDraft draft = resolveBotDraft(body, existing);
+        BotChannel channel = new BotChannel(existing == null ? null : id, draft.name(), draft.type(),
+                draft.webhookUrl(), draft.secret(), draft.appId(), draft.appSecret(), draft.targetType(),
+                draft.targetId(), draft.sandbox());
+        String site = siteName();
+        Message message = testMessage("这是一条来自「" + site + "」通知管理的测试消息，收到即表示「" + draft.name()
+                + "」机器人通道配置可用。");
+        DeliveryResult result = deliverBot(channel, message);
+        log(channel.id, draft.name(), draft.type(), EVENT_TEST, message.title, message.content,
+                botTargetLabel(channel), result.ok(), result.error(), result.durationMs());
+        if (!result.ok()) {
+            throw new Web.HttpError(502, "notification_test_failed", "测试消息发送失败：" + result.error());
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("ok", true);
+        response.put("message", "测试消息已发送至「" + draft.name() + "」");
+        response.put("durationMs", result.durationMs());
+        return response;
+    }
+
+    private BotDraft resolveBotDraft(Map<String, Object> body, Map<String, Object> existing) {
+        boolean has = existing != null;
+        String name = body.containsKey("name") ? cleanBotName(body.get("name"))
+                : (has ? Authz.str(existing.get("name")) : "");
+        if (name.isBlank()) throw Web.badRequest("渠道名称不能为空");
+        String type;
+        if (body.containsKey("type") && !Authz.str(body.get("type")).trim().isEmpty()) {
+            type = validateBotType(body.get("type"));
+        } else if (has && !Authz.str(existing.get("type")).isBlank()) {
+            type = validateBotType(existing.get("type"));
+        } else {
+            type = validateBotType(body.get("type"));
+        }
+        boolean enabled = body.containsKey("enabled") ? Authz.bool(body.get("enabled"))
+                : (!has || Authz.bool(existing.get("enabled")));
+        List<String> fallbackEvents = has
+                ? storedEvents(existing.get("events"), parseEvents(DEFAULT_BOT_EVENTS))
+                : parseEvents(DEFAULT_BOT_EVENTS);
+        List<String> events = body.containsKey("events")
+                ? normalizeEvents(body.get("events"), fallbackEvents) : fallbackEvents;
+        String remark = body.containsKey("remark") ? cleanRemark(body.get("remark"))
+                : (has ? Authz.str(existing.get("remark")) : "");
+        boolean clearSecret = Authz.bool(body.get("clearSecret"));
+        String webhookUrl = "";
+        String secret = "";
+        String appId = "";
+        String appSecret = "";
+        String targetType = "";
+        String targetId = "";
+        boolean sandbox = false;
+        if (isQqBot(type)) {
+            appId = body.containsKey("appId") ? cleanAppId(body.get("appId"))
+                    : (has ? Authz.str(existing.get("app_id")) : "");
+            if (appId.isEmpty()) throw Web.badRequest("请填写 QQ 机器人 AppID");
+            appSecret = has ? Authz.str(existing.get("app_secret")) : "";
+            if (clearSecret) appSecret = "";
+            String nextSecret = Authz.str(body.get("appSecret"));
+            if (body.containsKey("appSecret") && !nextSecret.trim().isEmpty()) {
+                appSecret = cleanSecret(nextSecret);
+            }
+            if (appSecret.isEmpty()) throw Web.badRequest("请填写 QQ 机器人 AppSecret");
+            targetType = body.containsKey("targetType") ? cleanQqTargetType(body.get("targetType"))
+                    : (has ? Authz.str(existing.get("target_type")) : "");
+            if (targetType.isEmpty()) throw Web.badRequest("请选择 QQ 机器人推送目标类型");
+            targetId = body.containsKey("targetId") ? cleanQqTargetId(body.get("targetId"))
+                    : (has ? Authz.str(existing.get("target_id")) : "");
+            if (targetId.isEmpty()) throw Web.badRequest("请填写 QQ 机器人目标 OpenID");
+            sandbox = body.containsKey("sandbox") ? Authz.bool(body.get("sandbox"))
+                    : (has && Authz.bool(existing.get("sandbox")));
+        } else {
+            String urlInput = body.containsKey("webhookUrl") ? Authz.str(body.get("webhookUrl"))
+                    : (has ? Authz.str(existing.get("webhook_url")) : "");
+            webhookUrl = validateWebhookUrl(urlInput);
+            secret = has ? Authz.str(existing.get("secret")) : "";
+            if (clearSecret) secret = "";
+            String nextSecret = Authz.str(body.get("secret"));
+            if (body.containsKey("secret") && !nextSecret.trim().isEmpty()) {
+                secret = cleanSecret(nextSecret);
+            }
+        }
+        return new BotDraft(name, type, enabled, webhookUrl, secret, appId, appSecret, targetType, targetId, sandbox,
+                events, remark);
+    }
+
+    // ------------------------------------------------------------------ 发送记录
+
+    public Map<String, Object> logs(Map<String, String> query) {
+        int page = Math.max(1, Users.parseInt(query.get("page"), 1));
+        int perPage = Math.max(1, Math.min(100, Users.parseInt(
+                query.containsKey("perPage") ? query.get("perPage") : query.get("size"), 20)));
+        List<String> conditions = new ArrayList<>();
+        List<Object> params = new ArrayList<>();
+        String kind = query.getOrDefault("kind", "").trim().toLowerCase(Locale.ROOT);
+        if ("email".equals(kind)) {
+            conditions.add("channel_type = 'email'");
+        } else if ("bot".equals(kind)) {
+            conditions.add("channel_type <> 'email'");
+        }
+        String status = query.getOrDefault("status", "").trim().toUpperCase(Locale.ROOT);
+        if ("SUCCESS".equals(status) || "FAILED".equals(status)) {
+            conditions.add("status = ?");
+            params.add(status);
+        }
+        String keyword = query.getOrDefault("q", query.getOrDefault("keyword", "")).trim();
+        if (!keyword.isEmpty()) {
+            String pattern = Security.likePattern(keyword);
+            conditions.add("(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR channel_name LIKE ? ESCAPE '\\' "
+                    + "OR event LIKE ? ESCAPE '\\' OR target LIKE ? ESCAPE '\\')");
+            for (int i = 0; i < 5; i++) params.add(pattern);
+        }
+        String where = conditions.isEmpty() ? "" : "WHERE " + String.join(" AND ", conditions);
+        int total = count("SELECT COUNT(*) AS count FROM notification_logs " + where, params.toArray());
+        List<Object> pageParams = new ArrayList<>(params);
+        pageParams.add(perPage);
+        pageParams.add((page - 1) * perPage);
+        List<Map<String, Object>> rows = db.query("""
+                SELECT * FROM notification_logs
+                %s
+                ORDER BY id DESC
+                LIMIT ? OFFSET ?
+                """.formatted(where), pageParams.toArray());
+        List<Map<String, Object>> items = rows.stream().map(Notifications::logView).toList();
+        return Page.of(items, total, page, perPage);
+    }
+
+    public synchronized int clearLogs() {
+        return db.update("DELETE FROM notification_logs");
+    }
+
+    private static Map<String, Object> logView(Map<String, Object> row) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", Authz.num(row.get("id")));
+        String channelId = row.get("channel_id") == null ? null : Authz.str(row.get("channel_id"));
+        String channelType = Authz.str(row.get("channel_type"));
+        String status = Authz.str(row.get("status"));
+        item.put("channelId", channelId);
+        item.put("channelName", Authz.str(row.get("channel_name")));
+        item.put("channelType", channelType);
+        item.put("channelTypeLabel", CHANNEL_EMAIL.equals(channelType) ? "邮件通知" : botTypeLabel(channelType));
+        item.put("event", Authz.str(row.get("event")));
+        item.put("eventLabel", eventLabel(Authz.str(row.get("event"))));
+        item.put("title", Authz.str(row.get("title")));
+        item.put("content", Authz.str(row.get("content")));
+        item.put("target", Authz.str(row.get("target")));
+        item.put("status", status);
+        item.put("success", "SUCCESS".equals(status));
+        item.put("error", row.get("error") == null ? null : Authz.str(row.get("error")));
+        item.put("durationMs", Authz.num(row.get("duration_ms")));
+        item.put("createdAt", Authz.str(row.get("created_at")));
+        return item;
+    }
+
+    // ------------------------------------------------------------------ 事件分发
+
+    /**
+     * 将平台事件投递给订阅了该事件的邮件通道和机器人渠道。该方法只入队，不阻塞调用方。
+     */
+    public void emit(String event, Map<String, Object> payload) {
+        if (event == null || event.isBlank()) return;
+        String key = event.trim();
+        try {
+            Message message = describe(key, payload == null ? Map.of() : payload);
+            if (emailSubscribed(key)) {
+                List<String> recipients = effectiveRecipients();
+                if (!recipients.isEmpty() && emailChannelEnabled() && mail.ready()) {
+                    submit(() -> deliverEmail(message, recipients));
+                }
+            }
+            if (botNotificationsAvailable()) {
+            for (Map<String, Object> row : db.query(
+                    "SELECT * FROM notification_bots WHERE enabled = 1 ORDER BY created_at ASC, id ASC")) {
+                List<String> events = storedEvents(row.get("events"), List.of());
+                if (!subscribed(events, key)) continue;
+                BotChannel channel = new BotChannel(
+                        Authz.str(row.get("id")),
+                        Authz.str(row.get("name")),
+                        Authz.str(row.get("type")),
+                        Authz.str(row.get("webhook_url")),
+                        Authz.str(row.get("secret")),
+                        Authz.str(row.get("app_id")),
+                        Authz.str(row.get("app_secret")),
+                        Authz.str(row.get("target_type")),
+                        Authz.str(row.get("target_id")),
+                        Authz.bool(row.get("sandbox")));
+                submit(() -> deliverBotAndLog(channel, message));
+            }
+            }
+        } catch (Exception e) {
+            Log.error("通知事件分发失败（" + key + "）：" + e.getMessage());
+        }
+    }
+
+    private void submit(Runnable task) {
+        try {
+            executor.execute(() -> {
+                try {
+                    task.run();
+                } catch (Exception e) {
+                    Log.error("通知发送任务失败：" + e.getMessage());
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            Log.warn("通知发送队列已满，已丢弃一条通知");
+        }
+    }
+
+    private int emailLimit(String key, int fallback) {
+        String value = setting(key, null);
+        if (value == null || value.isBlank()) return fallback;
+        try {
+            return Math.max(1, Math.min(1000, Integer.parseInt(value.trim())));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private int quotaUsed(String day, String scope, String subject) {
+        Map<String, Object> row = db.one(
+                "SELECT used FROM notification_quotas WHERE day = ? AND scope = ? AND subject = ?",
+                day, scope, subject);
+        return row == null ? 0 : Authz.num(row.get("used"));
+    }
+
+    private synchronized boolean consumeEmailQuota(String recipient, int receiveLimit, int sendLimit) {
+        String day = LocalDate.now().toString();
+        String key = recipient == null ? "" : recipient.trim().toLowerCase(Locale.ROOT);
+        if (key.isEmpty()) return false;
+        if (quotaUsed(day, "email_receive", key) >= receiveLimit) return false;
+        if (quotaUsed(day, "email_send", "*") >= sendLimit) return false;
+        db.update("""
+                INSERT INTO notification_quotas (day, scope, subject, used) VALUES (?, 'email_receive', ?, 1)
+                ON CONFLICT(day, scope, subject) DO UPDATE SET used = used + 1
+                """, day, key);
+        db.update("""
+                INSERT INTO notification_quotas (day, scope, subject, used) VALUES (?, 'email_send', '*', 1)
+                ON CONFLICT(day, scope, subject) DO UPDATE SET used = used + 1
+                """, day);
+        try {
+            db.update("DELETE FROM notification_quotas WHERE day < ?",
+                    LocalDate.now().minusDays(7).toString());
+        } catch (Exception ignored) {
+        }
+        return true;
+    }
+
+    private void deliverEmail(Message message, List<String> recipients) {
+        String titleTemplate = setting(KEY_TITLE_TEMPLATE, DEFAULT_TITLE_TEMPLATE);
+        String bodyTemplate = setting(KEY_BODY_TEMPLATE, DEFAULT_BODY_TEMPLATE);
+        int receiveLimit = emailLimit(KEY_EMAIL_RECEIVE_LIMIT, DEFAULT_EMAIL_RECEIVE_LIMIT);
+        int sendLimit = emailLimit(KEY_EMAIL_SEND_LIMIT, DEFAULT_EMAIL_SEND_LIMIT);
+        for (String recipient : recipients) {
+            if (!consumeEmailQuota(recipient, receiveLimit, sendLimit)) {
+                Log.warn("通知邮件已达单日发送或接收上限，已跳过：" + maskEmail(recipient));
+                continue;
+            }
+            long start = System.nanoTime();
+            try {
+                String subject = renderTitle(titleTemplate, message, recipient);
+                String html = renderEmailHtml(bodyTemplate, message, recipient);
+                mail.send(recipient, subject, html);
+                log(CHANNEL_EMAIL, "邮件通知", CHANNEL_EMAIL, message.event, message.title, message.content,
+                        maskEmail(recipient), true, null, elapsedMs(start));
+            } catch (Exception e) {
+                String error = errorText(e);
+                Log.warn("通知邮件发送失败（" + maskEmail(recipient) + "）：" + error);
+                log(CHANNEL_EMAIL, "邮件通知", CHANNEL_EMAIL, message.event, message.title, message.content,
+                        maskEmail(recipient), false, error, elapsedMs(start));
+            }
+        }
+    }
+
+    private void deliverBotAndLog(BotChannel channel, Message message) {
+        DeliveryResult result = deliverBot(channel, message);
+        log(channel.id, channel.name, channel.type, message.event, message.title, message.content,
+                botTargetLabel(channel), result.ok(), result.error(), result.durationMs());
+        if (!result.ok()) {
+            Log.warn("机器人通知发送失败（" + channel.name + "）：" + result.error());
+        }
+    }
+
+    // ------------------------------------------------------------------ 机器人协议
+
+    private DeliveryResult deliverBot(BotChannel channel, Message message) {
+        if (isQqBot(channel.type)) return deliverQqBot(channel, message);
+        long start = System.nanoTime();
+        try {
+            String titleTemplate = setting(KEY_TITLE_TEMPLATE, DEFAULT_TITLE_TEMPLATE);
+            String bodyTemplate = setting(KEY_BODY_TEMPLATE, DEFAULT_BODY_TEMPLATE);
+            String title = renderTitle(titleTemplate, message, "");
+            String body = renderTemplate(bodyTemplate, message, null);
+            String url = channel.webhookUrl;
+            String payload;
+            switch (channel.type) {
+                case "dingtalk" -> {
+                    if (!channel.secret.isBlank()) {
+                        String timestamp = String.valueOf(System.currentTimeMillis());
+                        String sign = dingTalkSign(timestamp, channel.secret);
+                        url = appendQuery(url, "timestamp=" + timestamp + "&sign="
+                                + URLEncoder.encode(sign, StandardCharsets.UTF_8));
+                    }
+                    String markdown = "### " + title + "\n\n" + truncate(body, 3500);
+                    Map<String, Object> markdownBody = new LinkedHashMap<>();
+                    markdownBody.put("title", title);
+                    markdownBody.put("text", markdown);
+                    Map<String, Object> root = new LinkedHashMap<>();
+                    root.put("msgtype", "markdown");
+                    root.put("markdown", markdownBody);
+                    payload = Json.stringify(root);
+                }
+                case "feishu" -> {
+                    Map<String, Object> root = new LinkedHashMap<>();
+                    if (!channel.secret.isBlank()) {
+                        String timestamp = String.valueOf(Instant.now().getEpochSecond());
+                        root.put("timestamp", timestamp);
+                        root.put("sign", feishuSign(timestamp, channel.secret));
+                    }
+                    root.put("msg_type", "text");
+                    String text = title + "\n\n" + truncate(body, 3500);
+                    root.put("content", Map.of("text", text));
+                    payload = Json.stringify(root);
+                }
+                case "wecom" -> {
+                    String markdown = "**" + title + "**\n" + truncateBytes(body, 3800);
+                    Map<String, Object> root = new LinkedHashMap<>();
+                    root.put("msgtype", "markdown");
+                    root.put("markdown", Map.of("content", markdown));
+                    payload = Json.stringify(root);
+                }
+                default -> {
+                    Map<String, Object> root = new LinkedHashMap<>();
+                    root.put("source", "swust-skin");
+                    root.put("event", message.event);
+                    root.put("eventLabel", eventLabel(message.event));
+                    root.put("title", title);
+                    root.put("content", body);
+                    root.put("text", title + "\n\n" + body);
+                    root.put("url", message.url);
+                    root.put("siteName", siteName());
+                    root.put("timestamp", Instant.now().toString());
+                    root.put("data", message.data);
+                    payload = Json.stringify(root);
+                }
+            }
+            URI uri;
+            try {
+                uri = URI.create(url);
+            } catch (Exception e) {
+                return DeliveryResult.fail("Webhook 地址格式不正确", elapsedMs(start));
+            }
+            HttpRequest request = HttpRequest.newBuilder(uri)
+                    .timeout(HTTP_REQUEST_TIMEOUT)
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .header("User-Agent", "SWUST-Skin-Notify/1.0")
+                    .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            int status = response.statusCode();
+            String responseBody = response.body() == null ? "" : response.body();
+            long duration = elapsedMs(start);
+            if (status < 200 || status >= 300) {
+                String detail = responseBody.isBlank() ? ""
+                        : "：" + truncate(responseBody.replaceAll("\\s+", " ").trim(), 180);
+                return DeliveryResult.fail("HTTP " + status + detail, duration);
+            }
+            String businessError = businessError(channel.type, responseBody);
+            if (businessError != null) return DeliveryResult.fail(businessError, duration);
+            return DeliveryResult.ok(duration);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return DeliveryResult.fail("发送被中断", elapsedMs(start));
+        } catch (Exception e) {
+            return DeliveryResult.fail(errorText(e), elapsedMs(start));
+        }
+    }
+
+    // ------------------------------------------------------------------ QQ 官方机器人
+
+    private DeliveryResult deliverQqBot(BotChannel channel, Message message) {
+        long start = System.nanoTime();
+        try {
+            String title = renderTitle(setting(KEY_TITLE_TEMPLATE, DEFAULT_TITLE_TEMPLATE), message, "");
+            String body = renderTemplate(setting(KEY_BODY_TEMPLATE, DEFAULT_BODY_TEMPLATE), message, null).trim();
+            String text = (title + "\n\n" + body).trim();
+            List<String> chunks = splitQqMessage(text, 1400);
+            String apiBase = channel.sandbox ? config.qqBotSandboxApiBase : config.qqBotApiBase;
+            String segment = "c2c".equals(channel.targetType) ? "users" : "groups";
+            String encodedTarget = URLEncoder.encode(channel.targetId, StandardCharsets.UTF_8).replace("+", "%20");
+            String url = apiBase + "/v2/" + segment + "/" + encodedTarget + "/messages";
+            for (String chunk : chunks) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("msg_type", 0);
+                payload.put("content", chunk);
+                payload.put("msg_seq", qqSequence.incrementAndGet());
+                qqApiPost(channel, url, payload);
+            }
+            return DeliveryResult.ok(elapsedMs(start));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return DeliveryResult.fail("发送被中断", elapsedMs(start));
+        } catch (Exception e) {
+            return DeliveryResult.fail(errorText(e), elapsedMs(start));
+        }
+    }
+
+    private String qqAccessToken(BotChannel channel, boolean force) throws Exception {
+        String cacheKey = channel.appId + "|" + channel.appSecret;
+        if (!force) {
+            QqToken cached = qqTokens.get(cacheKey);
+            if (cached != null && System.currentTimeMillis() < cached.expiresAt()) return cached.value();
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("appId", channel.appId);
+        payload.put("clientSecret", channel.appSecret);
+        HttpRequest request = HttpRequest.newBuilder(URI.create(config.qqBotTokenUrl))
+                .timeout(HTTP_REQUEST_TIMEOUT)
+                .header("Content-Type", "application/json; charset=utf-8")
+                .header("User-Agent", "SWUST-Skin-Notify/1.0")
+                .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(payload), StandardCharsets.UTF_8))
+                .build();
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        String text = response.body() == null ? "" : response.body();
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new IOException("QQ 机器人获取 token 失败：HTTP " + response.statusCode() + errorDetail(text));
+        }
+        Map<String, Object> data = parseJsonMap(text);
+        String token = Authz.str(data.get("access_token")).trim();
+        if (token.isEmpty()) throw new IOException("QQ 机器人 token 响应缺少 access_token");
+        int ttlSeconds;
+        try {
+            ttlSeconds = Integer.parseInt(Authz.str(data.get("expires_in")).trim());
+        } catch (NumberFormatException e) {
+            ttlSeconds = 7200;
+        }
+        long ttlMillis = Math.max(10L, Math.max(60, ttlSeconds) - 60L) * 1000L;
+        qqTokens.put(cacheKey, new QqToken(token, System.currentTimeMillis() + ttlMillis));
+        return token;
+    }
+
+    private void qqApiPost(BotChannel channel, String url, Object payload) throws Exception {
+        String body = Json.stringify(payload);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String token = qqAccessToken(channel, attempt > 0);
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(HTTP_REQUEST_TIMEOUT)
+                    .header("Authorization", "QQBot " + token)
+                    .header("X-Union-Appid", channel.appId)
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .header("User-Agent", "SWUST-Skin-Notify/1.0")
+                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            int status = response.statusCode();
+            if (status == 401 && attempt == 0) {
+                qqTokens.remove(channel.appId + "|" + channel.appSecret);
+                continue;
+            }
+            String text = response.body() == null ? "" : response.body();
+            if (status < 200 || status >= 300) {
+                throw new IOException("QQ 机器人接口 HTTP " + status + errorDetail(text));
+            }
+            return;
+        }
+        throw new IOException("QQ 机器人鉴权失败");
+    }
+
+    private static List<String> splitQqMessage(String text, int limit) {
+        String rest = text == null ? "" : text.trim();
+        List<String> chunks = new ArrayList<>();
+        while (rest.length() > limit && chunks.size() < 8) {
+            int cut = rest.lastIndexOf('\n', limit);
+            if (cut < limit / 2) cut = limit;
+            if (cut > 0 && Character.isHighSurrogate(rest.charAt(cut - 1))) cut--;
+            chunks.add(rest.substring(0, cut).trim());
+            rest = rest.substring(cut).trim();
+        }
+        if (rest.length() > limit) rest = rest.substring(0, limit - 1) + "…";
+        if (!rest.isEmpty()) chunks.add(rest);
+        return chunks.isEmpty() ? List.of("（空消息）") : chunks;
+    }
+
+    private static Map<String, Object> parseJsonMap(String text) {
+        if (text == null || text.isBlank()) return Map.of();
+        try {
+            Map<String, Object> map = Json.MAPPER.readValue(text, new TypeReference<Map<String, Object>>() {
+            });
+            return map == null ? Map.of() : map;
+        } catch (Exception e) {
+            return Map.of();
+        }
+    }
+
+    private static String errorDetail(String body) {
+        if (body == null || body.isBlank()) return "";
+        Map<String, Object> map = parseJsonMap(body);
+        String detail = Authz.str(map.get("message"));
+        if (detail.isBlank()) detail = Authz.str(map.get("msg"));
+        if (detail.isBlank()) detail = Authz.str(map.get("error"));
+        if (detail.isBlank()) detail = body.replaceAll("\\s+", " ").trim();
+        detail = truncate(detail, 180);
+        return detail.isBlank() ? "" : "：" + detail;
+    }
+
+    private static boolean isQqBot(String type) {
+        return "qqbot".equals(type);
+    }
+
+    static String botTargetLabel(BotChannel channel) {
+        if (isQqBot(channel.type)) {
+            return maskQqTarget(channel.appId, channel.targetType, channel.targetId, channel.sandbox);
+        }
+        return maskUrl(channel.webhookUrl);
+    }
+
+    static String maskQqTarget(String appId, String targetType, String targetId, boolean sandbox) {
+        String kind = "c2c".equals(targetType) ? "私聊" : "群聊";
+        String id = targetId == null ? "" : targetId.trim();
+        if (id.length() > 7) id = id.substring(0, 4) + "…" + id.substring(id.length() - 2);
+        String app = appId == null ? "" : appId.trim();
+        return "QQ " + kind + (sandbox ? "（沙箱）" : "") + " · " + (id.isEmpty() ? "未设置" : id)
+                + (app.isEmpty() ? "" : " · AppID " + app);
+    }
+
+    private static String businessError(String type, String body) {
+        if (body == null || body.isBlank()) return null;
+        Map<String, Object> map;
+        try {
+            map = Json.MAPPER.readValue(body, new TypeReference<Map<String, Object>>() {
+            });
+        } catch (Exception e) {
+            return null;
+        }
+        switch (type) {
+            case "dingtalk", "wecom" -> {
+                if (map.get("errcode") != null && Authz.num(map.get("errcode")) != 0) {
+                    String msg = Authz.str(map.get("errmsg"));
+                    return "机器人返回错误 " + Authz.str(map.get("errcode")) + (msg.isBlank() ? "" : "：" + msg);
+                }
+            }
+            case "feishu" -> {
+                Object code = map.containsKey("code") ? map.get("code") : map.get("StatusCode");
+                if (code != null && Authz.num(code) != 0) {
+                    String msg = Authz.str(map.containsKey("msg") ? map.get("msg") : map.get("StatusMessage"));
+                    return "机器人返回错误 " + Authz.str(code) + (msg.isBlank() ? "" : "：" + msg);
+                }
+            }
+            default -> {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static String dingTalkSign(String timestamp, String secret) throws Exception {
+        String stringToSign = timestamp + "\n" + secret;
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return Base64.getEncoder().encodeToString(mac.doFinal(stringToSign.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static String feishuSign(String timestamp, String secret) throws Exception {
+        String stringToSign = timestamp + "\n" + secret;
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(stringToSign.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return Base64.getEncoder().encodeToString(mac.doFinal(new byte[0]));
+    }
+
+    private static String appendQuery(String url, String query) {
+        return url + (url.contains("?") ? "&" : "?") + query;
+    }
+
+    // ------------------------------------------------------------------ 事件内容
+
+    private Message describe(String event, Map<String, Object> payload) {
+        Map<String, String> vars = new LinkedHashMap<>();
+        Map<String, Object> data = payload;
+        String url = config.baseUrl;
+        String title;
+        String content;
+        switch (event) {
+            case "user.registered" -> {
+                Map<String, Object> user = firstMap(payload.get("user"), payload);
+                String username = Authz.str(user.get("username")).trim();
+                String nickname = Authz.str(user.get("nickname")).trim();
+                String email = Authz.str(user.get("email")).trim();
+                String userId = Authz.str(user.get("id")).trim();
+                String display = displayName(nickname, username);
+                title = "新用户注册";
+                content = joinLines(
+                        displayWithHandle(display, username) + " 已完成注册。",
+                        email.isEmpty() ? null : "邮箱：" + email,
+                        userId.isEmpty() ? null : "用户 ID：" + userId);
+                putUserVars(vars, user);
+                vars.put("userId", userId);
+                url = config.baseUrl + "/#/admin/users";
+            }
+            case "user.password_reset" -> {
+                Map<String, Object> user = firstMap(payload.get("user"), payload);
+                String username = Authz.str(user.get("username")).trim();
+                String nickname = Authz.str(user.get("nickname")).trim();
+                String email = Authz.str(user.get("email")).trim();
+                String display = displayName(nickname, username);
+                title = "密码重置提醒";
+                content = joinLines(
+                        displayWithHandle(display, username) + " 刚刚通过邮箱验证重置了账号密码。",
+                        email.isEmpty() ? null : "邮箱：" + email,
+                        "如非本人操作，请及时检查账号安全。");
+                putUserVars(vars, user);
+                url = config.baseUrl + "/#/admin/users";
+            }
+            case "user.email.changed" -> {
+                Map<String, Object> user = firstMap(payload.get("user"), payload);
+                String username = Authz.str(user.get("username")).trim();
+                String nickname = Authz.str(user.get("nickname")).trim();
+                String display = displayName(nickname, username);
+                String oldEmail = Authz.str(user.get("oldEmail")).trim();
+                String newEmail = Authz.str(user.get("newEmail")).trim();
+                if (newEmail.isEmpty()) newEmail = Authz.str(user.get("email")).trim();
+                title = "邮箱变更提醒";
+                content = joinLines(
+                        displayWithHandle(display, username) + " 更换了账号邮箱。",
+                        oldEmail.isEmpty() ? null : "原邮箱：" + oldEmail,
+                        newEmail.isEmpty() ? null : "新邮箱：" + newEmail);
+                putUserVars(vars, user);
+                vars.put("email", newEmail);
+                url = config.baseUrl + "/#/admin/users";
+            }
+            case "texture.uploaded" -> {
+                Map<String, Object> texture = firstMap(payload.get("texture"), Map.of());
+                Map<String, Object> user = firstMap(payload.get("user"), firstMap(texture.get("uploader"), Map.of()));
+                String username = Authz.str(user.get("username")).trim();
+                String nickname = Authz.str(user.get("nickname")).trim();
+                String display = displayName(nickname, username);
+                String name = Authz.str(texture.get("name")).trim();
+                String type = Authz.str(texture.get("type")).trim();
+                String typeLabel = "cape".equals(type) ? "披风" : "皮肤";
+                boolean isPublic = Authz.bool(texture.get("isPublic"));
+                title = "新材质上传";
+                content = joinLines(
+                        displayWithHandle(display, username) + " 上传了新的" + typeLabel + "「"
+                                + (name.isEmpty() ? "未命名" : name) + "」。",
+                        "可见性：" + (isPublic ? "公开" : "私有"));
+                putUserVars(vars, user);
+                vars.put("textureName", name);
+                vars.put("textureType", typeLabel);
+                vars.put("textureVisibility", isPublic ? "公开" : "私有");
+                url = config.baseUrl + "/#/admin/textures";
+            }
+            case "player.created" -> {
+                Map<String, Object> player = firstMap(payload.get("player"), Map.of());
+                Map<String, Object> user = firstMap(payload.get("user"), firstMap(player.get("owner"), Map.of()));
+                String username = Authz.str(user.get("username")).trim();
+                String nickname = Authz.str(user.get("nickname")).trim();
+                String display = displayName(nickname, username);
+                String playerName = Authz.str(player.get("name")).trim();
+                title = "新角色创建";
+                content = displayWithHandle(display, username) + " 创建了新的游戏角色「"
+                        + (playerName.isEmpty() ? "未命名" : playerName) + "」。";
+                putUserVars(vars, user);
+                vars.put("playerName", playerName);
+                url = config.baseUrl + "/#/admin/players";
+            }
+            case EVENT_TEST -> {
+                title = "测试通知";
+                content = "这是一条来自「" + siteName() + "」通知管理的测试消息。";
+            }
+            default -> {
+                title = eventLabel(event);
+                content = "事件 " + event + " 触发了通知。\n" + truncate(Json.stringify(payload), 1200);
+                for (String key : List.of("username", "nickname", "email", "textureName", "textureType", "playerName")) {
+                    String value = Authz.str(payload.get(key)).trim();
+                    if (!value.isEmpty()) vars.put(key, value);
+                }
+            }
+        }
+        return new Message(event, title, content, url, data, vars);
+    }
+
+    private Message testMessage(String content) {
+        return new Message(EVENT_TEST, "测试通知", content, config.baseUrl, Map.of(), new LinkedHashMap<>());
+    }
+
+    private static void putUserVars(Map<String, String> vars, Map<String, Object> user) {
+        vars.put("username", Authz.str(user.get("username")).trim());
+        vars.put("nickname", Authz.str(user.get("nickname")).trim());
+        vars.put("email", Authz.str(user.get("email")).trim());
+    }
+
+    private static String displayName(String nickname, String username) {
+        if (!nickname.isBlank()) return nickname;
+        return username.isBlank() ? "用户" : username;
+    }
+
+    private static String displayWithHandle(String display, String username) {
+        return username.isBlank() ? display : display + "（@" + username + "）";
+    }
+
+    private static String joinLines(String... lines) {
+        StringJoiner joiner = new StringJoiner("\n");
+        for (String line : lines) {
+            if (line != null && !line.isBlank()) joiner.add(line);
+        }
+        return joiner.toString();
+    }
+
+    private static Map<String, Object> firstMap(Object first, Object fallback) {
+        Map<String, Object> a = mapOf(first);
+        if (!a.isEmpty()) return a;
+        return mapOf(fallback);
+    }
+
+    private static Map<String, Object> mapOf(Object value) {
+        if (!(value instanceof Map<?, ?> map)) return Map.of();
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            result.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        return result;
+    }
+
+    // ------------------------------------------------------------------ 模板渲染
+
+    private String renderTitle(String template, Message message, String recipient) {
+        String title = renderTemplate(template, message, recipient)
+                .replace("\r", " ").replace("\n", " ").replaceAll("\\s+", " ").trim();
+        if (title.isEmpty()) title = message.title == null || message.title.isBlank() ? "通知" : message.title;
+        return truncate(title, 240);
+    }
+
+    private String renderBody(String template, Message message, String recipient) {
+        return renderTemplate(template, message, recipient).trim();
+    }
+
+    private String renderEmailHtml(String template, Message message, String recipient) {
+        String text = renderBody(template, message, recipient);
+        String html = escapeHtml(text).replace("\r\n", "\n").replace("\n", "<br>");
+        String site = escapeHtml(siteName());
+        return """
+                <!doctype html>
+                <html lang="zh-CN">
+                <body style="margin:0;padding:24px;background:#f3f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;color:#1d2b3a">
+                  <div style="max-width:600px;margin:0 auto;padding:28px 30px;background:#ffffff;border:1px solid #dbe6f0;border-radius:14px">
+                    <p style="margin:0 0 14px;font-size:12px;letter-spacing:2px;color:#5b7892">%s · 通知</p>
+                    <div style="font-size:14px;line-height:1.8;color:#1f2d3d">%s</div>
+                    <p style="margin:22px 0 0;padding-top:14px;border-top:1px solid #e6eef5;color:#7a8794;font-size:12px">此邮件由 %s 通知管理自动发送，请勿直接回复。</p>
+                  </div>
+                </body>
+                </html>
+                """.formatted(site, html, site);
+    }
+
+    private String renderTemplate(String template, Message message, String recipient) {
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put("siteName", siteName());
+        values.put("title", message.title == null ? "" : message.title);
+        values.put("content", message.content == null ? "" : message.content);
+        values.put("event", message.event == null ? "" : message.event);
+        values.put("eventLabel", eventLabel(message.event));
+        values.put("time", DISPLAY_TIME.format(Instant.now()));
+        values.put("url", message.url == null ? "" : message.url);
+        values.put("recipient", recipient == null ? "" : recipient);
+        values.put("username", "");
+        values.put("nickname", "");
+        values.put("email", "");
+        values.put("userId", "");
+        values.put("textureName", "");
+        values.put("textureType", "");
+        values.put("textureVisibility", "");
+        values.put("playerName", "");
+        values.put("ownerName", "");
+        values.putAll(message.vars);
+        String result = template == null ? "" : template;
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            result = result.replace("{" + entry.getKey() + "}", entry.getValue() == null ? "" : entry.getValue());
+        }
+        return result;
+    }
+
+    // ------------------------------------------------------------------ 配置读取与校验
+
+    private String setting(String key, String fallback) {
+        Map<String, Object> row = db.one("SELECT value FROM settings WHERE key = ?", key);
+        return row == null ? fallback : Authz.str(row.get("value"));
+    }
+
+    private boolean emailChannelEnabled() {
+        String value = setting(KEY_EMAIL_ENABLED, null);
+        return value == null || Authz.bool(value);
+    }
+
+    private boolean emailSubscribed(String event) {
+        return subscribed(storedEvents(setting(KEY_EMAIL_EVENTS, DEFAULT_EMAIL_EVENTS),
+                parseEvents(DEFAULT_EMAIL_EVENTS)), event);
+    }
+
+    private static boolean subscribed(List<String> events, String event) {
+        for (String item : events) {
+            if (WILDCARD.equals(item) || item.equalsIgnoreCase(event)) return true;
+        }
+        return false;
+    }
+
+    private List<String> storedRecipients() {
+        List<String> emails = new ArrayList<>();
+        for (String item : parseStoredList(setting(KEY_EMAIL_RECIPIENTS, DEFAULT_RECIPIENTS))) {
+            String email = item.trim().toLowerCase(Locale.ROOT);
+            if (Security.validEmail(email) && !emails.contains(email)) emails.add(email);
+        }
+        return emails;
+    }
+
+    private List<String> effectiveRecipients() {
+        List<String> emails = storedRecipients();
+        if (emails.isEmpty() && Security.validEmail(config.adminEmail)) {
+            emails.add(config.adminEmail.toLowerCase(Locale.ROOT));
+        }
+        return emails.size() > MAX_RECIPIENTS ? emails.subList(0, MAX_RECIPIENTS) : emails;
+    }
+
+    private static List<String> normalizeRecipients(Object raw) {
+        List<String> input = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) input.add(Authz.str(item));
+        } else if (raw != null) {
+            for (String item : Authz.str(raw).split("[\\s,;，；]+")) input.add(item);
+        }
+        LinkedHashSet<String> emails = new LinkedHashSet<>();
+        for (String item : input) {
+            String email = item.trim().toLowerCase(Locale.ROOT);
+            if (email.isEmpty()) continue;
+            if (!Security.validEmail(email)) throw Web.badRequest("收件邮箱格式不正确：" + item.trim());
+            emails.add(email);
+            if (emails.size() > MAX_RECIPIENTS) throw Web.badRequest("收件邮箱最多填写 " + MAX_RECIPIENTS + " 个");
+        }
+        return new ArrayList<>(emails);
+    }
+
+    private static List<String> normalizeEvents(Object raw, List<String> fallback) {
+        if (raw == null) return new ArrayList<>(fallback);
+        List<String> input = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) input.add(Authz.str(item));
+        } else if (raw instanceof Boolean bool) {
+            if (bool) input.add(WILDCARD);
+        } else {
+            for (String item : Authz.str(raw).split("[,\\s]+")) input.add(item);
+        }
+        LinkedHashSet<String> events = new LinkedHashSet<>();
+        for (String item : input) {
+            String key = item.trim().toLowerCase(Locale.ROOT);
+            if (key.isEmpty()) continue;
+            if (WILDCARD.equals(key)) return List.of(WILDCARD);
+            if (key.length() > 80 || !key.matches("^[a-z][a-z0-9_-]*(\\.[a-z0-9_-]+)*$")) {
+                throw Web.badRequest("不支持的通知事件：" + item.trim());
+            }
+            events.add(key);
+            if (events.size() > 64) break;
+        }
+        return new ArrayList<>(events);
+    }
+
+    private static List<String> storedEvents(Object raw, List<String> fallback) {
+        try {
+            Object parsed = Authz.parseJson(raw, null);
+            if (parsed instanceof List<?>) return normalizeEvents(parsed, fallback);
+        } catch (RuntimeException ignored) {
+        }
+        return new ArrayList<>(fallback);
+    }
+
+    private static List<String> parseEvents(String json) {
+        return parseStoredList(json).stream()
+                .map(item -> item.trim().toLowerCase(Locale.ROOT))
+                .filter(item -> !item.isEmpty())
+                .toList();
+    }
+
+    private static List<String> parseStoredList(String json) {
+        try {
+            List<Object> parsed = Json.MAPPER.readValue(json == null ? "[]" : json, new TypeReference<List<Object>>() {
+            });
+            List<String> result = new ArrayList<>();
+            for (Object item : parsed) result.add(Authz.str(item));
+            return result;
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private static String normalizeTemplate(Object raw, int max, String label, String fallback) {
+        String text = raw == null ? "" : String.valueOf(raw).replace("\r\n", "\n").trim();
+        if (text.isEmpty()) return fallback;
+        if (text.length() > max) throw Web.badRequest(label + "不能超过 " + max + " 个字符");
+        return text;
+    }
+
+    private static String cleanLine(String value, int max, String label) {
+        String text = value == null ? "" : value.trim();
+        if (text.indexOf('\r') >= 0 || text.indexOf('\n') >= 0) throw Web.badRequest(label + "不能包含换行");
+        if (text.length() > max) throw Web.badRequest(label + "不能超过 " + max + " 个字符");
+        return text;
+    }
+
+    private static String cleanBotName(Object raw) {
+        String name = Security.sanitize(Authz.str(raw), 60);
+        if (name.isEmpty()) throw Web.badRequest("渠道名称不能为空");
+        return name;
+    }
+
+    private static String cleanRemark(Object raw) {
+        return Security.sanitize(Authz.str(raw), 200);
+    }
+
+    private static String cleanSecret(Object raw) {
+        String secret = Authz.str(raw).trim();
+        if (secret.length() > 500) throw Web.badRequest("签名密钥不能超过 500 个字符");
+        return secret;
+    }
+
+    private static String cleanAppId(Object raw) {
+        String value = Authz.str(raw).trim();
+        if (value.isEmpty()) throw Web.badRequest("请填写 QQ 机器人 AppID");
+        if (value.length() > 64 || !value.matches("^[A-Za-z0-9_-]{3,64}$")) {
+            throw Web.badRequest("QQ 机器人 AppID 格式不正确");
+        }
+        return value;
+    }
+
+    private static String cleanQqTargetType(Object raw) {
+        String value = Authz.str(raw).trim().toLowerCase(Locale.ROOT);
+        if (!"group".equals(value) && !"c2c".equals(value)) {
+            throw Web.badRequest("QQ 机器人推送目标类型不合法");
+        }
+        return value;
+    }
+
+    private static String cleanQqTargetId(Object raw) {
+        String value = Authz.str(raw).trim();
+        if (value.isEmpty()) throw Web.badRequest("请填写 QQ 机器人目标 OpenID");
+        if (value.length() < 2 || value.length() > 200 || value.matches(".*[\\s/?#].*")) {
+            throw Web.badRequest("QQ 机器人目标 OpenID 格式不正确");
+        }
+        return value;
+    }
+
+    private static String validateBotType(Object raw) {
+        String type = Authz.str(raw).trim().toLowerCase(Locale.ROOT);
+        if (!BOT_TYPES.containsKey(type)) throw Web.badRequest("不支持的机器人类型");
+        return type;
+    }
+
+    private static String validateWebhookUrl(String raw) {
+        String url = raw == null ? "" : raw.trim();
+        if (url.isEmpty()) throw Web.badRequest("Webhook 地址不能为空");
+        if (url.length() > 2000) throw Web.badRequest("Webhook 地址过长");
+        URI uri;
+        try {
+            uri = new URI(url);
+        } catch (Exception e) {
+            throw Web.badRequest("Webhook 地址格式不正确");
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            throw Web.badRequest("Webhook 地址必须以 http:// 或 https:// 开头");
+        }
+        if (uri.getHost() == null || uri.getHost().isBlank()) throw Web.badRequest("Webhook 地址缺少主机名");
+        if (uri.getUserInfo() != null) throw Web.badRequest("Webhook 地址不能包含用户名或密码");
+        return url;
+    }
+
+    private static int intInRange(Object raw, int fallback, int min, int max, String label) {
+        if (raw == null || String.valueOf(raw).isBlank()) return fallback;
+        int value;
+        try {
+            value = Integer.parseInt(String.valueOf(raw).trim());
+        } catch (NumberFormatException e) {
+            throw Web.badRequest(label + "必须是整数");
+        }
+        if (value < min || value > max) throw Web.badRequest(label + "需在 " + min + "–" + max + " 之间");
+        return value;
+    }
+
+    private Map<String, Object> botRow(String id) {
+        if (id == null || id.isBlank()) return null;
+        return db.one("SELECT * FROM notification_bots WHERE id = ?", id);
+    }
+
+    // ------------------------------------------------------------------ 记录与工具
+
+    private void log(String channelId, String channelName, String channelType, String event,
+                     String title, String content, String target, boolean success, String error, long durationMs) {
+        try {
+            db.update("""
+                    INSERT INTO notification_logs
+                    (channel_id, channel_name, channel_type, event, title, content, target, status, error, duration_ms, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, channelId, truncate(channelName, 120), channelType, event, truncate(title, 240),
+                    truncate(content, 2000), truncate(target, 300), success ? "SUCCESS" : "FAILED",
+                    error == null ? null : truncate(error, 500), durationMs, Security.isoNow());
+            db.update("DELETE FROM notification_logs WHERE id NOT IN (SELECT id FROM notification_logs ORDER BY id DESC LIMIT "
+                    + MAX_LOGS + ")");
+        } catch (Exception e) {
+            Log.error("写入通知记录失败：" + e.getMessage());
+        }
+    }
+
+    private int count(String sql, Object... params) {
+        Map<String, Object> row = db.one(sql, params);
+        return row == null ? 0 : Authz.num(row.get("count"));
+    }
+
+    private String testEmailFor(AuthUser operator) {
+        if (operator != null && Security.validEmail(operator.email)) return operator.email;
+        return config.adminEmail == null ? "" : config.adminEmail;
+    }
+
+    private String siteName() {
+        String shortName = Authz.str(Settings.get(db, "site_short_name")).trim();
+        if (!shortName.isEmpty()) return shortName;
+        String name = Authz.str(Settings.get(db, "site_name")).trim();
+        return name.isEmpty() ? "星空社" : name;
+    }
+
+    private static String eventLabel(String event) {
+        if (event == null) return "";
+        if (EVENT_TEST.equals(event)) return "测试通知";
+        for (EventDef def : EVENTS) {
+            if (def.key().equals(event)) return def.label();
+        }
+        return event;
+    }
+
+    private static String botTypeLabel(String type) {
+        BotType botType = BOT_TYPES.get(type);
+        return botType == null ? type : botType.label();
+    }
+
+    private static long elapsedMs(long startNanos) {
+        return Math.max(0, (System.nanoTime() - startNanos) / 1_000_000L);
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) return "";
+        return value.length() <= max ? value : value.substring(0, max);
+    }
+
+    private static String truncateBytes(String value, int maxBytes) {
+        if (value == null) return "";
+        if (value.getBytes(StandardCharsets.UTF_8).length <= maxBytes) return value;
+        StringBuilder builder = new StringBuilder();
+        int bytes = 0;
+        for (int i = 0; i < value.length(); ) {
+            int cp = value.codePointAt(i);
+            int size = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8).length;
+            if (bytes + size > maxBytes - 3) break;
+            builder.appendCodePoint(cp);
+            bytes += size;
+            i += Character.charCount(cp);
+        }
+        return builder + "…";
+    }
+
+    private static String errorText(Throwable error) {
+        Throwable cause = error;
+        while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+        String message = cause.getMessage();
+        if (message == null || message.isBlank()) message = cause.getClass().getSimpleName();
+        return truncate(message.trim(), 300);
+    }
+
+    private static String escapeHtml(String value) {
+        return String.valueOf(value == null ? "" : value)
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
+    }
+
+    static String maskEmail(String email) {
+        if (email == null || email.isBlank()) return "—";
+        int at = email.indexOf('@');
+        if (at <= 0) return "…";
+        return email.charAt(0) + "***" + email.substring(at);
+    }
+
+    static String maskUrl(String raw) {
+        try {
+            URI uri = URI.create(raw == null ? "" : raw);
+            String host = uri.getHost();
+            if (host == null) return "…";
+            String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+            if (!path.isEmpty()) {
+                int slash = path.lastIndexOf('/');
+                String last = path.substring(slash + 1);
+                if (last.length() > 4) path = path.substring(0, slash + 1) + last.substring(0, 4) + "…";
+            }
+            String query = uri.getRawQuery();
+            String maskedQuery = "";
+            if (query != null && !query.isEmpty()) {
+                StringJoiner joiner = new StringJoiner("&");
+                for (String pair : query.split("&")) {
+                    int eq = pair.indexOf('=');
+                    joiner.add((eq >= 0 ? pair.substring(0, eq) : pair) + "=…");
+                }
+                maskedQuery = "?" + joiner;
+            }
+            int port = uri.getPort();
+            return uri.getScheme() + "://" + host + (port > 0 ? ":" + port : "") + path + maskedQuery;
+        } catch (Exception e) {
+            return "…";
+        }
+    }
+
+    // ------------------------------------------------------------------ 数据载体
+
+    private record EventDef(String key, String label, String description) {
+    }
+
+    private record BotType(String value, String label, String hint, boolean needsSecret) {
+    }
+
+    private record TemplateVar(String key, String label) {
+    }
+
+    private record BotChannel(String id, String name, String type, String webhookUrl, String secret,
+                              String appId, String appSecret, String targetType, String targetId, boolean sandbox) {
+    }
+
+    private record BotDraft(String name, String type, boolean enabled, String webhookUrl, String secret,
+                            String appId, String appSecret, String targetType, String targetId, boolean sandbox,
+                            List<String> events, String remark) {
+    }
+
+    private record QqToken(String value, long expiresAt) {
+    }
+
+    private record Message(String event, String title, String content, String url,
+                           Map<String, Object> data, Map<String, String> vars) {
+    }
+
+    private record DeliveryResult(boolean ok, String error, long durationMs) {
+        static DeliveryResult ok(long durationMs) {
+            return new DeliveryResult(true, null, durationMs);
+        }
+
+        static DeliveryResult fail(String error, long durationMs) {
+            return new DeliveryResult(false, error == null || error.isBlank() ? "发送失败" : error, durationMs);
+        }
+    }
+}

@@ -35,6 +35,7 @@
 | 插件 | 目录扫描、JAR / ZIP 安装、启用 / 停用、热重载、卸载、Java 服务端路由与事件钩子、前端远程模块 |
 | 管理 | 白色工作台布局与可折叠分类侧栏；用户、角色权限、额外权限、角色档案、材质、插件、API 密钥、站点文案与开关；用户数据导出 |
 | 外部集成 | 用户级 API 密钥，权限范围、有效期、最近使用时间、随时撤销；支持 Bearer / X-API-Key |
+| 通知管理 | 后台统一管理邮件与机器人通知；SMTP 可在线配置并即时生效，支持接收邮箱与事件订阅、单日发送 / 接收上限、QQ 官方机器人与钉钉 / 飞书 / 企业微信群机器人及通用 Webhook、共享消息模板、测试发送、发送记录；业务通知按插件声明的通知能力自动注册并统一启停 |
 | 品牌 | 星空社徽章、深海军蓝 / 星金配色、响应式首页、社团文案与联机指引 |
 | 首页 | 管理后台可上传多张首页主图（PNG / JPG / WebP，最多 8 张）并自动循环滚动、支持左右箭头切换；未上传时使用社团徽章占位；登录后展示可拖入 PCL2 / HMCL 的认证卡片 |
 
@@ -137,6 +138,39 @@ sudo usermod -aG systemd-journal,adm swust
 sudo systemctl restart swust-skin
 ```
 
+## 通知管理
+
+管理后台「系统 → 通知管理」（`#/admin/notifications`）统一管理平台邮件与群机器人通知：
+
+- **邮件通知**：维护 SMTP 服务器、端口、加密方式（SSL/TLS 直连或明文 SMTP）、用户名、密码 / 授权码、发件地址与发件人名称，支持接收邮箱（每行一个，最多 20 个，留空时兜底发送到管理员邮箱）和事件订阅。可设置单日接收上限（按收件邮箱统计，1–1000）与单日发送上限（平台通知邮件总数，1–1000），自动事件通知超出限额时会跳过并写入警告日志；手动测试邮件不计入配额，「邮件通知」页会显示今日已发送数量。保存后立即覆盖 `.env` 的 `MAIL_*` 配置并生效，无需重启；未在后台保存的字段继续沿用环境变量。「启用平台邮件服务」统一控制全部外发邮件，包括注册 / 找回密码 / 改密 / 改邮箱验证码、插件通过 `ctx.sendMail` 发送的邮件与通知邮件。SMTP 密码只在服务端保存，接口不会回显；可勾选清除已保存密码。
+- **机器人通知**：与「梦璃」插件联动，**仅当 `mengli` 插件启用并加载成功时**才在通知管理中显示「机器人通知」页签与统计卡片；梦璃停用后入口隐藏、机器人渠道配置保留但暂停自动发送与测试（接口返回 409），重新启用后恢复。支持 **QQ 官方机器人**、钉钉群机器人（加签）、飞书群机器人（签名校验）、企业微信群机器人与通用 Webhook。QQ 官方机器人使用与机器人桥接相同的 AppID / AppSecret，可选择群聊（`group`）或私聊（`c2c`）并填写目标 OpenID，支持沙箱环境开关；宿主按官方机器人接口先向 `https://bots.qq.com/app/getAppAccessToken` 换取并缓存 access token，再调用 `/v2/groups/{openid}/messages` 或 `/v2/users/{openid}/messages` 主动发送文本消息（超过 1400 字自动分段、401 时刷新一次 token）；编辑 QQ 机器人时还可从梦璃插件最近日志里的群聊 / 私聊会话直接选择推送目标，自动填入目标类型与 OpenID。API 地址可通过 `QQBOT_API_BASE`、`QQBOT_SANDBOX_API_BASE`、`QQBOT_TOKEN_URL` 覆盖。每个渠道可独立设置名称、凭据 / Webhook 地址、备注、启用状态和订阅事件；渠道停用后保留配置，仍可手动发送测试。新建或编辑弹窗内可直接发送测试消息，无需先保存。通用 Webhook 以 JSON POST 载荷，包含 `event`、`eventLabel`、`title`、`content`、`text`、`url`、`siteName`、`timestamp` 与结构化 `data`。
+- **业务通知**：插件在 `plugin.json` 中声明 `notification` 通知能力后会自动注册到该页签，页面按清单展示插件信息（名称、版本、能力名称 / 描述、作者、插件 ID）、当前是否启用通知能力，并提供「前往通知管理」跳转按钮。该页只维护插件通知能力的统一总开关，不直接编辑各插件的详细通知配置；关闭后插件自动提醒与测试发送均停用。插件未启用或未加载成功时仍会显示卡片，但禁止切换并提示前往插件管理；插件被移除或删除通知能力声明后，重新扫描插件会自动从列表消失。内置「问题反馈」与「故障邮件通知」插件已按此约定适配，原有通知管理入口继续保留。
+- **消息模板**：邮件主题 / 正文与机器人消息共用同一套标题模板和正文模板，留空保存会恢复默认模板。支持 `{siteName}`、`{title}`、`{content}`、`{event}`、`{eventLabel}`、`{time}`、`{url}`、`{recipient}` 以及事件字段 `{username}`、`{nickname}`、`{email}`、`{textureName}`、`{textureType}`、`{playerName}` 等变量；模板页提供实时预览和点击插入变量。邮件正文按纯文本安全转义后套用站点通知版式，不执行模板中的 HTML。
+- **已接入事件**：`user.registered`（新用户注册）、`user.password_reset`（密码重置）、`user.email.changed`（邮箱变更）、`texture.uploaded`（新材质上传）、`player.created`（新角色创建）。事件由宿主事件总线统一分发，通知任务在后台线程执行，不阻塞注册、上传等主流程；选择「全部事件（`*`）」还可接收后续通过事件总线分发的其他事件。默认订阅：邮件通道为「新用户注册」「密码重置」，新建机器人为全部事件。
+- **通知记录**：记录每次测试与自动发送的渠道、事件、标题、摘要、目标（邮箱或 Webhook 地址脱敏）、结果、耗时与错误信息；支持按邮件 / 机器人、仅失败和关键词筛选及分页查看详情，最多保留最近 1000 条。Webhook 的查询参数与路径令牌在界面和记录中脱敏展示，完整地址仅返回给有权限的管理员用于编辑。
+- **权限**：`system:notification:view`、`system:notification:edit`、`system:notification:test`。升级后自动授予内置管理员角色并添加「系统 → 通知管理」菜单；可在角色管理中按需分配给其他角色。测试发送权限与编辑权限独立，可只授予值班管理员测试权限。
+
+接口：
+
+```text
+GET    /api/admin/notifications
+PUT    /api/admin/notifications/email
+POST   /api/admin/notifications/email/test
+GET    /api/admin/notifications/business
+PUT    /api/admin/notifications/business/:pluginId   切换插件通知能力 { "enabled": true|false }
+PUT    /api/admin/notifications/templates
+POST   /api/admin/notifications/bots
+PUT    /api/admin/notifications/bots/:id
+DELETE /api/admin/notifications/bots/:id
+GET    /api/admin/notifications/bots/mengli-targets   梦璃最近会话（仅梦璃启用时可用）
+POST   /api/admin/notifications/bots/test
+POST   /api/admin/notifications/bots/:id/test
+GET    /api/admin/notifications/logs
+DELETE /api/admin/notifications/logs
+```
+
+数据位置：`data/swustmc.db` 的 `settings`（SMTP、邮件通道、模板、插件通知能力开关）、`notification_bots`（机器人渠道与 QQ 机器人凭据）、`notification_quotas`（平台邮件单日发送 / 接收配额计数）与 `notification_logs`（投递记录）；插件通知的详细配置仍保存在各插件自己的数据目录。由于 `settings` 中保存 SMTP 密码、`notification_bots` 中保存 AppSecret、签名密钥与 Webhook 地址，请确保 `data/` 目录仅服务账号可读。
+
 ## 环境变量
 
 | 变量 | 默认值 | 说明 |
@@ -166,6 +200,8 @@ sudo systemctl restart swust-skin
 `.env` 与系统环境变量同时存在时，系统环境变量优先。
 
 启用 `MAIL_ENABLED=1` 后，注册页会发送 6 位邮箱验证码，验证码 10 分钟内有效，同一邮箱 120 秒后可重发；同一邮箱 10 分钟内最多发送 5 次。同一 IP 每个自然日最多发送 5 封验证码邮件。SMTP 密码只应保存在 `.env`，不要提交到仓库。
+
+`MAIL_*` 仅作为初始配置：在管理后台「系统 → 通知管理 → 邮件通知」保存后会写入数据库并覆盖同名配置，保存后立即生效，无需重启；未在后台保存的字段继续回退到环境变量。
 
 ## 数据、备份与迁移
 
@@ -369,8 +405,8 @@ plugin-src/activity/build.sh      # Windows: plugin-src\activity\build.bat
 - 社员提交缺陷反馈 / 功能建议 / 使用咨询，可附最多 6 张截图，并可选择一个由管理员维护的自定义分类，在「我的反馈」中跟进进度、追加说明、修改未完结的内容或撤回。
 - 管理员在「反馈管理」中跨用户检索与筛选反馈，回复用户、填写仅管理员可见的内部备注、指派处理人（支持多人协作）、修正严重程度，并流转「待处理 / 处理中 / 已解决 / 不予处理 / 已归档」状态。
 - 「分类管理」页支持新增、编辑（重命名、设置默认处理人，默认处理人可多选）、启用/停用与删除分类；用户提交该分类的反馈时会自动指派给这些默认处理人。停用或删除后不再出现在提交表单中，历史反馈仍保留原分类名称。
-- 「通知管理」页可启用邮件提醒、编辑邮件主题与正文模板，并设置一组独立于分类的默认处理人（可多选）、按收件邮箱统计的单日接收上限和按确认发送用户统计的单日发送上限。
-- 邮件提醒覆盖：新反馈（分类有默认处理人时通知处理人，否则通知通知管理里的默认处理人；都未配置时兜底通知管理员邮箱）、处理人新增与移除、状态变更为「已解决」或「不予处理」时通知提交人。操作前会先询问操作人是否发送邮件通知；同一邮箱每天接收的通知数受单日接收上限控制，同一用户每天确认发送通知的次数受单日发送上限控制。邮件由宿主 SMTP 配置（`MAIL_*`）发送。
+- 「通知管理」页可启用邮件提醒、编辑邮件主题与正文模板，并设置一组独立于分类的默认处理人（可多选）、按收件邮箱统计的单日接收上限和按确认发送用户统计的单日发送上限。该页签继续保留并作为反馈通知的详细配置入口。插件在清单中声明了通知能力，可在主站「系统 → 通知管理 → 业务通知」统一启用或停用；停用后自动邮件提醒、操作前的通知询问与测试发送都会停用。反馈插件通过宿主共享邮件服务发信，主站「邮件通知」中保存的 SMTP 配置对其同步生效。
+- 邮件提醒覆盖：新反馈（分类有默认处理人时通知处理人，否则通知通知管理里的默认处理人；都未配置时兜底通知管理员邮箱）、处理人新增与移除、状态变更为「已解决」或「不予处理」时通知提交人。操作前会先询问操作人是否发送邮件通知；同一邮箱每天接收的通知数受单日接收上限控制，同一用户每天确认发送通知的次数受单日发送上限控制。邮件由宿主 SMTP 配置（`.env` 的 `MAIL_*` 或后台「通知管理」中保存的配置）发送。
 - 管理员给出结论（已解决 / 不予处理）后，提交人可归档；结论超过 7 天仍未归档的，在下次读取反馈时由插件自动归档。
 - 全部处理过程留痕，用户端不会看到内部备注。
 
@@ -387,6 +423,16 @@ data/plugin-data/feedback/     feedbacks.json、categories.json、notifications.
 ```bash
 plugin-src/feedback/build.sh      # Windows: plugin-src\feedback\build.bat
 ```
+## 故障邮件通知
+
+`plugins/failover-mail/` 监听站点根目录下的 `.failover-active`、`.failover-grace` 故障切换标记：生产站刚切到阿里云备用站时发送一次故障切换告警，切回生产站时发送一次恢复通知，最近一次状态写入 `.failover-mail-state.json`。
+
+- 原入口「系统 → 故障邮件通知」继续保留，启停、收件邮箱与测试发送仍在该页维护，配置保存在 `data/plugin-data/failover-mail/config.json`（`enabled` 与 `recipients`）。
+- 插件清单声明了通知能力，可在主站「系统 → 通知管理 → 业务通知」统一启用或停用；停用后故障检查会跳过发送，原页面的测试接口也会返回停用提示并在页面显示提醒。
+- 最多支持 20 个收件邮箱；收件人配置会随站点数据同步到备用站，备用站最多 5 分钟同步一次。
+- 故障切换与恢复邮件使用插件内置固定内容，故障检查每 15 秒运行一次；原页面提供测试邮件发送。
+- 插件停用时，「业务通知」仍会显示卡片并提示插件已停用，禁止切换通知能力；原页面入口随插件停用不可用。
+
 ## 启动器域插件
 
 内置 `launcher-domain` 插件为 SWUSTMCL 提供“站点型域”：
@@ -503,6 +549,7 @@ plugin:<插件 id>:use
 - `client`：可选的浏览器端 ES Module，导出 `mount(root, ctx)` 后即可出现在导航与插件页面。
 - `nav`：可选导航项；没有 `nav` 的插件只在管理后台显示。
 - `enabledByDefault`：首次扫描时是否默认启用。
+- `notification`：可选通知能力声明。声明后插件会自动出现在管理后台「系统 → 通知管理 → 业务通知」中，卡片展示插件信息、通知能力启用状态与跳转到插件通知管理页的按钮。字段：`title`（能力名称，必填）、`description`（说明）、`icon`（Lucide / 内置图标名）、`managerPath`（`#/` 开头的插件通知管理页路由，必填）、`enabledByDefault`（通知能力默认是否启用，默认 `true`）、`order`（排序，默认 50）。示例：`"notification": { "title": "问题反馈通知", "icon": "layers", "managerPath": "#/plugin/feedback?tab=notifications", "order": 55 }`。
 
 服务端入口示例：
 
@@ -534,6 +581,8 @@ public final class MyPlugin implements SkinPlugin {
 - `ctx.registerAdminRoute(...)`：仅管理员可访问。
 - 路由返回 `PluginResponse.download(filename, contentType, bytes)` 时直接输出文件下载，适合导出的 DOCX / ZIP 等二进制内容。
 - `ctx.on(event, handler)`：监听 `texture.uploaded`、`player.created`、`player.equipped` 等事件。
+- `ctx.sendMail(to, subject, html)` / `ctx.mailService()`：使用宿主 SMTP 配置发送 HTML 邮件或获取共享邮件服务；后台「通知管理」中保存的 SMTP 配置会同步作用于插件发信。
+- `ctx.notificationCapabilityEnabled()`：读取平台「通知管理 → 业务通知」中该插件的通知能力总开关（未声明 `notification` 的插件始终返回 `true`）。声明了通知能力的插件应在发送前检查该值，关闭后停止自动通知与测试发送。
 - `ctx.getConfig()` / `ctx.setConfig(patch)`：读取与保存插件配置。
 - `ctx.getData(key)` / `ctx.setData(key, value)`：插件私有持久化数据。
 - `ctx.stats()` / `ctx.settings()` / `ctx.listPublicTextures(query)`：只读访问站点数据。

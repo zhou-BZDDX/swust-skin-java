@@ -1,5 +1,7 @@
 package cn.edu.swust.mc.skin.plugin;
 
+import cn.edu.swust.mc.skin.MailService;
+
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -70,4 +72,16 @@ public interface PluginContext {
      * @return 发送成功返回 true；邮件未启用或发送失败返回 false。
      */
     boolean sendMail(String to, String subject, String html);
+
+    /**
+     * 宿主邮件服务（使用后台「通知管理」中维护的 SMTP 配置）。
+     * 需要感知发送异常或检查 SMTP 是否可用时可使用该实例，而不是自行读取 .env 创建新的邮件服务。
+     */
+    MailService mailService();
+
+    /**
+     * 平台「通知管理 → 业务通知」中该插件的通知能力是否启用。
+     * 未声明 notification 能力的插件始终返回 true；声明后由宿主总开关控制，可在自动发送前检查。
+     */
+    boolean notificationCapabilityEnabled();
 }

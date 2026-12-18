@@ -235,6 +235,9 @@ public final class AuthRoutes {
             // 密码已变更：让网页会话和所有启动器令牌立即失效。
             Auth.destroyOtherSessions(app.db, userId, null);
             app.db.update("DELETE FROM yggdrasil_tokens WHERE user_id = ?", userId);
+            Map<String, Object> resetUser = app.db.one(
+                    "SELECT id, username, nickname, email FROM users WHERE id = ?", userId);
+            if (resetUser != null) app.plugins.emit("user.password_reset", Map.of("user", resetUser));
             ctx.ok(Map.of("ok", true));
         });
 
@@ -544,6 +547,10 @@ public final class AuthRoutes {
             }
             Auth.destroyOtherSessions(app.db, user.id, ctx.session.tokenHash);
             AuthUser updated = Authz.authUser(app.db, app.db.one("SELECT * FROM users WHERE id = ?", user.id));
+            Map<String, Object> emailUser = new java.util.LinkedHashMap<>(updated.toMap());
+            emailUser.put("oldEmail", oldEmail == null ? "" : oldEmail);
+            emailUser.put("newEmail", newEmail);
+            app.plugins.emit("user.email.changed", Map.of("user", emailUser));
             ctx.ok(Map.of("user", updated.toMap()));
         });
     }

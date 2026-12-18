@@ -18,7 +18,9 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public final class MailService {
@@ -26,13 +28,42 @@ public final class MailService {
     private static final int READ_TIMEOUT_MS = 15000;
 
     private final Config config;
+    private final Database db;
 
     public MailService(Config config) {
+        this(config, null);
+    }
+
+    public MailService(Config config, Database db) {
         this.config = config;
+        this.db = db;
+        if (db != null) reload();
+    }
+
+    /** 重新读取后台保存的 SMTP 配置；未保存的项回退到环境变量。 */
+    public void reload() {
+        if (db == null) return;
+        Map<String, String> overrides = new LinkedHashMap<>();
+        for (String key : List.of("mail_enabled", "mail_host", "mail_port", "mail_ssl",
+                "mail_username", "mail_password", "mail_from", "mail_from_name")) {
+            Map<String, Object> row = db.one("SELECT value FROM settings WHERE key = ?", key);
+            if (row != null) overrides.put(key, Authz.str(row.get("value")));
+        }
+        config.applyMailOverrides(overrides);
     }
 
     public boolean enabled() {
         return config.mailEnabled;
+    }
+
+    /** SMTP 是否已启用且必要配置完整，可用于实际发信。 */
+    public boolean ready() {
+        return enabled()
+                && config.mailHost != null && !config.mailHost.isBlank()
+                && config.mailPort > 0
+                && config.mailUsername != null && !config.mailUsername.isBlank()
+                && config.mailPassword != null && !config.mailPassword.isBlank()
+                && config.mailFrom != null && config.mailFrom.indexOf('@') > 0 && !hasLineBreak(config.mailFrom);
     }
 
     public enum VerifyPurpose {
@@ -76,7 +107,7 @@ public final class MailService {
             throw new IOException("收件地址不正确");
         }
         if (config.mailFrom.indexOf('@') <= 0 || hasLineBreak(config.mailFrom)) {
-            throw new IOException("MAIL_FROM 配置不正确");
+            throw new IOException("SMTP 发件地址配置不正确");
         }
 
         String fromName = config.mailFromName.isBlank() ? "星空社皮肤站" : config.mailFromName;

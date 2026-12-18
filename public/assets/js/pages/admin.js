@@ -16,6 +16,7 @@ import { renderMinecraftServers } from './admin-minecraft-servers.js';
 import { render as renderMonitor } from './admin-monitor.js';
 import { renderLogs } from './admin-logs.js';
 import { renderMenus } from './admin-menus.js';
+import { renderNotifications } from './admin-notifications.js';
 
 const SIDEBAR_GROUPS_KEY = 'swust.admin.sidebar.groups';
 
@@ -437,6 +438,7 @@ async function renderAdminSection(main, ctx, activeLabel, allowed, activeItem) {
   if (section === 'monitor') return renderMonitor(main, ctx);
   if (section === 'logs') return renderLogs(main, ctx);
   if (section === 'menus') return renderMenus(main, ctx);
+  if (section === 'notifications') return renderNotifications(main, ctx);
   return renderOverview(main, ctx);
 }
 

@@ -72,6 +72,15 @@ final class FeedbackNotifier {
         return mail != null && mail.enabled();
     }
 
+    /** 平台「通知管理 → 业务通知」中的插件通知能力总开关。 */
+    boolean capabilityEnabled() {
+        try {
+            return context.notificationCapabilityEnabled();
+        } catch (Throwable e) {
+            return true;
+        }
+    }
+
     void shutdown() {
         executor.shutdownNow();
     }
@@ -85,6 +94,7 @@ final class FeedbackNotifier {
     synchronized Map<String, Object> settingsForAdmin() {
         Map<String, Object> result = settings();
         result.put("mailEnabled", mailReady());
+        result.put("capabilityEnabled", capabilityEnabled());
         result.put("adminEmail", config == null ? "" : config.adminEmail);
         return result;
     }
@@ -135,7 +145,8 @@ final class FeedbackNotifier {
         int count = 0;
         boolean sendAllowed = false;
         int sendRemaining = 0;
-        if (mailReady()) {
+        boolean capability = capabilityEnabled();
+        if (mailReady() && capability) {
             Map<String, Object> settings = settings();
             if (truthy(settings.get("enabled"))) {
                 Set<String> emails = new LinkedHashSet<>();
@@ -164,6 +175,7 @@ final class FeedbackNotifier {
         result.put("recipients", count);
         result.put("sendAllowed", sendAllowed);
         result.put("sendRemaining", sendRemaining);
+        result.put("capabilityEnabled", capability);
         return result;
     }
 
@@ -174,8 +186,10 @@ final class FeedbackNotifier {
         int remaining = store.sendQuotaRemaining(userId, limit);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("limit", limit);
-        result.put("remaining", remaining);
-        result.put("allowed", remaining > 0);
+        boolean capability = capabilityEnabled();
+        result.put("remaining", capability ? remaining : 0);
+        result.put("allowed", capability && remaining > 0);
+        result.put("capabilityEnabled", capability);
         return result;
     }
 
@@ -183,6 +197,10 @@ final class FeedbackNotifier {
     void sendTest(AuthUser user) {
         if (user == null || !validEmail(user.email)) {
             throw Web.badRequest("当前账号没有可用邮箱，无法发送测试邮件");
+        }
+        if (!capabilityEnabled()) {
+            throw new Web.HttpError(409, "notification_disabled",
+                    "平台已在「通知管理 → 业务通知」中停用问题反馈插件的通知能力，请先启用");
         }
         if (!mailReady()) {
             throw new Web.HttpError(503, "mail_disabled",
@@ -212,7 +230,7 @@ final class FeedbackNotifier {
 
     /** 新反馈：优先发给分类默认处理人；没有则发给通知设置里的默认处理人负责指派。 */
     void onSubmit(Map<String, Object> doc, List<Map<String, Object>> categoryAssignees, String actorId) {
-        if (!mailReady()) return;
+        if (!mailReady() || !capabilityEnabled()) return;
         Map<String, Object> settings = settings();
         if (!truthy(settings.get("enabled"))) return;
 
@@ -241,7 +259,7 @@ final class FeedbackNotifier {
     /** 处理人名单变化：新增与移除的成员分别收到提醒（操作者本人除外）。 */
     void onAssigneesChanged(Map<String, Object> doc, List<Map<String, Object>> added,
                             List<Map<String, Object>> removed, String actorId) {
-        if (!mailReady()) return;
+        if (!mailReady() || !capabilityEnabled()) return;
         Map<String, Object> settings = settings();
         if (!truthy(settings.get("enabled"))) return;
         Map<String, String> addedRecipients = recipients(added, actorId);
@@ -258,7 +276,7 @@ final class FeedbackNotifier {
 
     /** 管理员给出结论（已解决 / 不予处理）时通知提交人。 */
     void onConcluded(Map<String, Object> doc, String status, String actorId) {
-        if (!mailReady()) return;
+        if (!mailReady() || !capabilityEnabled()) return;
         Map<String, Object> settings = settings();
         if (!truthy(settings.get("enabled"))) return;
         String email = trim(str(doc.get("authorEmail")));

@@ -32,7 +32,9 @@ public final class FeedbackPlugin implements SkinPlugin {
         MailService mail = null;
         try {
             config = new Config();
-            mail = new MailService(config);
+            // 使用宿主共享的邮件服务，以便沿用后台「通知管理」中保存的 SMTP 配置。
+            mail = ctx.mailService();
+            if (mail == null) mail = new MailService(config);
         } catch (Throwable e) {
             ctx.warn("邮件服务初始化失败，通知功能将不可用：" + e.getMessage());
         }

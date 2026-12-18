@@ -41,7 +41,9 @@ public final class Settings {
     public static Map<String, String> all(Database db) {
         Map<String, String> values = new LinkedHashMap<>(DEFAULTS);
         for (Map<String, Object> row : db.query("SELECT key, value FROM settings")) {
-            values.put(Authz.str(row.get("key")), Authz.str(row.get("value")));
+            String key = Authz.str(row.get("key"));
+            // 只返回站点设置白名单中的键，避免 SMTP 密码、通知配置等内部键进入设置接口。
+            if (DEFAULTS.containsKey(key)) values.put(key, Authz.str(row.get("value")));
         }
         return values;
     }

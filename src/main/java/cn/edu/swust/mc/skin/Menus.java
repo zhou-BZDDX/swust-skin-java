@@ -22,6 +22,12 @@ public final class Menus {
             "system:menu:delete"
     );
 
+    private static final List<String> NOTIFICATION_PERMISSIONS = List.of(
+            "system:notification:view",
+            "system:notification:edit",
+            "system:notification:test"
+    );
+
     private Menus() {
     }
 
@@ -31,8 +37,23 @@ public final class Menus {
             Settings.set(db, "menus_seed_version", SEED_VERSION);
         }
         if (!"1".equals(Settings.get(db, "menu_permissions_v1"))) {
-            grantAdminPermissions(db);
+            grantAdminPermissions(db, MENU_PERMISSIONS);
             Settings.set(db, "menu_permissions_v1", "1");
+        }
+        if (!"1".equals(Settings.get(db, "notification_permissions_v1"))) {
+            grantAdminPermissions(db, NOTIFICATION_PERMISSIONS);
+            Settings.set(db, "notification_permissions_v1", "1");
+        }
+        if (!"1".equals(Settings.get(db, "notifications_menu_v1"))) {
+            String now = Security.isoNow();
+            db.update("""
+                    INSERT OR IGNORE INTO menus
+                    (id, scope, parent_id, label, icon, path, permission, auth_required, sort_order, visible,
+                     is_group, source, create_time, update_time)
+                    VALUES ('menu-admin-notifications', 'admin', 'menu-admin-group-system', '通知管理', 'bell',
+                            '/admin/notifications', 'system:notification:view', 0, 15, 1, 0, 'core', ?, ?)
+                    """, now, now);
+            Settings.set(db, "notifications_menu_v1", "1");
         }
         // 后台一级菜单是分组标题，不展示图标；旧数据统一清空。
         if (!"1".equals(Settings.get(db, "menus_admin_top_no_icon_v1"))) {
@@ -79,6 +100,7 @@ public final class Menus {
 
         seedGroup(db, "menu-admin-group-system", "系统", 60);
         seedItem(db, "menu-admin-settings", SCOPE_ADMIN, "menu-admin-group-system", "站点设置", "settings", "/admin/settings", "system:setting:view", false, 10);
+        seedItem(db, "menu-admin-notifications", SCOPE_ADMIN, "menu-admin-group-system", "通知管理", "bell", "/admin/notifications", "system:notification:view", false, 15);
         seedItem(db, "menu-admin-monitor", SCOPE_ADMIN, "menu-admin-group-system", "服务器监控", "cpu", "/admin/monitor", "system:setting:view", false, 20);
         seedItem(db, "menu-admin-logs", SCOPE_ADMIN, "menu-admin-group-system", "系统日志", "terminal", "/admin/logs", "system:setting:view", false, 30);
         seedItem(db, "menu-admin-menus", SCOPE_ADMIN, "menu-admin-group-system", "菜单管理", "menu", "/admin/menus", "system:menu:view", false, 40);
@@ -106,14 +128,14 @@ public final class Menus {
                 sortOrder, now, now);
     }
 
-    private static void grantAdminPermissions(Database db) {
+    private static void grantAdminPermissions(Database db, List<String> grantCodes) {
         Map<String, Object> role = db.one("SELECT id, permissions FROM roles WHERE id = ?", Authz.ADMIN_ID);
         if (role == null) return;
         List<String> permissions = new ArrayList<>(
                 Authz.stringList(Authz.parseJson(role.get("permissions"), List.of())));
         if (permissions.contains("*")) return;
         boolean changed = false;
-        for (String code : MENU_PERMISSIONS) {
+        for (String code : grantCodes) {
             if (permissions.contains(code)) continue;
             permissions.add(code);
             changed = true;

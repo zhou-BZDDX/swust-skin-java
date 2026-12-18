@@ -9,6 +9,7 @@ public final class App {
     public Yggdrasil yggdrasil;
     public Plugins plugins;
     public MailService mail;
+    public Notifications notifications;
 
     public App(Config config, Database db) {
         this.config = config;

@@ -42,7 +42,8 @@ public final class Main {
 
         App app = new App(config, db);
         app.yggdrasil = new Yggdrasil(app);
-        app.mail = new MailService(config);
+        app.mail = new MailService(config, db);
+        app.notifications = new Notifications(app);
         app.plugins = new Plugins(app);
         app.plugins.init();
 
@@ -53,6 +54,7 @@ public final class Main {
         SkinRoutes.register(app);
         AdminRoutes.register(app);
         MenuRoutes.register(app);
+        NotificationRoutes.register(app);
         ApiKeyRoutes.register(app);
         LogRoutes.register(app);
         PluginRoutes.register(app);
@@ -79,6 +81,7 @@ public final class Main {
             Log.info("正在关闭服务…");
             server.stop(1);
             httpExecutor.shutdownNow();
+            app.notifications.shutdown();
             app.plugins.shutdown();
             db.close();
         }));

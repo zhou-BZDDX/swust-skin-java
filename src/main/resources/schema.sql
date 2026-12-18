@@ -290,3 +290,49 @@ CREATE TABLE IF NOT EXISTS email_change_log (
 );
 CREATE INDEX IF NOT EXISTS idx_email_change_log_ip ON email_change_log(ip, changed_at);
 
+
+CREATE TABLE IF NOT EXISTS notification_bots (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  webhook_url TEXT NOT NULL,
+  secret TEXT NOT NULL DEFAULT '',
+  app_id TEXT NOT NULL DEFAULT '',
+  app_secret TEXT NOT NULL DEFAULT '',
+  target_type TEXT NOT NULL DEFAULT '',
+  target_id TEXT NOT NULL DEFAULT '',
+  sandbox INTEGER NOT NULL DEFAULT 0,
+  events TEXT NOT NULL DEFAULT '["*"]',
+  remark TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notification_bots_enabled ON notification_bots(enabled, created_at);
+
+CREATE TABLE IF NOT EXISTS notification_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel_id TEXT,
+  channel_name TEXT NOT NULL,
+  channel_type TEXT NOT NULL,
+  event TEXT NOT NULL,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  target TEXT NOT NULL,
+  status TEXT NOT NULL,
+  error TEXT,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notification_logs_created ON notification_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notification_logs_status ON notification_logs(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notification_logs_channel ON notification_logs(channel_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS notification_quotas (
+  day TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, scope, subject)
+);
+CREATE INDEX IF NOT EXISTS idx_notification_quotas_day ON notification_quotas(day);

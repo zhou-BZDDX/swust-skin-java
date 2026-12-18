@@ -45,8 +45,13 @@ public final class Database implements AutoCloseable {
             ensureColumn("menus", "is_group", "INTEGER NOT NULL DEFAULT 0");
             ensureColumn("menus", "default_child_id", "TEXT");
             ensureColumn("menus", "default_child_in_dropdown", "INTEGER NOT NULL DEFAULT 0");
+            ensureColumn("notification_bots", "app_id", "TEXT NOT NULL DEFAULT ''");
+            ensureColumn("notification_bots", "app_secret", "TEXT NOT NULL DEFAULT ''");
+            ensureColumn("notification_bots", "target_type", "TEXT NOT NULL DEFAULT ''");
+            ensureColumn("notification_bots", "target_id", "TEXT NOT NULL DEFAULT ''");
+            ensureColumn("notification_bots", "sandbox", "INTEGER NOT NULL DEFAULT 0");
             exec("CREATE INDEX IF NOT EXISTS idx_menus_plugin ON menus(plugin_id)");
-            exec("PRAGMA user_version = 4");
+            exec("PRAGMA user_version = 6");
         } catch (Exception e) {
             throw new IllegalStateException("数据库初始化失败", e);
         }

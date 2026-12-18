@@ -155,6 +155,7 @@ public final class Plugins {
             db.update("DELETE FROM plugins WHERE id = ?", id);
             db.update("DELETE FROM plugin_data WHERE plugin_id = ?", id);
             Authz.removePluginPermission(db, id);
+            Menus.deletePluginMenus(db, id);
             Log.warn("插件 " + id + " 的目录已移除，记录已清理");
         }
         syncPermissions();
@@ -412,7 +413,7 @@ public final class Plugins {
         db.update("DELETE FROM plugins WHERE id = ?", id);
         db.update("DELETE FROM plugin_data WHERE plugin_id = ?", id);
         Authz.removePluginPermission(db, id);
-        Menus.syncPlugins(app);
+        Menus.deletePluginMenus(db, id);
         try {
             deleteDirectory(dir);
         } catch (IOException e) {
@@ -482,6 +483,13 @@ public final class Plugins {
     }
 
     public void emit(String event, Map<String, Object> payload) {
+        if (app.notifications != null) {
+            try {
+                app.notifications.emit(event, payload);
+            } catch (Exception e) {
+                Log.error("通知分发失败（" + event + "）：" + e.getMessage());
+            }
+        }
         List<Record> snapshot;
         synchronized (this) {
             snapshot = new ArrayList<>(records.values());
@@ -502,6 +510,27 @@ public final class Plugins {
                 }
             }
         }
+    }
+
+    public synchronized List<Map<String, Object>> notificationSources() {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Record record : records.values()) {
+            if (record.manifest == null) continue;
+            Object notification = record.manifest.get("notification");
+            if (!(notification instanceof Map<?, ?>)) continue;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", record.id);
+            item.put("name", string(record.manifest.get("name")));
+            item.put("version", string(record.manifest.get("version")));
+            item.put("description", string(record.manifest.get("description")));
+            item.put("author", string(record.manifest.get("author")));
+            item.put("enabled", record.enabled);
+            item.put("loaded", record.loaded);
+            item.put("error", record.error);
+            item.put("notification", notification);
+            items.add(item);
+        }
+        return items;
     }
 
     public synchronized List<Map<String, Object>> menuSources() {
@@ -659,6 +688,29 @@ public final class Plugins {
             }
         }
         manifest.put("adminNav", adminNav);
+        Object rawNotification = raw.get("notification");
+        if (rawNotification instanceof Map<?, ?> notification) {
+            Map<String, Object> clean = new LinkedHashMap<>();
+            String title = truncate(string(notification.get("title")), 24);
+            if (title.isEmpty()) throw new IllegalArgumentException("notification.title 不能为空且不超过 24 字");
+            String managerPath = string(notification.get("managerPath")).trim();
+            if (!managerPath.startsWith("#/")) {
+                throw new IllegalArgumentException("notification.managerPath 必须是 #/ 开头的站内路由");
+            }
+            String icon = truncate(string(notification.get("icon")), 32);
+            clean.put("title", title);
+            clean.put("description", truncate(string(notification.get("description")), 200));
+            clean.put("icon", icon.isEmpty() ? "bell" : icon);
+            clean.put("managerPath", managerPath);
+            clean.put("enabledByDefault",
+                    !notification.containsKey("enabledByDefault") || bool(notification.get("enabledByDefault")));
+            int order = 50;
+            if (notification.get("order") instanceof Number number) order = number.intValue();
+            clean.put("order", order);
+            manifest.put("notification", clean);
+        } else {
+            manifest.put("notification", null);
+        }
         manifest.put("config", raw.get("config") instanceof Map<?, ?> ? raw.get("config") : Map.of());
         return manifest;
     }
@@ -833,6 +885,16 @@ public final class Plugins {
                 warn("邮件发送失败（" + to + "）：" + e.getMessage());
                 return false;
             }
+        }
+
+        @Override
+        public MailService mailService() {
+            return app.mail;
+        }
+
+        @Override
+        public boolean notificationCapabilityEnabled() {
+            return NotificationBusiness.capabilityEnabled(db, record.id, record.manifest);
         }
 
         @Override

@@ -20,6 +20,7 @@ const STYLE = `
 .fm-meta-row:last-child { border-bottom: 0; }
 .fm-meta-row b { font-weight: 650; text-align: right; }
 .fm-empty { color: var(--text-dim); }
+.fm-notice { margin-bottom: 14px; padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(207, 170, 85, 0.35); background: rgba(232, 201, 122, 0.14); color: #7a6128; font-size: 12.5px; line-height: 1.7; }
 @media (max-width: 900px) { .fm-grid { grid-template-columns: 1fr; } }
 `;
 
@@ -64,7 +65,11 @@ export async function mount(root, ctx) {
   function render() {
     if (!config) return;
     const recipients = Array.isArray(config.recipients) ? config.recipients : [];
+    const capabilityNotice = config.capabilityEnabled === false
+      ? '<div class="fm-notice">平台已在「系统 → 通知管理 → 业务通知」中停用故障邮件通知能力；启用后切换告警、恢复通知与测试邮件才会生效。</div>'
+      : '';
     body.innerHTML = `
+      ${capabilityNotice}
       <div class="fm-grid">
         <section class="fm-card">
           <h3>通知设置</h3>

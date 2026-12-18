@@ -85,6 +85,7 @@ public final class FailoverNotifyPlugin implements SkinPlugin {
         out.put("recipients", config.get("recipients"));
         out.put("lastEvent", state.getOrDefault("lastEvent", ""));
         out.put("lastEventAt", state.getOrDefault("lastEventAt", ""));
+        out.put("capabilityEnabled", capabilityEnabled());
         return out;
     }
 
@@ -102,6 +103,10 @@ public final class FailoverNotifyPlugin implements SkinPlugin {
     }
 
     private Object test(PluginRequest request) throws IOException {
+        if (!capabilityEnabled()) {
+            throw new Web.HttpError(409, "notification_disabled",
+                    "平台已在「通知管理 → 业务通知」中停用故障邮件通知能力，请先启用");
+        }
         Map<String, Object> config = readConfig();
         @SuppressWarnings("unchecked")
         List<String> recipients = (List<String>) config.getOrDefault("recipients", List.of());
@@ -126,7 +131,16 @@ public final class FailoverNotifyPlugin implements SkinPlugin {
         }
     }
 
+    private boolean capabilityEnabled() {
+        try {
+            return context.notificationCapabilityEnabled();
+        } catch (Throwable e) {
+            return true;
+        }
+    }
+
     private void check() throws IOException {
+        if (!capabilityEnabled()) return;
         Map<String, Object> config = readConfig();
         if (!Boolean.TRUE.equals(config.get("enabled"))) return;
         @SuppressWarnings("unchecked")
