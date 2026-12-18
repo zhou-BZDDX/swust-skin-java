@@ -8,7 +8,7 @@ const esc = ui.escapeHtml;
 const TABS = ['email', 'bots', 'business', 'templates', 'logs'];
 const TAB_HINTS = {
   email: 'SMTP 配置对验证码、插件邮件与测试邮件统一生效',
-  bots: '仅保留梦璃（QQ 机器人）渠道，凭据自动读取梦璃插件',
+  bots: '仅保留梦璃（QQ 机器人）渠道，凭据读取梦璃 qqbot.env 或环境变量',
   business: '整合反馈插件与故障邮件通知的配置、状态和测试发送',
   templates: '消息模板仅用于梦璃（QQ 机器人）通知',
   logs: '平台对外发送的邮件记录，最多保留最近 1000 条',
@@ -624,17 +624,18 @@ export async function renderNotifications(main, ctx) {
     const { bots, events, botCredentials } = state.overview;
     const creds = botCredentials || {};
     const credsReady = Boolean(creds.configured);
+    const sourceText = creds.sourceLabel || (creds.source === 'env' ? '环境变量' : creds.source === 'mengli' ? '梦璃插件专用字段' : '未配置');
     const credsText = credsReady
-      ? `已自动读取梦璃插件凭据：AppID ${creds.appId}，AppSecret 已配置（不显示明文）`
-      : '尚未从梦璃插件读取到 QQ 机器人 AppID / AppSecret，请先前往梦璃设置中配置';
+      ? `已从「${sourceText}」读取凭据：AppID ${creds.appId}，AppSecret 已配置（不显示明文）`
+      : creds.message || '未找到可用的 QQ 机器人 AppID / AppSecret';
     return `
       <div class="notify-mengli-bar">
         ${icon('bot')}
-        <span>机器人通知仅支持「梦璃」（QQ 机器人），仅当梦璃插件启用时显示并发送；AppID / AppSecret 自动读取梦璃插件，可直接读取梦璃最近会话作为推送目标。</span>
+        <span>机器人通知仅支持「梦璃」（QQ 机器人），仅当梦璃插件启用时显示并发送；AppID / AppSecret 依次读取梦璃桥接 qqbot.env、环境变量与梦璃插件专用字段，可直接读取梦璃最近会话作为推送目标。</span>
         <a class="notify-inline-link" href="#/plugin/mengli?tab=settings">打开梦璃设置</a>
       </div>
       <div class="notify-tab-head">
-        <p class="panel-lead">通知渠道固定使用梦璃（QQ 机器人），新建时无需填写 AppID / AppSecret，凭据会自动从梦璃插件读取；每个渠道可单独订阅平台与插件注册的通知事件。</p>
+        <p class="panel-lead">通知渠道固定使用梦璃（QQ 机器人），新建时无需填写 AppID / AppSecret，凭据按「梦璃桥接 qqbot.env → 环境变量 → 梦璃插件专用字段」顺序实时读取；每个渠道可单独订阅平台与插件注册的通知事件。</p>
         ${
           canEdit
             ? `<button class="btn btn-primary" type="button" data-action="create-bot">${icon('plus')}新建通知渠道</button>`
@@ -766,17 +767,17 @@ export async function renderNotifications(main, ctx) {
             <small class="field-hint">通知渠道固定使用梦璃的 QQ 官方机器人。</small>
           </label>
         </div>
-        <p class="notify-type-hint">${icon('bot')}<span>AppID 与 AppSecret 自动读取梦璃插件配置，无需在此手动填写；修改梦璃插件中的机器人凭据后，通知渠道会自动使用最新凭据。</span></p>
+        <p class="notify-type-hint">${icon('bot')}<span>AppID 与 AppSecret 依次读取梦璃桥接 qqbot.env、环境变量（QQBOT_APPID / QQBOT_SECRET，兼容 QQBOT_APP_ID / QQBOT_APP_SECRET）与梦璃插件专用字段，无需在此手动填写；上游凭据修改后会在下一次发送时自动生效。</span></p>
 
         <div class="form-stack" data-bot-qq-fields>
-          ${credsReady ? '' : `<div class="notify-permission-note">${icon('circle-alert')}<span>未在梦璃插件中找到完整的 AppID / AppSecret，请先前往 <a class="notify-inline-link" href="#/plugin/mengli?tab=settings">梦璃设置</a> 配置后再试。</span></div>`}
+          ${credsReady ? '' : `<div class="notify-permission-note">${icon('circle-alert')}<span>${esc(creds.message || '未找到可用的 QQ 机器人 AppID / AppSecret')}</span></div>`}
           <div class="form-grid two">
             <label class="field">
-              <span>机器人 AppID（自动读取梦璃插件）</span>
+              <span>机器人 AppID（自动读取）</span>
               <input value="${esc(creds.appId || '未配置')}" disabled />
             </label>
             <label class="field">
-              <span>AppSecret（自动读取梦璃插件）</span>
+              <span>AppSecret（自动读取）</span>
               <input value="${creds.appSecretConfigured ? '已配置，自动读取' : '未配置'}" disabled />
             </label>
           </div>

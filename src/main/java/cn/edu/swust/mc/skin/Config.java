@@ -50,6 +50,7 @@ public final class Config {
     public final String qqBotTokenUrl;
     public final String qqBotAppId;
     public final String qqBotAppSecret;
+    public final String qqBotEnvFile;
     public final long snowflakeDataCenter;
     public final long snowflakeMachine;
 
@@ -81,8 +82,9 @@ public final class Config {
         this.qqBotApiBase = stripTrailingSlash(env("QQBOT_API_BASE", "https://api.bot.qq.com").trim());
         this.qqBotSandboxApiBase = stripTrailingSlash(env("QQBOT_SANDBOX_API_BASE", "https://sandbox.api.bot.qq.com").trim());
         this.qqBotTokenUrl = env("QQBOT_TOKEN_URL", "https://bots.qq.com/app/getAppAccessToken").trim();
-        this.qqBotAppId = env("QQBOT_APP_ID", "").trim();
-        this.qqBotAppSecret = env("QQBOT_APP_SECRET", "").trim();
+        this.qqBotAppId = firstNonBlank(env("QQBOT_APPID", ""), env("QQBOT_APP_ID", ""));
+        this.qqBotAppSecret = firstNonBlank(env("QQBOT_SECRET", ""), env("QQBOT_APP_SECRET", ""));
+        this.qqBotEnvFile = env("QQBOT_ENV_FILE", "").trim();
         this.snowflakeDataCenter = Math.max(0, Math.min(31, parseInt(env("SNOWFLAKE_DATA_CENTER_ID", "1"), 1)));
         this.snowflakeMachine = Math.max(0, Math.min(31, parseInt(env("SNOWFLAKE_MACHINE_ID", "1"), 1)));
         try {
@@ -157,6 +159,13 @@ public final class Config {
         String value = System.getenv(key);
         if (value != null) return value;
         return DOT_ENV.getOrDefault(key, fallback);
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.trim().isEmpty()) return value.trim();
+        }
+        return "";
     }
 
     private static int parseInt(String value, int fallback) {

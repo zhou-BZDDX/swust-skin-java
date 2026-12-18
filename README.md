@@ -143,7 +143,7 @@ sudo systemctl restart swust-skin
 管理后台「系统 → 通知管理」（`#/admin/notifications`）统一管理平台邮件服务、梦璃（QQ 机器人）通知、业务通知能力、消息模板与平台外发邮件记录：
 
 - **邮件服务**：维护 SMTP 服务器、端口、加密方式（SSL/TLS 直连或明文 SMTP）、用户名、密码 / 授权码、发件地址与发件人名称，并可启停「启用平台邮件服务」。该服务统一控制全部外发邮件，包括注册 / 找回密码 / 修改密码 / 更换邮箱验证码、插件通过 `ctx.sendMail` 发送的邮件，以及通知管理里的测试邮件；保存后立即覆盖 `.env` 的 `MAIL_*` 配置并生效，无需重启；未在后台保存的字段继续沿用环境变量。SMTP 密码只在服务端保存，接口不会回显；可勾选清除已保存密码。邮件服务页还提供三项每日发送限额（1–1000，均不含测试邮件）：**单用户单日发送上限**（按触发发送的用户 / 请求身份统计，验证码按用户或注册邮箱、插件按插件 ID 统计）、**单邮箱单日接收上限**（按收件邮箱统计）与**平台单日发送上限**（全平台合计）。超出限额时发送会失败并写入通知记录，页面显示今日平台已发送数量；测试邮件不计入限额。邮件服务页不再设置管理员接收邮箱或事件订阅。
-- **机器人通知**：仅支持「梦璃」（QQ 机器人），与「梦璃」插件联动：**仅当 `mengli` 插件启用并加载成功时**才在通知管理中显示「机器人通知」页签与统计卡片；梦璃停用后入口隐藏、渠道配置保留但暂停自动发送与测试（接口返回 409），重新启用后恢复。渠道仅保留 QQ 官方机器人类型，AppID / AppSecret 自动从梦璃插件的持久化设置（`plugin_data` 中的 `appId` / `appSecret`，兼容 `qqAppId`、`botAppId` 等常见命名）读取，无需也不会在通知管理中手动填写；未读取到时回退到环境变量 `QQBOT_APP_ID` / `QQBOT_APP_SECRET`，仍缺失时接口返回 409 并提示先在梦璃插件中配置。可选择群聊（`group`）或私聊（`c2c`）并填写目标 OpenID，支持沙箱环境开关；宿主按官方机器人接口先向 `https://bots.qq.com/app/getAppAccessToken` 换取并缓存 access token，再调用 `/v2/groups/{openid}/messages` 或 `/v2/users/{openid}/messages` 主动发送文本消息（超过 1400 字自动分段、401 时刷新一次 token）；编辑渠道时还可从梦璃插件最近日志里的群聊 / 私聊会话直接选择推送目标，自动填入目标类型与 OpenID。API 地址可通过 `QQBOT_API_BASE`、`QQBOT_SANDBOX_API_BASE`、`QQBOT_TOKEN_URL` 覆盖。每个渠道可设置名称、目标、备注与订阅事件（默认「全部事件」，也可只订阅部分平台或插件事件）；渠道停用后保留配置，仍可手动发送测试。「新建通知渠道」弹窗内可直接发送测试消息，无需先保存。其他机器人类型（钉钉、飞书、企业微信、通用 Webhook）不再展示、创建或分发。
+- **机器人通知**：仅支持「梦璃」（QQ 机器人），与「梦璃」插件联动：**仅当 `mengli` 插件启用并加载成功时**才在通知管理中显示「机器人通知」页签与统计卡片；梦璃停用后入口隐藏、渠道配置保留但暂停自动发送与测试（接口返回 409），重新启用后恢复。渠道仅保留 QQ 官方机器人类型，AppID / AppSecret 不会在通知管理中手动填写，也不会写入 `notification_bots` 渠道表；每次发送按固定优先级实时读取：① 梦璃桥接共用的 `qqbot.env`（可用 `QQBOT_ENV_FILE` 指定，默认检查 `~/.config/mengli/qqbot.env` 与 `/home/swustmc/.config/mengli/qqbot.env`，键名为 `QQBOT_APPID` / `QQBOT_SECRET`，兼容 `QQBOT_APP_ID` / `QQBOT_APP_SECRET`）；② 环境变量或 `.env`（`QQBOT_APPID` / `QQBOT_SECRET`，兼容 `QQBOT_APP_ID` / `QQBOT_APP_SECRET`）；③ 梦璃插件专用字段 `plugin_data(mengli, credentials)` 或 `plugin_data(mengli, settings).qqbot`（仅读取 `appId` / `appSecret`，不再递归扫描任意键）。上游凭据修改后下一次发送自动生效；全部来源缺失时接口返回 409，并说明已检查的来源和缺少的字段，页面同时展示凭据来源。可选择群聊（`group`）或私聊（`c2c`）并填写目标 OpenID，支持沙箱环境开关；宿主按官方机器人接口先向 `https://bots.qq.com/app/getAppAccessToken` 换取并缓存 access token，再调用 `/v2/groups/{openid}/messages` 或 `/v2/users/{openid}/messages` 主动发送文本消息（超过 1400 字自动分段、401 时刷新一次 token）；编辑渠道时还可从梦璃插件最近日志里的群聊 / 私聊会话直接选择推送目标，自动填入目标类型与 OpenID。API 地址可通过 `QQBOT_API_BASE`、`QQBOT_SANDBOX_API_BASE`、`QQBOT_TOKEN_URL` 覆盖。每个渠道可设置名称、目标、备注与订阅事件（默认「全部事件」，也可只订阅部分平台或插件事件）；渠道停用后保留配置，仍可手动发送测试。「新建通知渠道」弹窗内可直接发送测试消息，无需先保存。其他机器人类型（钉钉、飞书、企业微信、通用 Webhook）不再展示、创建或分发。
 - **业务通知**：插件在 `plugin.json` 中声明 `notification` 通知能力后会自动注册到该页签，页面按清单展示插件信息（名称、版本、能力名称 / 描述、作者、插件 ID）、当前是否启用通知能力，并提供「前往通知管理」跳转按钮。该页只维护插件通知能力的统一总开关，不直接编辑各插件的详细通知配置；关闭后插件自动提醒与测试发送均停用。插件未启用或未加载成功时仍会显示卡片，但禁止切换并提示前往插件管理；插件被移除或删除通知能力声明后，重新扫描插件会自动从列表消失。内置「问题反馈」与「故障邮件通知」插件已按此约定适配，原有通知管理入口继续保留。
 - **消息模板**：标题模板和正文模板用于梦璃（QQ 机器人）通知消息，留空保存会恢复默认模板。支持 `{siteName}`、`{title}`、`{content}`、`{event}`、`{eventLabel}`、`{time}`、`{url}` 以及事件字段 `{username}`、`{nickname}`、`{email}`、`{textureName}`、`{textureType}`、`{playerName}` 等变量；模板页提供实时预览和点击插入变量。
 - **事件分发与插件通知事件**：平台内置事件包括 `user.registered`（新用户注册）、`user.password_reset`（密码重置）、`user.email.changed`（邮箱变更）、`texture.uploaded`（新材质上传）、`player.created`（新角色创建）。事件由宿主事件总线分发到所有启用的梦璃（QQ 机器人）渠道，通知任务在后台线程执行，不阻塞注册、上传等主流程。插件可通过 `PluginContext.registerNotificationEvent(event, label, description)` 注册自己的通知事件（例如 `feedback.created`），再通过 `PluginContext.emitNotification(event, title, content)` 或 `emitNotification(event, payload)` 触发；`payload` 支持 `title`、`content`、`message`、`url` 及自定义模板变量。插件注册的事件会出现在「机器人通知 → 已接入通知事件」中，可在通知渠道的订阅事件里勾选（选择「全部事件」会连同后续新增事件一起接收），插件停用或卸载后自动移除；已注册事件不能覆盖平台内置事件或 `mail.*` 事件。当前已接入的插件事件：
@@ -173,7 +173,7 @@ GET    /api/admin/notifications/logs
 DELETE /api/admin/notifications/logs
 ```
 
-数据位置：`data/swustmc.db` 的 `settings`（SMTP、发送限额、模板、插件通知能力开关）、`notification_bots`（梦璃 QQ 机器人渠道与兼容用的凭据快照）、`notification_quotas`（单用户 / 单邮箱 / 平台每日发送计数）与 `notification_logs`（平台外发邮件记录与机器人投递状态）；插件通知的详细配置仍保存在各插件自己的数据目录。由于 `settings` 中保存 SMTP 密码、`plugin_data` 与 `notification_bots` 中可能保存 AppSecret，请确保 `data/` 目录仅服务账号可读。
+数据位置：`data/swustmc.db` 的 `settings`（SMTP、发送限额、模板、插件通知能力开关）、`notification_bots`（梦璃 QQ 机器人渠道与目标配置，不保存 AppSecret 快照）、`notification_quotas`（单用户 / 单邮箱 / 平台每日发送计数）与 `notification_logs`（平台外发邮件记录与机器人投递状态）；插件通知的详细配置仍保存在各插件自己的数据目录。`settings` 中保存 SMTP 密码，QQ 机器人凭据保存在梦璃桥接 `qqbot.env` / 环境变量或梦璃插件专用字段中，请确保对应文件与 `data/` 目录仅服务账号可读。
 
 ## 环境变量
 
@@ -200,8 +200,9 @@ DELETE /api/admin/notifications/logs
 | `MAIL_PASSWORD` | 空 | SMTP 专用密码，不要使用账号登录密码 |
 | `MAIL_FROM` | 同 `MAIL_USERNAME` | 发信地址 |
 | `MAIL_FROM_NAME` | `星空社皮肤站` | 发件人显示名称 |
-| `QQBOT_APP_ID` | 空 | 可选：梦璃插件未提供 QQ 机器人 AppID 时的回退值 |
-| `QQBOT_APP_SECRET` | 空 | 可选：梦璃插件未提供 QQ 机器人 AppSecret 时的回退值 |
+| `QQBOT_APPID` / `QQBOT_APP_ID` | 空 | 可选：QQ 机器人 AppID（兼容两种命名；`qqbot.env` 优先级更高） |
+| `QQBOT_SECRET` / `QQBOT_APP_SECRET` | 空 | 可选：QQ 机器人 AppSecret（兼容两种命名） |
+| `QQBOT_ENV_FILE` | 空 | 可选：梦璃桥接 `qqbot.env` 路径；留空时检查 `~/.config/mengli/qqbot.env` 与 `/home/swustmc/.config/mengli/qqbot.env` |
 
 `.env` 与系统环境变量同时存在时，系统环境变量优先。
 

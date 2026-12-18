@@ -11,6 +11,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -48,11 +50,6 @@ public final class Notifications {
     private static final Duration HTTP_CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration HTTP_REQUEST_TIMEOUT = Duration.ofSeconds(10);
 
-    private static final List<String> QQ_APP_ID_KEYS = List.of(
-            "qqbotappid", "qqappid", "mengliqqappid", "officialappid", "appid", "botappid", "clientid");
-    private static final List<String> QQ_APP_SECRET_KEYS = List.of(
-            "qqbotappsecret", "qqappsecret", "mengliqqappsecret", "officialappsecret",
-            "appsecret", "botappsecret", "clientsecret");
     private static final String DEFAULT_TITLE_TEMPLATE = "【{siteName}】{title}";
     private static final String DEFAULT_BODY_TEMPLATE = """
             {content}
@@ -254,12 +251,14 @@ public final class Notifications {
     }
 
     private Map<String, Object> botCredentialsView() {
-        QqCredentials creds = mengliCredentials();
+        QqCredentials creds = resolveQqCredentials();
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("configured", !creds.appId().isEmpty() && !creds.appSecret().isEmpty());
         item.put("appId", creds.appId());
         item.put("appSecretConfigured", !creds.appSecret().isEmpty());
         item.put("source", creds.source());
+        item.put("sourceLabel", credentialSourceLabel(creds.source()));
+        item.put("message", creds.message());
         return item;
     }
 
@@ -463,7 +462,7 @@ public final class Notifications {
         item.put("remark", Authz.str(row.get("remark")));
         item.put("createdAt", Authz.str(row.get("created_at")));
         item.put("updatedAt", Authz.str(row.get("updated_at")));
-        QqCredentials creds = resolveQqCredentials(row);
+        QqCredentials creds = resolveQqCredentials();
         String appId = creds.appId();
         String targetType = Authz.str(row.get("target_type"));
         String targetId = Authz.str(row.get("target_id"));
@@ -503,7 +502,7 @@ public final class Notifications {
                  events, remark, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, id, draft.name(), draft.type(), draft.enabled() ? 1 : 0, draft.webhookUrl(), draft.secret(),
-                draft.appId(), draft.appSecret(), draft.targetType(), draft.targetId(), draft.sandbox() ? 1 : 0,
+                "", "", draft.targetType(), draft.targetId(), draft.sandbox() ? 1 : 0,
                 Json.stringify(draft.events()), draft.remark(), now, now);
         return botView(botRow(id));
     }
@@ -519,7 +518,7 @@ public final class Notifications {
                     target_type = ?, target_id = ?, sandbox = ?, events = ?, remark = ?, updated_at = ?
                 WHERE id = ?
                 """, draft.name(), draft.type(), draft.enabled() ? 1 : 0, draft.webhookUrl(), draft.secret(),
-                draft.appId(), draft.appSecret(), draft.targetType(), draft.targetId(), draft.sandbox() ? 1 : 0,
+                "", "", draft.targetType(), draft.targetId(), draft.sandbox() ? 1 : 0,
                 Json.stringify(draft.events()), draft.remark(), Security.isoNow(), id);
         return botView(botRow(id));
     }
@@ -658,10 +657,9 @@ public final class Notifications {
                 ? normalizeEvents(body.get("events"), fallbackEvents) : fallbackEvents;
         String remark = body.containsKey("remark") ? cleanRemark(body.get("remark"))
                 : (has ? Authz.str(existing.get("remark")) : "");
-        QqCredentials creds = resolveQqCredentials(existing);
+        QqCredentials creds = resolveQqCredentials();
         if (creds.appId().isEmpty() || creds.appSecret().isEmpty()) {
-            throw new Web.HttpError(409, "mengli_credentials_missing",
-                    "未在梦璃插件中找到 QQ 机器人 AppID / AppSecret，请先在梦璃插件中配置后再试");
+            throw new Web.HttpError(409, "mengli_credentials_missing", creds.message());
         }
         String targetType = body.containsKey("targetType") ? cleanQqTargetType(body.get("targetType"))
                 : (has ? Authz.str(existing.get("target_type")) : "");
@@ -678,96 +676,169 @@ public final class Notifications {
     // ------------------------------------------------------------------ 梦璃机器人凭据
 
     /**
-     * 从梦璃插件的持久化设置（plugin_data）中自动读取 QQ 机器人 AppID / AppSecret；
-     * 未提供时回退到环境变量 QQBOT_APP_ID / QQBOT_APP_SECRET。
+     * 读取 QQ 机器人 AppID / AppSecret 的优先级：
+     * 1. 梦璃桥接共用的 qqbot.env（显式 QQBOT_ENV_FILE，或 ~/.config/mengli/qqbot.env、/home/swustmc/.config/mengli/qqbot.env）
+     * 2. 环境变量 / .env（QQBOT_APPID + QQBOT_SECRET，兼容 QQBOT_APP_ID + QQBOT_APP_SECRET）
+     * 3. 梦璃插件专用字段：plugin_data(mengli, credentials) 或 plugin_data(mengli, settings).qqbot
+     *
+     * 通知渠道表不再保存凭据快照，每次发送都按以上来源实时解析。
      */
-    private QqCredentials mengliCredentials() {
-        String appId = null;
-        String appSecret = null;
-        String source = "";
+    private QqCredentials resolveQqCredentials() {
+        List<String> problems = new ArrayList<>();
+
+        // 1. 梦璃桥接配置文件（与机器人桥接共用同一份明文凭据）
+        for (Path file : qqbotEnvCandidates()) {
+            if (!Files.isRegularFile(file)) continue;
+            try {
+                Map<String, String> values = parseEnvFile(Files.readAllLines(file, StandardCharsets.UTF_8));
+                String appId = firstNonBlank(values.get("QQBOT_APPID"), values.get("QQBOT_APP_ID"));
+                String appSecret = firstNonBlank(values.get("QQBOT_SECRET"), values.get("QQBOT_APP_SECRET"));
+                if (!appId.isEmpty() && !appSecret.isEmpty()) {
+                    return new QqCredentials(appId, appSecret, "qqbot_env_file", "");
+                }
+                problems.add("配置文件 " + file + " 缺少 " + missingCredentialFields(appId, appSecret));
+            } catch (Exception e) {
+                problems.add("读取配置文件 " + file + " 失败：" + errorText(e));
+            }
+            break;
+        }
+
+        // 2. 环境变量 / .env
+        String envAppId = firstNonBlank(config.qqBotAppId);
+        String envAppSecret = firstNonBlank(config.qqBotAppSecret);
+        if (!envAppId.isEmpty() && !envAppSecret.isEmpty()) {
+            return new QqCredentials(envAppId, envAppSecret, "env", "");
+        }
+        if (!envAppId.isEmpty() || !envAppSecret.isEmpty()) {
+            problems.add("环境变量缺少 " + missingCredentialFields(envAppId, envAppSecret));
+        }
+
+        // 3. 梦璃插件专用字段（不做全量递归匹配）
+        PluginCredentials plugin = pluginDataCredentials(problems);
+        if (!plugin.appId().isEmpty() && !plugin.appSecret().isEmpty()) {
+            return new QqCredentials(plugin.appId(), plugin.appSecret(), "mengli", "");
+        }
+        if (!plugin.appId().isEmpty() || !plugin.appSecret().isEmpty()) {
+            problems.add("梦璃插件专用字段缺少 " + missingCredentialFields(plugin.appId(), plugin.appSecret()));
+        }
+
+        String message = "未找到可用的 QQ 机器人 AppID / AppSecret。已检查：梦璃桥接 qqbot.env、环境变量 "
+                + "QQBOT_APPID / QQBOT_SECRET（兼容 QQBOT_APP_ID / QQBOT_APP_SECRET）、梦璃插件 "
+                + "settings.qqbot 或 credentials。";
+        if (!problems.isEmpty()) message += " " + String.join("；", problems);
+        return new QqCredentials("", "", "missing", message);
+    }
+
+    private List<Path> qqbotEnvCandidates() {
+        List<Path> files = new ArrayList<>();
+        if (config.qqBotEnvFile != null && !config.qqBotEnvFile.isBlank()) {
+            try {
+                files.add(Path.of(config.qqBotEnvFile).toAbsolutePath().normalize());
+            } catch (Exception e) {
+                Log.warn("QQBOT_ENV_FILE 路径无效：" + e.getMessage());
+            }
+            return files;
+        }
+        String home = System.getProperty("user.home", "");
+        if (!home.isBlank()) {
+            try {
+                files.add(Path.of(home, ".config", "mengli", "qqbot.env").toAbsolutePath().normalize());
+            } catch (Exception ignored) {
+            }
+        }
         try {
-            for (Map<String, Object> row : db.query(
-                    "SELECT key, value FROM plugin_data WHERE plugin_id = 'mengli'")) {
-                String key = Authz.str(row.get("key"));
-                if ("logs".equals(key) || "memory".equals(key) || "memory_overrides".equals(key)
-                        || "blacklist".equals(key) || "bindings".equals(key)) {
-                    continue;
-                }
-                String raw = Authz.str(row.get("value"));
-                if (raw.isBlank() || raw.length() > 200000) continue;
-                Object parsed;
-                try {
-                    parsed = Json.MAPPER.readValue(raw, Object.class);
-                } catch (Exception e) {
-                    continue;
-                }
-                if (appId == null) appId = findNestedCredential(parsed, QQ_APP_ID_KEYS);
-                if (appSecret == null) appSecret = findNestedCredential(parsed, QQ_APP_SECRET_KEYS);
-                if (appId != null && appSecret != null) {
-                    source = "mengli";
-                    break;
+            Path shared = Path.of("/home/swustmc/.config/mengli/qqbot.env");
+            if (!files.contains(shared)) files.add(shared);
+        } catch (Exception ignored) {
+        }
+        return files;
+    }
+
+    private static Map<String, String> parseEnvFile(List<String> lines) {
+        Map<String, String> values = new LinkedHashMap<>();
+        for (String raw : lines) {
+            if (raw == null) continue;
+            String line = raw.replace("\uFEFF", "").trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            if (line.startsWith("export ")) line = line.substring(7).trim();
+            int eq = line.indexOf('=');
+            if (eq <= 0) continue;
+            String key = line.substring(0, eq).trim();
+            String value = line.substring(eq + 1).trim();
+            if (value.length() >= 2) {
+                char first = value.charAt(0);
+                char last = value.charAt(value.length() - 1);
+                if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+                    value = value.substring(1, value.length() - 1);
                 }
             }
+            if (!key.isEmpty()) values.put(key, value);
+        }
+        return values;
+    }
+
+    private PluginCredentials pluginDataCredentials(List<String> problems) {
+        String appId = "";
+        String appSecret = "";
+
+        Map<String, Object> credentials = pluginDataMap("credentials", problems);
+        if (credentials != null) {
+            ScopedCredential scoped = scopedCredential(credentials);
+            appId = scoped.appId();
+            appSecret = scoped.appSecret();
+            if (!appId.isEmpty() && !appSecret.isEmpty()) return new PluginCredentials(appId, appSecret);
+        }
+
+        Map<String, Object> settings = pluginDataMap("settings", problems);
+        if (settings != null) {
+            for (Map.Entry<String, Object> entry : settings.entrySet()) {
+                if (!"qqbot".equals(normalizeCredentialKey(entry.getKey()))) continue;
+                if (!(entry.getValue() instanceof Map<?, ?> nested)) continue;
+                ScopedCredential scoped = scopedCredential(mapOf(nested));
+                if (appId.isEmpty()) appId = scoped.appId();
+                if (appSecret.isEmpty()) appSecret = scoped.appSecret();
+                break;
+            }
+        }
+        return new PluginCredentials(appId, appSecret);
+    }
+
+    private Map<String, Object> pluginDataMap(String key, List<String> problems) {
+        Map<String, Object> row = db.one(
+                "SELECT value FROM plugin_data WHERE plugin_id = 'mengli' AND key = ?", key);
+        if (row == null) return null;
+        String raw = Authz.str(row.get("value"));
+        if (raw.isBlank()) return null;
+        try {
+            Object parsed = Json.MAPPER.readValue(raw, Object.class);
+            if (parsed instanceof Map<?, ?> map) return mapOf(map);
+            problems.add("梦璃插件字段 " + key + " 不是 JSON 对象");
         } catch (Exception e) {
-            Log.warn("读取梦璃插件机器人凭据失败：" + e.getMessage());
-        }
-        if (appId != null && appSecret != null) source = "mengli";
-        if (appId == null && config.qqBotAppId != null && !config.qqBotAppId.isBlank()) {
-            appId = config.qqBotAppId;
-            if (source.isEmpty()) source = "env";
-        }
-        if (appSecret == null && config.qqBotAppSecret != null && !config.qqBotAppSecret.isBlank()) {
-            appSecret = config.qqBotAppSecret;
-            if (source.isEmpty()) source = "env";
-        }
-        if (appId == null || appSecret == null) {
-            if (appId != null || appSecret != null) source = source.isEmpty() ? "mengli" : source;
-        }
-        return new QqCredentials(appId == null ? "" : appId.trim(), appSecret == null ? "" : appSecret.trim(), source);
-    }
-
-    private QqCredentials resolveQqCredentials(Map<String, Object> row) {
-        QqCredentials live = mengliCredentials();
-        String appId = live.appId();
-        String appSecret = live.appSecret();
-        if (row != null) {
-            if (appId.isEmpty()) appId = Authz.str(row.get("app_id")).trim();
-            if (appSecret.isEmpty()) appSecret = Authz.str(row.get("app_secret")).trim();
-        }
-        String source = live.source();
-        if (source.isEmpty() && row != null && (!Authz.str(row.get("app_id")).isBlank() || !Authz.str(row.get("app_secret")).isBlank())) {
-            source = "stored";
-        }
-        return new QqCredentials(appId, appSecret, source);
-    }
-
-    private static String findNestedCredential(Object node, List<String> candidateKeys) {
-        for (String key : candidateKeys) {
-            String found = findExactScalar(node, key);
-            if (found != null) return found;
+            problems.add("解析梦璃插件字段 " + key + " 失败");
         }
         return null;
     }
 
-    private static String findExactScalar(Object node, String wanted) {
-        if (node instanceof Map<?, ?> map) {
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                if (wanted.equals(normalizeCredentialKey(entry.getKey()))) {
-                    String value = credentialScalar(entry.getValue());
-                    if (value != null) return value;
-                }
-            }
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                String found = findExactScalar(entry.getValue(), wanted);
-                if (found != null) return found;
-            }
-        } else if (node instanceof List<?> list) {
-            for (Object item : list) {
-                String found = findExactScalar(item, wanted);
-                if (found != null) return found;
-            }
+    private static ScopedCredential scopedCredential(Map<String, Object> map) {
+        String appId = "";
+        String appSecret = "";
+        for (Map.Entry<String, Object> entry : map.entrySet()) {
+            String key = normalizeCredentialKey(entry.getKey());
+            String value = credentialScalar(entry.getValue());
+            if (value == null) continue;
+            if (appId.isEmpty() && isQqAppIdKey(key)) appId = value;
+            if (appSecret.isEmpty() && isQqAppSecretKey(key)) appSecret = value;
         }
-        return null;
+        return new ScopedCredential(appId, appSecret);
+    }
+
+    private static boolean isQqAppIdKey(String key) {
+        return "appid".equals(key) || "qqappid".equals(key) || "qqbotappid".equals(key);
+    }
+
+    private static boolean isQqAppSecretKey(String key) {
+        return "appsecret".equals(key) || "qqappsecret".equals(key)
+                || "qqbotappsecret".equals(key) || "qqbotsecret".equals(key);
     }
 
     private static String normalizeCredentialKey(Object key) {
@@ -782,6 +853,28 @@ public final class Notifications {
             return text.isEmpty() ? null : text;
         }
         return null;
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.trim().isEmpty()) return value.trim();
+        }
+        return "";
+    }
+
+    private static String missingCredentialFields(String appId, String appSecret) {
+        if (appId.isEmpty() && appSecret.isEmpty()) return "AppID 与 AppSecret";
+        return appId.isEmpty() ? "AppID" : "AppSecret";
+    }
+
+    private static String credentialSourceLabel(String source) {
+        if (source == null) return "未配置";
+        return switch (source) {
+            case "qqbot_env_file" -> "梦璃桥接配置 qqbot.env";
+            case "env" -> "环境变量";
+            case "mengli" -> "梦璃插件专用字段";
+            default -> "未配置";
+        };
     }
 
     // ------------------------------------------------------------------ 发送记录
@@ -863,7 +956,7 @@ public final class Notifications {
                         "SELECT * FROM notification_bots WHERE enabled = 1 AND type = 'qqbot' ORDER BY created_at ASC, id ASC")) {
                     List<String> events = storedEvents(row.get("events"), List.of(WILDCARD));
                     if (!subscribed(events, key)) continue;
-                    QqCredentials creds = resolveQqCredentials(row);
+                    QqCredentials creds = resolveQqCredentials();
                     BotChannel channel = new BotChannel(
                             Authz.str(row.get("id")),
                             Authz.str(row.get("name")),
@@ -1005,6 +1098,10 @@ public final class Notifications {
 
     private DeliveryResult deliverQqBot(BotChannel channel, Message message) {
         long start = System.nanoTime();
+        if (channel.appId == null || channel.appId.isBlank()
+                || channel.appSecret == null || channel.appSecret.isBlank()) {
+            return DeliveryResult.fail("未配置梦璃 QQ 机器人 AppID / AppSecret", elapsedMs(start));
+        }
         try {
             String title = renderTitle(setting(KEY_TITLE_TEMPLATE, DEFAULT_TITLE_TEMPLATE), message, "");
             String body = renderTemplate(setting(KEY_BODY_TEMPLATE, DEFAULT_BODY_TEMPLATE), message, null).trim();
@@ -1717,7 +1814,13 @@ public final class Notifications {
     private record PluginEvent(String key, String label, String description, String pluginId) {
     }
 
-    private record QqCredentials(String appId, String appSecret, String source) {
+    private record QqCredentials(String appId, String appSecret, String source, String message) {
+    }
+
+    private record PluginCredentials(String appId, String appSecret) {
+    }
+
+    private record ScopedCredential(String appId, String appSecret) {
     }
 
     private record BotType(String value, String label, String hint, boolean needsSecret) {
