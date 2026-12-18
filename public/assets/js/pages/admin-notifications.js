@@ -7,18 +7,14 @@ import * as ui from '../ui.js';
 const esc = ui.escapeHtml;
 const TABS = ['email', 'bots', 'business', 'templates', 'logs'];
 const TAB_HINTS = {
-  email: 'SMTP 配置对验证码邮件、插件邮件与通知邮件统一生效',
-  bots: '渠道保存后立即生效，签名密钥仅保存在服务端',
+  email: 'SMTP 配置对验证码、插件邮件与测试邮件统一生效',
+  bots: '仅保留梦璃（QQ 机器人）渠道，凭据自动读取梦璃插件',
   business: '整合反馈插件与故障邮件通知的配置、状态和测试发送',
-  templates: '邮件与机器人共用同一套消息模板',
-  logs: '最多保留最近 1000 条投递记录',
+  templates: '消息模板仅用于梦璃（QQ 机器人）通知',
+  logs: '平台对外发送的邮件记录，最多保留最近 1000 条',
 };
 const BOT_ICONS = {
   qqbot: 'bot-message-square',
-  dingtalk: 'message-square',
-  feishu: 'send',
-  wecom: 'messages-square',
-  webhook: 'link',
 };
 const FEEDBACK_VARS = [
   ['title', '反馈标题'],
@@ -34,13 +30,6 @@ const FEEDBACK_VARS = [
   ['message', '提醒说明'],
   ['siteName', '站点简称'],
 ];
-const BOT_PLACEHOLDERS = {
-  dingtalk: 'https://oapi.dingtalk.com/robot/send?access_token=...',
-  feishu: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
-  wecom: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
-  webhook: 'https://example.com/hooks/notify',
-};
-
 function emptyTable(text, iconName = 'moon') {
   return `<div class="empty-state compact"><span class="empty-icon">${icon(iconName)}</span><p>${esc(text)}</p></div>`;
 }
@@ -90,7 +79,7 @@ function renderEventPicker(events, selected, disabled, extraAttrs = '') {
         <input type="checkbox" data-event-all ${allSelected ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
         <span>
           <strong>全部事件</strong>
-          <small>订阅所有平台事件，后续新增事件也会自动接收（<code>*</code>）。</small>
+          <small>订阅所有平台事件与插件注册的通知事件，后续新增事件也会自动接收（<code>*</code>）。</small>
         </span>
       </label>
       <div class="notify-event-grid">
@@ -102,7 +91,7 @@ function renderEventPicker(events, selected, disabled, extraAttrs = '') {
               selectedSet.has(event.key) ? 'checked' : ''
             } ${disabled || allSelected ? 'disabled' : ''} />
             <span>
-              <strong>${esc(event.label)}</strong>
+              <strong>${esc(event.label)}${event.source === 'plugin' ? ` <span class="type-pill muted">插件</span>` : ''}</strong>
               <small>${esc(event.description)}</small>
               <code>${esc(event.key)}</code>
             </span>
@@ -162,7 +151,7 @@ export async function renderNotifications(main, ctx) {
     overview: null,
     canEdit,
     canTest,
-    logFilters: { kind: 'all', failedOnly: false, keyword: '', page: 1, perPage: 10 },
+    logFilters: { failedOnly: false, keyword: '', page: 1, perPage: 10 },
     logs: { items: [], total: 0, page: 1, perPage: 10, pages: 1 },
   };
 
@@ -196,7 +185,7 @@ export async function renderNotifications(main, ctx) {
         <div>
           <p class="eyebrow">NOTIFICATIONS</p>
           <h2>通知管理</h2>
-          <p>统一管理平台邮件与群机器人通知，配置 SMTP、订阅站点事件、编辑消息模板并追踪每次投递。</p>
+          <p>统一管理平台邮件服务与梦璃（QQ 机器人）通知，配置 SMTP、编辑消息模板并查看平台对外发送的邮件记录。</p>
         </div>
         <div class="admin-head-actions">
           <button class="btn btn-ghost" type="button" data-action="refresh-notifications">${icon('refresh')}刷新配置</button>
@@ -205,7 +194,7 @@ export async function renderNotifications(main, ctx) {
       <section class="stat-grid" data-notify-stats></section>
       <div class="notify-tabs-row">
         <div class="segmented notify-tabs" role="tablist" aria-label="通知管理分类">
-          <button type="button" data-tab="email" role="tab">${icon('mail')}<span>邮件通知</span></button>
+          <button type="button" data-tab="email" role="tab">${icon('mail')}<span>邮件服务</span></button>
           ${
             botTabAvailable()
               ? `<button type="button" data-tab="bots" role="tab">${icon('bot')}<span>机器人通知</span><span class="notify-tab-count" data-bot-count>0</span></button>`
@@ -247,36 +236,36 @@ export async function renderNotifications(main, ctx) {
     const summary = state.overview.summary || {};
     const botAvailable = botTabAvailable();
     host.classList.toggle('no-bot-stat', !botAvailable);
-    const emailText = summary.emailReady ? '已启用' : '未启用';
-    const emailHint = summary.emailReady
-      ? `触发时发送至 ${summary.emailRecipients ?? 0} 个邮箱`
-      : summary.mailReady
-        ? 'SMTP 已就绪，邮件通知尚未启用'
-        : '请完善 SMTP 配置并启用邮件服务';
+    const mailText = summary.mailReady ? '已启用' : summary.mailEnabled ? '未就绪' : '未启用';
+    const mailHint = summary.mailReady
+      ? '用于验证码、插件与测试邮件'
+      : summary.mailEnabled
+        ? 'SMTP 配置尚未完整'
+        : '请在「邮件服务」中启用并配置 SMTP';
     host.innerHTML = `
       <article class="stat-card">
         <span class="stat-icon">${icon('mail')}</span>
-        <div><strong>${esc(emailText)}</strong><span>邮件通道</span></div>
-        <small>${esc(emailHint)}</small>
+        <div><strong>${esc(mailText)}</strong><span>平台邮件服务</span></div>
+        <small>${esc(mailHint)}</small>
       </article>
       ${
         botAvailable
           ? `<article class="stat-card">
         <span class="stat-icon">${icon('bot')}</span>
-        <div><strong>${summary.enabledBots ?? 0}/${summary.bots ?? 0}</strong><span>机器人通道启用</span></div>
-        <small>QQ 机器人 / 钉钉 / 飞书 / 企业微信 / Webhook</small>
+        <div><strong>${summary.enabledBots ?? 0}/${summary.bots ?? 0}</strong><span>梦璃机器人渠道启用</span></div>
+        <small>梦璃（QQ 机器人）</small>
       </article>`
           : ''
       }
       <article class="stat-card">
         <span class="stat-icon">${icon('circle-check')}</span>
-        <div><strong>${summary.sentToday ?? 0}</strong><span>今日发送成功</span></div>
-        <small>包含测试消息与自动通知</small>
+        <div><strong>${summary.sentToday ?? 0}</strong><span>今日邮件发送成功</span></div>
+        <small>平台外发邮件与测试邮件</small>
       </article>
       <article class="stat-card">
         <span class="stat-icon">${icon('circle-alert')}</span>
-        <div><strong>${summary.failedToday ?? 0}</strong><span>今日发送失败</span></div>
-        <small>累计 ${summary.totalLogs ?? 0} 条通知记录</small>
+        <div><strong>${summary.failedToday ?? 0}</strong><span>今日邮件发送失败</span></div>
+        <small>累计 ${summary.totalLogs ?? 0} 条邮件发送记录</small>
       </article>
     `;
     const count = main.querySelector('[data-bot-count]');
@@ -354,23 +343,19 @@ export async function renderNotifications(main, ctx) {
   // ---------------------------------------------------------------- 邮件通知
 
   function renderEmailTab() {
-    const { email, events, testEmail } = state.overview;
+    const { email, testEmail } = state.overview;
     const disabled = canEdit ? '' : 'disabled';
-    const channelReady = Boolean(email.enabled && email.smtpReady);
+    const serviceReady = Boolean(email.serviceEnabled && email.smtpReady);
     return `
       <div class="notify-layout">
         <form class="panel form-stack" data-email-form>
           <div class="panel-head">
-            <div><p class="eyebrow">EMAIL CHANNEL</p><h3>邮件通知</h3></div>
-            ${statusPill(channelReady, '可用', email.enabled ? '未就绪' : '已关闭')}
+            <div><p class="eyebrow">MAIL SERVICE</p><h3>邮件服务</h3></div>
+            ${statusPill(serviceReady, '可用', email.serviceEnabled ? '未就绪' : '已停用')}
           </div>
           ${canEdit ? '' : permissionNotice('system:notification:edit')}
           <label class="switch-field">
-            <span><strong>启用邮件通知</strong><small>平台事件触发时，向下方接收邮箱发送提醒邮件。</small></span>
-            <input type="checkbox" name="enabled" ${email.enabled ? 'checked' : ''} ${disabled} />
-          </label>
-          <label class="switch-field">
-            <span><strong>启用平台邮件服务</strong><small>统一控制全部外发邮件；关闭后注册、找回密码等验证码邮件与通知邮件都无法发送。</small></span>
+            <span><strong>启用平台邮件服务</strong><small>统一控制全部外发邮件；关闭后注册、找回密码、修改密码、更换邮箱等验证码邮件、插件邮件与测试邮件都无法发送。</small></span>
             <input type="checkbox" name="serviceEnabled" ${email.serviceEnabled ? 'checked' : ''} ${disabled} />
           </label>
 
@@ -416,41 +401,36 @@ export async function renderNotifications(main, ctx) {
               <input name="fromName" maxlength="60" value="${esc(email.fromName)}" placeholder="星空社皮肤站" ${disabled} />
             </label>
           </div>
-
-          <div class="notify-section-title">${icon('inbox')}<span>接收与订阅</span></div>
+          <div class="notify-section-title">${icon('send')}<span>发送限额</span></div>
           <div class="notify-config-grid">
             <label class="field">
-              <span>单日接收上限（按收件邮箱）</span>
+              <span>单用户单日发送上限</span>
+              <input name="userSendLimit" type="number" min="1" max="1000" step="1" required value="${
+                Number(email.userSendLimit) || 10
+              }" ${disabled} />
+              <small class="field-hint">同一用户（或同一请求身份）每天最多触发的平台外发邮件数量（1–1000）；测试邮件不计入限额。</small>
+            </label>
+            <label class="field">
+              <span>单邮箱单日接收上限</span>
               <input name="receiveLimit" type="number" min="1" max="1000" step="1" required value="${
                 Number(email.receiveLimit) || 10
               }" ${disabled} />
-              <small class="field-hint">同一邮箱每天最多收到的平台通知邮件数量（1–1000）；测试邮件不计入。</small>
+              <small class="field-hint">同一收件邮箱每天最多收到的平台邮件数量（1–1000）；测试邮件不计入限额。</small>
             </label>
-            <label class="field">
-              <span>单日发送上限（平台总计）</span>
-              <input name="sendLimit" type="number" min="1" max="1000" step="1" required value="${
-                Number(email.sendLimit) || 10
+            <label class="field notify-span-2">
+              <span>平台单日发送上限</span>
+              <input name="platformSendLimit" type="number" min="1" max="1000" step="1" required value="${
+                Number(email.platformSendLimit) || 10
               }" ${disabled} />
-              <small class="field-hint">平台每天最多发送的通知邮件总数（1–1000），超出后当天剩余通知将跳过发送。</small>
+              <small class="field-hint">全平台每天最多发送的邮件总数（1–1000），今日已发送 ${
+                Number(email.sentToday) || 0
+              } 封；测试邮件不计入限额。</small>
             </label>
-          </div>
-          <label class="field">
-            <span>接收邮箱</span>
-            <textarea name="recipients" rows="3" placeholder="${esc(email.defaultRecipient || 'admin@example.com')}" ${disabled}>${esc(
-              (email.recipients || []).join('\n')
-            )}</textarea>
-            <small class="field-hint">每行一个邮箱，最多 20 个。留空时默认发送到管理员邮箱 ${
-              esc(email.defaultRecipient || '—')
-            }。</small>
-          </label>
-          <div class="field">
-            <span>订阅事件</span>
-            ${renderEventPicker(events, email.events, !canEdit, 'data-email-event-picker')}
           </div>
           <div class="form-error" data-email-error hidden></div>
           ${
             canEdit
-              ? `<div class="notify-form-actions"><button class="btn btn-primary" type="submit">${icon('save')}保存邮件配置</button></div>`
+              ? `<div class="notify-form-actions"><button class="btn btn-primary" type="submit">${icon('save')}保存邮件服务配置</button></div>`
               : ''
           }
         </form>
@@ -458,23 +438,21 @@ export async function renderNotifications(main, ctx) {
         <div class="notify-side">
           <div class="panel">
             <div class="panel-head">
-              <div><p class="eyebrow">STATUS</p><h3>通道状态</h3></div>
-              ${statusPill(channelReady, '可用', '未就绪')}
+              <div><p class="eyebrow">STATUS</p><h3>服务状态</h3></div>
+              ${statusPill(serviceReady, '可用', '未就绪')}
             </div>
             <dl class="runtime-list">
-              <div><dt>邮件通知</dt><dd>${email.enabled ? '已启用' : '已关闭'}</dd></div>
               <div><dt>平台邮件服务</dt><dd>${email.serviceEnabled ? '已启用' : '已关闭'}</dd></div>
               <div><dt>SMTP 配置</dt><dd>${email.smtpReady ? '完整可用' : '未就绪'}</dd></div>
               <div><dt>发信服务器</dt><dd><code>${email.host ? `${esc(email.host)}:${email.port}${email.ssl ? ' / SSL' : ''}` : '未填写'}</code></dd></div>
               <div><dt>发件人</dt><dd>${email.from ? `${esc(email.fromName || '')} &lt;${esc(email.from)}&gt;` : '未配置'}</dd></div>
-              <div><dt>接收邮箱</dt><dd>${(email.recipients || []).length} 个</dd></div>
-              <div><dt>今日已发送</dt><dd>${Number(email.sentToday) || 0} / ${Number(email.sendLimit) || 10}</dd></div>
+              <div><dt>今日平台已发送</dt><dd>${Number(email.sentToday) || 0} / ${Number(email.platformSendLimit) || 10}</dd></div>
             </dl>
             <div class="panel-divider"></div>
             <form class="form-stack notify-test-box" data-email-test-form>
               <div>
                 <h4 class="panel-subtitle">发送测试邮件</h4>
-                <p class="field-hint">测试会使用最近保存的 SMTP 配置与「消息模板」中的当前模板。</p>
+                <p class="field-hint">测试会使用最近保存的 SMTP 配置向该邮箱发送一封测试邮件，成功或失败都会记入「通知记录」。</p>
               </div>
               <label class="field">
                 <span>测试收件邮箱</span>
@@ -486,23 +464,7 @@ export async function renderNotifications(main, ctx) {
                 canTest ? '' : 'disabled title="缺少 system:notification:test 权限"'
               }>${icon('send')}发送测试邮件</button>
             </form>
-            <div class="notify-note">${icon('shield-check')}<span>SMTP 密码仅保存在服务端，页面不会回显。保存后立即生效，无需重启服务。</span></div>
-          </div>
-          <div class="panel">
-            <div class="panel-head"><div><p class="eyebrow">EVENTS</p><h3>已接入事件</h3></div></div>
-            <div class="notify-event-legend">
-              ${events
-                .map(
-                  (event) => `
-                <div>
-                  <strong>${esc(event.label)}</strong>
-                  <code>${esc(event.key)}</code>
-                  <small>${esc(event.description)}</small>
-                </div>`
-                )
-                .join('')}
-            </div>
-            <p class="field-hint">宿主通过事件总线分发的其他事件可被「全部事件（*）」订阅，便于后续扩展。</p>
+            <div class="notify-note">${icon('shield-check')}<span>SMTP 密码仅保存在服务端，页面不会回显。保存后立即生效，无需重启服务。验证码、插件邮件与测试邮件都会记入「通知记录」。</span></div>
           </div>
         </div>
       </div>
@@ -511,9 +473,7 @@ export async function renderNotifications(main, ctx) {
 
   function bindEmailTab(view) {
     const form = view.querySelector('[data-email-form]');
-    const picker = view.querySelector('[data-email-event-picker]');
     const errorBox = form?.querySelector('[data-email-error]');
-    bindEventPicker(picker);
     const clearPassword = form?.elements?.clearPassword;
     const passwordInput = form?.elements?.password;
     clearPassword?.addEventListener('change', () => {
@@ -529,29 +489,27 @@ export async function renderNotifications(main, ctx) {
       event.preventDefault();
       if (!canEdit) return;
       if (errorBox) errorBox.hidden = true;
-      const receiveLimit = Number(form.elements.receiveLimit.value);
-      const sendLimit = Number(form.elements.sendLimit.value);
-      if (!Number.isInteger(receiveLimit) || receiveLimit < 1 || receiveLimit > 1000) {
-        if (errorBox) {
-          errorBox.hidden = false;
-          errorBox.textContent = '单日接收上限需为 1–1000 的整数';
+      const limitFields = [
+        ['userSendLimit', '单用户单日发送上限'],
+        ['receiveLimit', '单邮箱单日接收上限'],
+        ['platformSendLimit', '平台单日发送上限'],
+      ];
+      const limits = {};
+      for (const [name, label] of limitFields) {
+        const value = Number(form.elements[name]?.value);
+        if (!Number.isInteger(value) || value < 1 || value > 1000) {
+          if (errorBox) {
+            errorBox.hidden = false;
+            errorBox.textContent = `${label}需为 1–1000 的整数`;
+          }
+          return;
         }
-        return;
-      }
-      if (!Number.isInteger(sendLimit) || sendLimit < 1 || sendLimit > 1000) {
-        if (errorBox) {
-          errorBox.hidden = false;
-          errorBox.textContent = '单日发送上限需为 1–1000 的整数';
-        }
-        return;
+        limits[name] = value;
       }
       const button = form.querySelector('button[type="submit"]');
       const portRaw = form.elements.port.value.trim();
       ui.setButtonLoading(button, true, '保存中…');
       const payload = {
-        enabled: form.elements.enabled.checked,
-        receiveLimit,
-        sendLimit,
         serviceEnabled: form.elements.serviceEnabled.checked,
         host: form.elements.host.value.trim(),
         port: portRaw === '' ? 465 : Number(portRaw),
@@ -561,8 +519,7 @@ export async function renderNotifications(main, ctx) {
         clearPassword: Boolean(form.elements.clearPassword?.checked),
         from: form.elements.from.value.trim(),
         fromName: form.elements.fromName.value.trim(),
-        recipients: form.elements.recipients.value,
-        events: selectedEvents(picker),
+        ...limits,
       };
       try {
         const result = await api.put('/admin/notifications/email', payload);
@@ -570,7 +527,7 @@ export async function renderNotifications(main, ctx) {
         state.overview.summary = result.summary;
         renderStats();
         renderActiveTab();
-        ui.toast('邮件通知配置已保存并生效', 'success');
+        ui.toast('邮件服务配置已保存并生效', 'success');
       } catch (error) {
         ui.setButtonLoading(button, false);
         if (errorBox) {
@@ -625,15 +582,7 @@ export async function renderNotifications(main, ctx) {
             <span class="notify-bot-icon">${icon(BOT_ICONS[bot.type] || 'bot')}</span>
             <div>
               <strong>${esc(bot.name)}</strong>
-              <small>${esc(bot.typeLabel)}${
-                bot.type === 'qqbot'
-                  ? bot.appSecretConfigured
-                    ? ' · 已配置 AppSecret'
-                    : ''
-                  : bot.secretConfigured
-                    ? ' · 已配置签名密钥'
-                    : ''
-              }</small>
+              <small>${esc(bot.typeLabel)}${bot.appSecretConfigured ? ' · 已配置 AppSecret' : ''}</small>
             </div>
           </div>
           ${statusPill(Boolean(bot.enabled), '已启用', '已停用')}
@@ -672,30 +621,52 @@ export async function renderNotifications(main, ctx) {
   }
 
   function renderBotsTab() {
-    const { bots } = state.overview;
+    const { bots, events, botCredentials } = state.overview;
+    const creds = botCredentials || {};
+    const credsReady = Boolean(creds.configured);
+    const credsText = credsReady
+      ? `已自动读取梦璃插件凭据：AppID ${creds.appId}，AppSecret 已配置（不显示明文）`
+      : '尚未从梦璃插件读取到 QQ 机器人 AppID / AppSecret，请先前往梦璃设置中配置';
     return `
       <div class="notify-mengli-bar">
         ${icon('bot')}
-        <span>机器人通知与「梦璃」插件联动，仅当梦璃插件启用时显示并发送；QQ 官方机器人可直接读取梦璃最近会话作为推送目标。</span>
+        <span>机器人通知仅支持「梦璃」（QQ 机器人），仅当梦璃插件启用时显示并发送；AppID / AppSecret 自动读取梦璃插件，可直接读取梦璃最近会话作为推送目标。</span>
         <a class="notify-inline-link" href="#/plugin/mengli?tab=settings">打开梦璃设置</a>
       </div>
       <div class="notify-tab-head">
-        <p class="panel-lead">支持 QQ 官方机器人、钉钉、飞书、企业微信群机器人与通用 Webhook。新建渠道后立即生效，AppSecret、签名密钥等凭据只保存在服务端，不会回显。</p>
+        <p class="panel-lead">通知渠道固定使用梦璃（QQ 机器人），新建时无需填写 AppID / AppSecret，凭据会自动从梦璃插件读取；每个渠道可单独订阅平台与插件注册的通知事件。</p>
         ${
           canEdit
-            ? `<button class="btn btn-primary" type="button" data-action="create-bot">${icon('plus')}新建机器人</button>`
+            ? `<button class="btn btn-primary" type="button" data-action="create-bot">${icon('plus')}新建通知渠道</button>`
             : ''
         }
       </div>
+      <div class="notify-type-hint">${icon('shield-check')}<span>${esc(credsText)}</span></div>
       ${
         bots.length
           ? `<div class="notify-bot-grid">${bots.map(botCardHtml).join('')}</div>`
           : `<div class="panel">${ui.emptyState(
-              '还没有机器人通知渠道',
-              '添加 QQ 官方机器人、钉钉、飞书、企业微信群机器人或通用 Webhook，把平台事件实时推送到群聊或业务系统。',
-              canEdit ? `<button class="btn btn-primary" type="button" data-action="create-bot">${icon('plus')}新建机器人</button>` : ''
+              '还没有梦璃机器人通知渠道',
+              '添加梦璃通知渠道，把平台事件与插件注册的通知事件推送到 QQ 群聊或私聊。',
+              canEdit ? `<button class="btn btn-primary" type="button" data-action="create-bot">${icon('plus')}新建通知渠道</button>` : ''
             )}</div>`
       }
+      <div class="panel notify-events-panel">
+        <div class="panel-head"><div><p class="eyebrow">NOTIFICATION EVENTS</p><h3>已接入通知事件</h3></div></div>
+        <div class="notify-event-legend">
+          ${(events || [])
+            .map(
+              (event) => `
+            <div>
+              <strong>${esc(event.label)}${event.source === 'plugin' ? ` <span class="type-pill muted">插件 · ${esc(event.pluginId || '')}</span>` : ''}</strong>
+              <code>${esc(event.key)}</code>
+              <small>${esc(event.description)}</small>
+            </div>`
+            )
+            .join('')}
+        </div>
+        <p class="field-hint">通知渠道按各自订阅的事件接收通知（默认订阅全部事件）；插件可注册自己的通知事件并触发推送。</p>
+      </div>
     `;
   }
 
@@ -768,17 +739,15 @@ export async function renderNotifications(main, ctx) {
   }
 
   function openBotModal(bot) {
-    const { events, botTypes } = state.overview;
+    const { events, botCredentials } = state.overview;
+    const creds = botCredentials || {};
+    const credsReady = Boolean(creds.configured);
     const draft = bot || {
       name: '',
       type: 'qqbot',
-      webhookUrl: '',
-      appId: '',
       targetType: 'group',
       targetId: '',
       sandbox: false,
-      secretConfigured: false,
-      appSecretConfigured: false,
       events: ['*'],
       remark: '',
       enabled: true,
@@ -793,38 +762,22 @@ export async function renderNotifications(main, ctx) {
           </label>
           <label class="field">
             <span>机器人类型</span>
-            <select name="type">
-              ${botTypes
-                .map(
-                  (type) =>
-                    `<option value="${esc(type.value)}" ${type.value === draft.type ? 'selected' : ''}>${esc(
-                      type.label
-                    )}</option>`
-                )
-                .join('')}
-            </select>
+            <input value="梦璃（QQ 机器人）" disabled />
+            <small class="field-hint">通知渠道固定使用梦璃的 QQ 官方机器人。</small>
           </label>
         </div>
-        <p class="notify-type-hint" data-bot-hint></p>
+        <p class="notify-type-hint">${icon('bot')}<span>AppID 与 AppSecret 自动读取梦璃插件配置，无需在此手动填写；修改梦璃插件中的机器人凭据后，通知渠道会自动使用最新凭据。</span></p>
 
         <div class="form-stack" data-bot-qq-fields>
+          ${credsReady ? '' : `<div class="notify-permission-note">${icon('circle-alert')}<span>未在梦璃插件中找到完整的 AppID / AppSecret，请先前往 <a class="notify-inline-link" href="#/plugin/mengli?tab=settings">梦璃设置</a> 配置后再试。</span></div>`}
           <div class="form-grid two">
             <label class="field">
-              <span>机器人 AppID</span>
-              <input name="appId" maxlength="64" value="${esc(
-                draft.appId || ''
-              )}" placeholder="QQ 开放平台机器人 AppID" autocomplete="off" spellcheck="false" />
+              <span>机器人 AppID（自动读取梦璃插件）</span>
+              <input value="${esc(creds.appId || '未配置')}" disabled />
             </label>
             <label class="field">
-              <span>机器人 AppSecret</span>
-              <input name="appSecret" type="password" maxlength="500" autocomplete="new-password" placeholder="${
-                draft.appSecretConfigured ? '已配置，留空保持不变' : '请输入 AppSecret'
-              }" />
-              ${
-                draft.appSecretConfigured
-                  ? '<span class="notify-inline-check"><input type="checkbox" name="clearAppSecret" />清除已保存的 AppSecret</span>'
-                  : ''
-              }
+              <span>AppSecret（自动读取梦璃插件）</span>
+              <input value="${creds.appSecretConfigured ? '已配置，自动读取' : '未配置'}" disabled />
             </label>
           </div>
           <label class="field">
@@ -842,7 +795,7 @@ export async function renderNotifications(main, ctx) {
             </label>
             <label class="field">
               <span>目标 OpenID</span>
-              <input name="targetId" maxlength="200" value="${esc(
+              <input name="targetId" maxlength="200" required value="${esc(
                 draft.targetId || ''
               )}" placeholder="群聊或用户的 OpenID" autocomplete="off" spellcheck="false" />
             </label>
@@ -851,28 +804,7 @@ export async function renderNotifications(main, ctx) {
             <input type="checkbox" name="sandbox" ${draft.sandbox ? 'checked' : ''} />
             使用 QQ 机器人沙箱环境（sandbox.api.bot.qq.com）
           </label>
-          <p class="field-hint">与机器人桥接使用同一套 QQ 开放平台 AppID / AppSecret，通过机器人接口主动发送消息：群聊调用 <code>/v2/groups/{openid}/messages</code>，私聊调用 <code>/v2/users/{openid}/messages</code>。请确保机器人已加入目标群或允许接收私聊。</p>
-        </div>
-
-        <div class="form-stack" data-bot-webhook-fields>
-          <label class="field">
-            <span>Webhook 地址</span>
-            <input name="webhookUrl" type="url" maxlength="2000" value="${esc(
-              draft.webhookUrl || ''
-            )}" placeholder="https://..." autocomplete="off" spellcheck="false" />
-          </label>
-          <label class="field" data-bot-secret-field>
-            <span data-bot-secret-label>签名密钥</span>
-            <input name="secret" type="password" maxlength="500" autocomplete="new-password" placeholder="${
-              draft.secretConfigured ? '已配置，留空保持不变' : '未开启签名校验可留空'
-            }" />
-            <small class="field-hint" data-bot-secret-hint></small>
-            ${
-              draft.secretConfigured
-                ? '<span class="notify-inline-check"><input type="checkbox" name="clearSecret" />清除已保存的签名密钥</span>'
-                : ''
-            }
-          </label>
+          <p class="field-hint">通过机器人接口主动发送消息：群聊调用 <code>/v2/groups/{openid}/messages</code>，私聊调用 <code>/v2/users/{openid}/messages</code>。请确保梦璃机器人已加入目标群或允许接收私聊。</p>
         </div>
 
         <label class="field">
@@ -890,14 +822,6 @@ export async function renderNotifications(main, ctx) {
       </form>
     `;
     const form = content.querySelector('[data-bot-form]');
-    const typeSelect = form.elements.type;
-    const hint = content.querySelector('[data-bot-hint]');
-    const qqFields = content.querySelector('[data-bot-qq-fields]');
-    const webhookFields = content.querySelector('[data-bot-webhook-fields]');
-    const secretField = content.querySelector('[data-bot-secret-field]');
-    const secretLabel = content.querySelector('[data-bot-secret-label]');
-    const secretHint = content.querySelector('[data-bot-secret-hint]');
-    const webhookInput = form.elements.webhookUrl;
     const picker = content.querySelector('[data-bot-event-picker]');
     bindEventPicker(picker);
     const mengliTargetSelect = form.elements.mengliTarget;
@@ -931,73 +855,18 @@ export async function renderNotifications(main, ctx) {
       form.elements.targetType.value = chosen.targetType === 'c2c' ? 'c2c' : 'group';
       form.elements.targetId.value = chosen.targetId || '';
     });
-    let mengliLoaded = false;
-    const ensureMengliTargets = () => {
-      if (typeSelect.value === 'qqbot' && !mengliLoaded) {
-        mengliLoaded = true;
-        loadMengliTargets();
-      }
-    };
+    loadMengliTargets();
 
-    const syncType = () => {
-      const type = typeSelect.value;
-      const meta = botTypes.find((item) => item.value === type);
-      const isQq = type === 'qqbot';
-      hint.textContent = meta?.hint || '';
-      qqFields.hidden = !isQq;
-      webhookFields.hidden = isQq;
-      form.elements.appId.required = isQq;
-      form.elements.targetId.required = isQq;
-      form.elements.appSecret.required = isQq && !(bot && bot.type === 'qqbot' && bot.appSecretConfigured);
-      webhookInput.required = !isQq;
-      if (isQq) {
-        ensureMengliTargets();
-        return;
-      }
-      const needsSecret = Boolean(meta?.needsSecret);
-      secretField.hidden = !needsSecret;
-      if (type === 'dingtalk') {
-        secretLabel.textContent = '加签密钥';
-        secretHint.textContent = '钉钉机器人安全设置选择「加签」时填写，密钥通常以 SEC 开头；未开启加签可留空。';
-      } else if (type === 'feishu') {
-        secretLabel.textContent = '签名密钥';
-        secretHint.textContent = '飞书机器人安全设置开启「签名校验」时填写；未开启可留空。';
-      }
-      webhookInput.placeholder = BOT_PLACEHOLDERS[type] || 'https://...';
-    };
-    typeSelect.addEventListener('change', syncType);
-    syncType();
-
-    const collectPayload = () => {
-      const type = typeSelect.value;
-      const meta = botTypes.find((item) => item.value === type);
-      const payload = {
-        name: form.elements.name.value.trim(),
-        type,
-        events: selectedEvents(picker),
-        remark: form.elements.remark.value.trim(),
-        enabled: form.elements.enabled.checked,
-      };
-      if (type === 'qqbot') {
-        payload.appId = form.elements.appId.value.trim();
-        payload.targetType = form.elements.targetType.value;
-        payload.targetId = form.elements.targetId.value.trim();
-        payload.sandbox = form.elements.sandbox.checked;
-        const appSecret = form.elements.appSecret?.value || '';
-        if (appSecret.trim()) payload.appSecret = appSecret.trim();
-        if (form.elements.clearAppSecret?.checked) payload.clearSecret = true;
-      } else {
-        payload.webhookUrl = form.elements.webhookUrl.value.trim();
-        if (meta?.needsSecret) {
-          const secret = form.elements.secret?.value || '';
-          if (secret.trim()) payload.secret = secret.trim();
-          if (form.elements.clearSecret?.checked) payload.clearSecret = true;
-        } else if (draft.secretConfigured) {
-          payload.clearSecret = true;
-        }
-      }
-      return payload;
-    };
+    const collectPayload = () => ({
+      name: form.elements.name.value.trim(),
+      type: 'qqbot',
+      events: selectedEvents(picker),
+      remark: form.elements.remark.value.trim(),
+      enabled: form.elements.enabled.checked,
+      targetType: form.elements.targetType.value,
+      targetId: form.elements.targetId.value.trim(),
+      sandbox: form.elements.sandbox.checked,
+    });
 
     const actions = [{ label: '取消', className: 'btn-ghost' }];
     if (canTest) {
@@ -1037,6 +906,7 @@ export async function renderNotifications(main, ctx) {
         },
       });
     }
+
     actions.push({
       label: bot ? '保存修改' : '创建渠道',
       className: 'btn-primary',
@@ -1062,13 +932,13 @@ export async function renderNotifications(main, ctx) {
         } catch (error) {
           ui.toast(error.message, 'error');
         }
-        ui.toast(bot ? '机器人渠道已更新' : '机器人渠道已创建', 'success');
+        ui.toast(bot ? '通知渠道已更新' : '通知渠道已创建', 'success');
         return true;
       },
     });
 
     ui.openModal({
-      title: bot ? '编辑机器人渠道' : '新建机器人渠道',
+      title: bot ? '编辑通知渠道' : '新建通知渠道',
       content,
       size: 'lg',
       actions,
@@ -1193,7 +1063,6 @@ export async function renderNotifications(main, ctx) {
     eventLabel: '新用户注册',
     time: '2026-12-18 20:30:00',
     url: `${location.origin}/#/admin/users`,
-    recipient: 'admin@example.com',
     username: 'xinghe',
     nickname: '星河',
     email: 'xinghe@example.com',
@@ -1227,21 +1096,21 @@ export async function renderNotifications(main, ctx) {
         <form class="panel form-stack" data-template-form>
           <div class="panel-head">
             <div><p class="eyebrow">MESSAGE TEMPLATE</p><h3>消息模板</h3></div>
-            <span class="type-pill muted">邮件与机器人共用</span>
+            <span class="type-pill muted">仅用于机器人通知</span>
           </div>
           ${canEdit ? '' : permissionNotice('system:notification:edit')}
-          <p class="panel-lead">同一套模板会同时用于邮件主题/正文与机器人消息。留空保存会恢复默认模板；修改后立即对后续通知生效。</p>
+          <p class="panel-lead">同一套模板用于梦璃（QQ 机器人）通知消息。留空保存会恢复默认模板；修改后立即对后续机器人通知生效。</p>
           <label class="field">
             <span>标题模板</span>
             <input name="titleTemplate" maxlength="240" value="${esc(templates.titleTemplate)}" data-template-input ${disabled} />
-            <small class="field-hint">用于邮件主题与机器人消息标题；换行会替换为空格，最长 240 个字符。</small>
+            <small class="field-hint">用于机器人消息标题；换行会替换为空格，最长 240 个字符。</small>
           </label>
           <label class="field">
             <span>正文模板</span>
             <textarea name="bodyTemplate" rows="9" maxlength="10000" data-template-input ${disabled}>${esc(
               templates.bodyTemplate
             )}</textarea>
-            <small class="field-hint">用于邮件正文与机器人消息内容；邮件中会按纯文本安全转义并保留换行，最长 10000 个字符。</small>
+            <small class="field-hint">用于机器人消息内容；最长 10000 个字符。</small>
           </label>
           <div class="form-error" data-template-error hidden></div>
           ${
@@ -1257,7 +1126,7 @@ export async function renderNotifications(main, ctx) {
               <div class="notify-preview-subject" data-preview-title>${esc(title || '（标题为空）')}</div>
               <pre class="notify-code-block" data-preview-body>${esc(body || '（正文为空）')}</pre>
             </div>
-            <p class="field-hint">预览使用「新用户注册」示例数据，实际发送时会替换为真实事件内容。</p>
+            <p class="field-hint">预览使用「新用户注册」示例事件数据，实际发送时会替换为真实事件内容。</p>
           </div>
           <div class="panel">
             <div class="panel-head"><div><p class="eyebrow">VARIABLES</p><h3>可用变量</h3></div></div>
@@ -1349,15 +1218,7 @@ export async function renderNotifications(main, ctx) {
       <div class="panel table-panel notify-log-panel">
         <div class="notify-log-toolbar">
           <div class="filter-chips">
-            <button class="chip${filters.kind === 'all' ? ' is-active' : ''}" type="button" data-log-kind="all">${icon(
-              'list'
-            )}全部</button>
-            <button class="chip${filters.kind === 'email' ? ' is-active' : ''}" type="button" data-log-kind="email">${icon(
-              'mail'
-            )}邮件</button>
-            <button class="chip${filters.kind === 'bot' ? ' is-active' : ''}" type="button" data-log-kind="bot">${icon(
-              'bot'
-            )}机器人</button>
+            <span class="notify-log-scope">${icon('mail')}平台外发邮件</span>
             <span class="chip-divider"></span>
             <button class="chip${filters.failedOnly ? ' is-active' : ''}" type="button" data-log-failed>${icon(
               'circle-alert'
@@ -1366,7 +1227,7 @@ export async function renderNotifications(main, ctx) {
           <div class="notify-log-tools">
             <label class="search-box">
               ${icon('search')}
-              <input type="search" placeholder="搜索标题、内容、渠道或事件" data-log-search value="${esc(
+              <input type="search" placeholder="搜索邮件主题、说明、类型或收件人" data-log-search value="${esc(
                 filters.keyword
               )}" />
             </label>
@@ -1379,7 +1240,7 @@ export async function renderNotifications(main, ctx) {
             }
           </div>
         </div>
-        <div data-log-table>${ui.loadingBlock('正在读取通知记录…')}</div>
+        <div data-log-table>${ui.loadingBlock('正在读取邮件发送记录…')}</div>
       </div>
       <div data-log-pager></div>
     `;
@@ -1388,17 +1249,16 @@ export async function renderNotifications(main, ctx) {
   function logTableHtml(data) {
     const items = data.items || [];
     if (!items.length) {
-      return emptyTable('没有符合条件的通知记录', 'history');
+      return emptyTable('没有符合条件的邮件发送记录', 'history');
     }
     return `
       <table class="data-table notify-log-table" data-table-key="admin-notification-logs">
         <thead>
           <tr>
             <th>时间</th>
-            <th>渠道</th>
-            <th>事件</th>
-            <th>消息</th>
-            <th>目标</th>
+            <th>类型</th>
+            <th>邮件</th>
+            <th>收件人</th>
             <th>结果</th>
             <th class="table-actions-col">操作</th>
           </tr>
@@ -1409,25 +1269,19 @@ export async function renderNotifications(main, ctx) {
               (log) => `
             <tr>
               <td data-label="时间"><span class="notify-log-time">${ui.formatDate(log.createdAt, { time: true })}</span></td>
-              <td data-label="渠道">
-                <div class="notify-log-channel">
-                  <strong>${esc(log.channelName)}</strong>
-                  <small>${esc(log.channelTypeLabel)}</small>
-                </div>
-              </td>
-              <td data-label="事件">
+              <td data-label="类型">
                 <div class="notify-log-channel">
                   <strong>${esc(log.eventLabel)}</strong>
                   <code>${esc(log.event)}</code>
                 </div>
               </td>
-              <td data-label="消息">
+              <td data-label="邮件">
                 <div class="notify-log-msg">
                   <strong>${esc(log.title)}</strong>
                   <span title="${esc(log.content)}">${esc(log.content)}</span>
                 </div>
               </td>
-              <td data-label="目标"><code class="notify-log-target" title="${esc(log.target)}">${esc(log.target)}</code></td>
+              <td data-label="收件人"><code class="notify-log-target" title="${esc(log.target)}">${esc(log.target)}</code></td>
               <td data-label="结果">
                 ${statusPill(log.success, '成功', '失败')}
                 ${
@@ -1456,17 +1310,16 @@ export async function renderNotifications(main, ctx) {
         <dl class="runtime-list">
           <div><dt>状态</dt><dd>${statusPill(log.success, '发送成功', '发送失败')}</dd></div>
           <div><dt>发送时间</dt><dd>${ui.formatDate(log.createdAt, { time: true })}</dd></div>
-          <div><dt>渠道</dt><dd>${esc(log.channelName)} · ${esc(log.channelTypeLabel)}</dd></div>
-          <div><dt>事件</dt><dd>${esc(log.eventLabel)} <code>${esc(log.event)}</code></dd></div>
-          <div><dt>目标</dt><dd><code>${esc(log.target)}</code></dd></div>
+          <div><dt>邮件类型</dt><dd>${esc(log.eventLabel)} <code>${esc(log.event)}</code></dd></div>
+          <div><dt>收件人</dt><dd><code>${esc(log.target)}</code></dd></div>
           <div><dt>耗时</dt><dd>${Number(log.durationMs) || 0} ms</dd></div>
         </dl>
         <div>
-          <h4 class="panel-subtitle">消息标题</h4>
+          <h4 class="panel-subtitle">邮件主题</h4>
           <div class="notify-detail-box">${esc(log.title)}</div>
         </div>
         <div>
-          <h4 class="panel-subtitle">消息内容</h4>
+          <h4 class="panel-subtitle">发送说明</h4>
           <pre class="notify-code-block">${esc(log.content)}</pre>
         </div>
         ${
@@ -1479,7 +1332,7 @@ export async function renderNotifications(main, ctx) {
       </div>
     `;
     ui.openModal({
-      title: '通知记录详情',
+      title: '邮件发送详情',
       content,
       size: 'md',
       actions: [{ label: '关闭', className: 'btn-primary' }],
@@ -1495,10 +1348,9 @@ export async function renderNotifications(main, ctx) {
     async function loadLogs() {
       if (!tableHost) return;
       const seq = ++request.seq;
-      tableHost.innerHTML = ui.loadingBlock('正在读取通知记录…');
+      tableHost.innerHTML = ui.loadingBlock('正在读取邮件发送记录…');
       const filters = state.logFilters;
       const params = { page: filters.page, perPage: filters.perPage };
-      if (filters.kind === 'email' || filters.kind === 'bot') params.kind = filters.kind;
       if (filters.failedOnly) params.status = 'FAILED';
       if (filters.keyword) params.q = filters.keyword;
       try {
@@ -1529,16 +1381,6 @@ export async function renderNotifications(main, ctx) {
     }
 
     view.onclick = async (event) => {
-      const kindButton = event.target.closest('[data-log-kind]');
-      if (kindButton) {
-        state.logFilters.kind = kindButton.dataset.logKind;
-        state.logFilters.page = 1;
-        view.querySelectorAll('[data-log-kind]').forEach((button) => {
-          button.classList.toggle('is-active', button.dataset.logKind === state.logFilters.kind);
-        });
-        await loadLogs();
-        return;
-      }
       const failedButton = event.target.closest('[data-log-failed]');
       if (failedButton) {
         state.logFilters.failedOnly = !state.logFilters.failedOnly;
@@ -1558,8 +1400,8 @@ export async function renderNotifications(main, ctx) {
       if (actionButton) {
         if (!canEdit) return;
         const confirmed = await ui.confirmDialog({
-          title: '清空通知记录',
-          message: '所有历史发送记录都会被删除，此操作不可撤销，确定继续吗？',
+          title: '清空邮件发送记录',
+          message: '所有平台外发邮件记录都会被删除，此操作不可撤销，确定继续吗？',
           confirmText: '清空记录',
           danger: true,
         });
@@ -1568,7 +1410,7 @@ export async function renderNotifications(main, ctx) {
         try {
           await api.del('/admin/notifications/logs');
           state.logFilters.page = 1;
-          ui.toast('通知记录已清空', 'success');
+          ui.toast('邮件发送记录已清空', 'success');
           await reloadOverview();
         } catch (error) {
           actionButton.disabled = false;

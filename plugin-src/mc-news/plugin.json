@@ -1,0 +1,24 @@
+{
+  "id": "mc-news",
+  "name": "MC 新闻推送",
+  "version": "1.0.19",
+  "description": "轮询 Minecraft 官网新闻与反馈隧道版本文章，自动去重并推送到 Webhook，可选 OpenAI 兼容 AI 摘要与消息模板。",
+  "author": "星空社技术组",
+  "mainClass": "cn.edu.swust.mc.skin.plugins.mcnews.McNewsPlugin",
+  "client": "client.mjs",
+  "enabledByDefault": true,
+  "nav": {
+    "title": "MC 新闻",
+    "icon": "newspaper",
+    "order": 45
+  },
+  "adminNav": [
+    {
+      "title": "新闻推送管理",
+      "category": "插件页面",
+      "icon": "newspaper",
+      "path": "#/plugin/mc-news?tab=admin",
+      "order": 45
+    }
+  ]
+}

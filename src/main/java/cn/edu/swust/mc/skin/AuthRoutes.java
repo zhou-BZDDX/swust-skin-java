@@ -51,7 +51,7 @@ public final class AuthRoutes {
             try {
                 app.mail.sendVerificationCode(email, code, EmailCodes.CODE_MINUTES,
                         Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"),
-                        MailService.VerifyPurpose.REGISTER);
+                        MailService.VerifyPurpose.REGISTER, "email:" + email);
             } catch (Exception e) {
                 EmailCodes.clear(app.db, email);
                 Log.error("发送邮箱验证码失败：" + e.getMessage());
@@ -191,7 +191,7 @@ public final class AuthRoutes {
             try {
                 app.mail.sendVerificationCode(email, code, PasswordResetCodes.CODE_MINUTES,
                         Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"),
-                        MailService.VerifyPurpose.RESET_PASSWORD);
+                        MailService.VerifyPurpose.RESET_PASSWORD, "user:" + userId);
             } catch (Exception e) {
                 PasswordResetCodes.clearUnused(app.db, userId);
                 Log.error("发送找回密码验证码失败：" + e.getMessage());
@@ -269,7 +269,7 @@ public final class AuthRoutes {
             try {
                 app.mail.sendVerificationCode(email, code, EmailCodes.CODE_MINUTES,
                         Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"),
-                        MailService.VerifyPurpose.CHANGE_PASSWORD);
+                        MailService.VerifyPurpose.CHANGE_PASSWORD, "user:" + user.id);
             } catch (Exception e) {
                 EmailCodes.clear(app.db, email);
                 Log.error("发送修改密码验证码失败：" + e.getMessage());
@@ -476,7 +476,7 @@ public final class AuthRoutes {
             try {
                 app.mail.sendVerificationCode(newEmail, code, EmailCodes.CODE_MINUTES,
                         Settings.get(app.db, "site_name"), Settings.get(app.db, "site_short_name"),
-                        MailService.VerifyPurpose.CHANGE_EMAIL);
+                        MailService.VerifyPurpose.CHANGE_EMAIL, "user:" + user.id);
             } catch (Exception e) {
                 app.db.update("DELETE FROM email_change_requests WHERE user_id = ?", user.id);
                 Log.error("发送更换邮箱验证码失败：" + e.getMessage());

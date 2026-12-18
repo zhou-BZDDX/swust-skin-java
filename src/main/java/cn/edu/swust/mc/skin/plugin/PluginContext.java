@@ -37,6 +37,30 @@ public interface PluginContext {
 
     void on(String event, SkinPlugin.EventHandler handler);
 
+    /**
+     * 注册插件通知事件，供平台通知管理与梦璃（QQ 机器人）通知使用。
+     * 插件卸载 / 停用后事件会自动移除。
+     *
+     * @param event       事件标识，如 feedback.created（小写字母、数字、点、下划线、连字符）
+     * @param label       事件名称
+     * @param description 事件说明
+     */
+    void registerNotificationEvent(String event, String label, String description);
+
+    /**
+     * 触发已注册的插件通知事件。payload 可包含 title、content、url 与自定义字段；
+     * 未提供 title / content 时会使用事件名称与载荷摘要。
+     */
+    void emitNotification(String event, Map<String, Object> payload);
+
+    /** 触发已注册的插件通知事件（标题 + 内容便捷重载）。 */
+    default void emitNotification(String event, String title, String content) {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("title", title == null ? "" : title);
+        payload.put("content", content == null ? "" : content);
+        emitNotification(event, payload);
+    }
+
     Map<String, Object> settings();
 
     Map<String, Object> stats();

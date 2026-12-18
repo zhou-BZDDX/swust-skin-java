@@ -10394,6 +10394,25 @@ body.col-resizing * {
   gap: 10px;
 }
 
+.notify-events-panel {
+  margin-top: 16px;
+}
+
+.notify-events-panel .panel-head {
+  padding: 18px 18px 12px;
+}
+
+.notify-events-panel .notify-event-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  padding: 0 18px;
+}
+
+.notify-events-panel > .field-hint {
+  margin: 0;
+  padding: 12px 18px 18px;
+}
+
 .notify-event-legend > div {
   display: flex;
   flex-direction: column;
@@ -10602,6 +10621,9 @@ body.col-resizing * {
 }
 
 .notify-type-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: 11px;
   background: var(--paper);
@@ -10609,6 +10631,13 @@ body.col-resizing * {
   font-size: 11.5px;
   line-height: 1.65;
   color: var(--muted);
+}
+
+.notify-type-hint > .icon {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
 }
 
 .notify-preview {
@@ -10699,6 +10728,21 @@ body.col-resizing * {
 
 .notify-log-toolbar .chip {
   padding: 7px 12px;
+}
+
+.notify-log-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.notify-log-scope .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
 }
 
 .notify-log-toolbar .chip .icon {
@@ -10877,16 +10921,16 @@ body.col-resizing * {
   }
 
   .notify-log-table td[data-label="时间"],
-  .notify-log-table td[data-label="消息"],
-  .notify-log-table td[data-label="渠道"],
-  .notify-log-table td[data-label="事件"] {
+  .notify-log-table td[data-label="类型"],
+  .notify-log-table td[data-label="邮件"],
+  .notify-log-table td[data-label="收件人"] {
     align-items: flex-start;
     text-align: left;
   }
 
-  .notify-log-table td[data-label="消息"]::before,
-  .notify-log-table td[data-label="渠道"]::before,
-  .notify-log-table td[data-label="事件"]::before {
+  .notify-log-table td[data-label="类型"]::before,
+  .notify-log-table td[data-label="邮件"]::before,
+  .notify-log-table td[data-label="收件人"]::before {
     flex: 0 0 54px;
   }
 
@@ -10901,13 +10945,12 @@ body.col-resizing * {
   }
 }
 
-.yd-admin-content .notify-log-table th:nth-child(1) { width: 12%; }
+.yd-admin-content .notify-log-table th:nth-child(1) { width: 13%; }
 .yd-admin-content .notify-log-table th:nth-child(2) { width: 13%; }
-.yd-admin-content .notify-log-table th:nth-child(3) { width: 11%; }
-.yd-admin-content .notify-log-table th:nth-child(4) { width: 26%; }
-.yd-admin-content .notify-log-table th:nth-child(5) { width: 17%; }
-.yd-admin-content .notify-log-table th:nth-child(6) { width: 13%; }
-.yd-admin-content .notify-log-table th:nth-child(7) { width: 8%; }
+.yd-admin-content .notify-log-table th:nth-child(3) { width: 31%; }
+.yd-admin-content .notify-log-table th:nth-child(4) { width: 17%; }
+.yd-admin-content .notify-log-table th:nth-child(5) { width: 18%; }
+.yd-admin-content .notify-log-table th:nth-child(6) { width: 8%; }
 
 /* 插件管理页跳转后的插件菜单筛选提示 */
 .menu-filter-banner {

@@ -36,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 public final class MinecraftServerPlugin implements SkinPlugin {
@@ -44,11 +45,14 @@ public final class MinecraftServerPlugin implements SkinPlugin {
     private static final long ONLINE_WINDOW_MS = 90_000L;
     private static final long REPORT_LOG_RETENTION_DAYS = 7;
     private static final long REPORT_LOG_PRUNE_INTERVAL_MS = 60 * 60 * 1000L;
+    private static final long OFFLINE_CHECK_SECONDS = 30L;
 
     private PluginContext context;
     private Connection db;
     private final Map<String, CachedPing> pingCache = new ConcurrentHashMap<>();
+    private final Map<String, Boolean> onlineStates = new ConcurrentHashMap<>();
     private volatile long lastReportLogPruneAt;
+    private ScheduledExecutorService monitor;
 
     @Override
     public void activate(PluginContext context) throws Exception {
@@ -57,6 +61,16 @@ public final class MinecraftServerPlugin implements SkinPlugin {
         Class.forName("org.sqlite.JDBC");
         db = DriverManager.getConnection("jdbc:sqlite:" + file.toAbsolutePath());
         initSchema();
+        loadOnlineStates();
+
+        context.registerNotificationEvent("minecraft.server.online", "MC 服务器上线",
+                "Minecraft 服务器恢复上报或重新上线时触发");
+        context.registerNotificationEvent("minecraft.server.offline", "MC 服务器离线",
+                "Minecraft 服务器心跳超时离线时触发");
+        context.registerNotificationEvent("minecraft.player.join", "玩家进入服务器",
+                "Minecraft 服务器有玩家加入时触发");
+        context.registerNotificationEvent("minecraft.player.leave", "玩家离开服务器",
+                "Minecraft 服务器有玩家离开时触发");
 
         context.registerRoute("GET", "/status", this::status);
         context.registerRoute("GET", "/me", this::me);
@@ -65,13 +79,129 @@ public final class MinecraftServerPlugin implements SkinPlugin {
         context.registerAdminRoute("POST", "/admin/server", this::adminSaveServer);
         context.registerAdminRoute("POST", "/admin/server/delete", this::adminDeleteServer);
         context.registerAdminRoute("POST", "/admin/server/visibility", this::adminToggleVisibility);
+
+        monitor = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "minecraft-server-notify");
+            thread.setDaemon(true);
+            return thread;
+        });
+        monitor.scheduleWithFixedDelay(this::checkOfflineServers, OFFLINE_CHECK_SECONDS,
+                OFFLINE_CHECK_SECONDS, TimeUnit.SECONDS);
         context.info("Minecraft 服务器统计已启动");
     }
 
     @Override
     public void deactivate() throws Exception {
+        if (monitor != null) {
+            monitor.shutdownNow();
+            monitor = null;
+        }
         if (db != null) db.close();
         db = null;
+    }
+
+    private synchronized void loadOnlineStates() {
+        try (PreparedStatement statement = db.prepareStatement("""
+                SELECT s.id, st.received_at
+                FROM servers s LEFT JOIN server_status st ON st.server_id = s.id
+                """);
+             ResultSet result = statement.executeQuery()) {
+            while (result.next()) {
+                onlineStates.put(result.getString("id"), isRecent(result.getString("received_at")));
+            }
+        } catch (SQLException e) {
+            context.warn("读取服务器在线状态失败：" + e.getMessage());
+        }
+    }
+
+    private synchronized void checkOfflineServers() {
+        if (db == null) return;
+        try (PreparedStatement statement = db.prepareStatement("""
+                SELECT s.id, s.name, s.visible, st.received_at
+                FROM servers s LEFT JOIN server_status st ON st.server_id = s.id
+                """);
+             ResultSet result = statement.executeQuery()) {
+            while (result.next()) {
+                String serverId = result.getString("id");
+                if (!Boolean.TRUE.equals(onlineStates.get(serverId))) continue;
+                if (isRecent(result.getString("received_at"))) continue;
+                onlineStates.put(serverId, false);
+                if (result.getInt("visible") == 0) continue;
+                String serverName = Authz.str(result.getString("name"));
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("title", serverName + " 已离线");
+                payload.put("content", "[" + serverName + "] 已离线。");
+                payload.put("serverId", serverId);
+                payload.put("serverName", serverName);
+                context.emitNotification("minecraft.server.offline", payload);
+                context.info("[" + serverName + "] 服务器心跳超时，已播报离线");
+            }
+        } catch (Exception e) {
+            context.warn("检查服务器离线状态失败：" + e.getMessage());
+        }
+    }
+
+    private void emitServerBroadcast(Map<String, Object> server, int onlineCount,
+                                     Map<String, String> currentPlayers, Set<String> joined, Set<String> left) {
+        String serverId = Authz.str(server.get("id"));
+        String serverName = Authz.str(server.get("name"));
+        boolean visible = Boolean.TRUE.equals(server.get("visible"));
+        boolean wasOffline = Boolean.FALSE.equals(onlineStates.get(serverId));
+        onlineStates.put(serverId, true);
+        if (!visible) return;
+
+        String onlineNames = limitedNames(currentPlayers.values(), 20);
+        String onlineSuffix = onlineNames.isEmpty() ? "" : "：" + onlineNames;
+        if (wasOffline) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("title", serverName + " 已上线");
+            payload.put("content", "[" + serverName + "] 已上线，当前在线 " + onlineCount + " 人" + onlineSuffix + "。");
+            payload.put("serverId", serverId);
+            payload.put("serverName", serverName);
+            payload.put("onlineCount", onlineCount);
+            payload.put("players", onlineNames);
+            context.emitNotification("minecraft.server.online", payload);
+        }
+        if (!joined.isEmpty()) {
+            String names = String.join("、", joined);
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("title", names + " 加入了 " + serverName);
+            payload.put("content", "[" + serverName + "] ▶ " + names + " 加入了服务器\n当前在线 "
+                    + onlineCount + " 人" + onlineSuffix);
+            payload.put("serverId", serverId);
+            payload.put("serverName", serverName);
+            payload.put("playerName", names);
+            payload.put("playerNames", names);
+            payload.put("onlineCount", onlineCount);
+            payload.put("players", onlineNames);
+            context.emitNotification("minecraft.player.join", payload);
+        }
+        if (!left.isEmpty()) {
+            String names = String.join("、", left);
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("title", names + " 退出了 " + serverName);
+            payload.put("content", "[" + serverName + "] ◀ " + names + " 退出了服务器\n当前在线 "
+                    + onlineCount + " 人" + onlineSuffix);
+            payload.put("serverId", serverId);
+            payload.put("serverName", serverName);
+            payload.put("playerName", names);
+            payload.put("playerNames", names);
+            payload.put("onlineCount", onlineCount);
+            payload.put("players", onlineNames);
+            context.emitNotification("minecraft.player.leave", payload);
+        }
+    }
+
+    private static String limitedNames(java.util.Collection<String> names, int limit) {
+        List<String> list = new ArrayList<>();
+        for (String name : names) {
+            String value = Authz.str(name).trim();
+            if (!value.isEmpty()) list.add(value);
+        }
+        if (list.isEmpty()) return "";
+        int max = Math.max(1, limit);
+        if (list.size() <= max) return String.join("、", list);
+        return String.join("、", list.subList(0, max)) + " 等 " + list.size() + " 人";
     }
 
     private void initSchema() throws SQLException {
@@ -382,12 +512,19 @@ public final class MinecraftServerPlugin implements SkinPlugin {
             Set<String> left = new LinkedHashSet<>(previousPlayers.keySet());
             left.removeAll(currentPlayers.keySet());
             String serverName = Authz.str(server.get("name"));
+            Set<String> joinedNames = new LinkedHashSet<>();
             for (String key : joined) {
-                context.info("[" + serverName + "] 玩家上线：" + currentPlayers.get(key));
+                String playerName = currentPlayers.get(key);
+                joinedNames.add(playerName);
+                context.info("[" + serverName + "] 玩家上线：" + playerName);
             }
+            Set<String> leftNames = new LinkedHashSet<>();
             for (String key : left) {
-                context.info("[" + serverName + "] 玩家离线：" + previousPlayers.get(key));
+                String playerName = previousPlayers.get(key);
+                leftNames.add(playerName);
+                context.info("[" + serverName + "] 玩家离线：" + playerName);
             }
+            emitServerBroadcast(server, accepted, currentPlayers, joinedNames, leftNames);
 
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("accepted", accepted);

@@ -187,6 +187,7 @@ public final class Plugins {
             if (!SkinPlugin.class.isAssignableFrom(type)) {
                 throw new IllegalStateException("插件主类必须实现 " + SkinPlugin.class.getName());
             }
+            if (app.notifications != null) app.notifications.unregisterPluginEvents(id);
             SkinPlugin instance = (SkinPlugin) type.getDeclaredConstructor().newInstance();
             ContextImpl context = new ContextImpl(record);
             instance.activate(context);
@@ -229,6 +230,7 @@ public final class Plugins {
         record.hooks.clear();
         record.instance = null;
         record.context = null;
+        if (app.notifications != null) app.notifications.unregisterPluginEvents(id);
         if (record.loader != null) {
             try {
                 record.loader.close();
@@ -879,7 +881,7 @@ public final class Plugins {
         @Override
         public boolean sendMail(String to, String subject, String html) {
             try {
-                app.mail.send(to, subject, html);
+                app.mail.send("plugin:" + record.id, to, subject, html);
                 return true;
             } catch (Exception e) {
                 warn("邮件发送失败（" + to + "）：" + e.getMessage());
@@ -932,6 +934,18 @@ public final class Plugins {
         public void on(String event, SkinPlugin.EventHandler handler) {
             if (handler == null) throw new IllegalArgumentException("事件处理函数不合法");
             record.hooks.computeIfAbsent(event, key -> new ArrayList<>()).add(handler);
+        }
+
+        @Override
+        public void registerNotificationEvent(String event, String label, String description) {
+            if (app.notifications == null) throw new IllegalStateException("通知服务尚未就绪");
+            app.notifications.registerPluginEvent(record.id, event, label, description);
+        }
+
+        @Override
+        public void emitNotification(String event, Map<String, Object> payload) {
+            if (app.notifications == null) throw new IllegalStateException("通知服务尚未就绪");
+            app.notifications.emitPluginEvent(record.id, event, payload);
         }
 
         @Override
