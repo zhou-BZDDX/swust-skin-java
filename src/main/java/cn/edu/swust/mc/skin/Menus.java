@@ -223,9 +223,11 @@ public final class Menus {
         Database db = app.db;
         String now = Security.isoNow();
         Set<String> keep = new LinkedHashSet<>();
+        Set<String> managed = new LinkedHashSet<>();
         for (Map<String, Object> source : app.plugins.menuSources()) {
             String pluginId = Authz.str(source.get("id"));
             if (pluginId.isEmpty()) continue;
+            managed.add(pluginId);
             String pluginName = Authz.str(source.get("name"));
             String client = Authz.str(source.get("client"));
             Object navObj = source.get("nav");
@@ -234,12 +236,15 @@ public final class Menus {
 
             if (navObj instanceof Map<?, ?> nav) {
                 String id = "plugin-menu:site:" + pluginId;
-                keep.add(id);
-                String label = menuLabel(Authz.str(nav.get("title")), pluginName);
-                String icon = pluginIcon(Authz.str(nav.get("icon")), "sparkles");
-                int order = intValue(nav.get("order"), 50);
-                upsertPluginMenu(db, id, SCOPE_SITE, null, label, icon, "/plugin/" + pluginId,
-                        Authz.pluginPermissionCode(pluginId), 100 + order, pluginId, "site", now);
+                String path = "/plugin/" + pluginId;
+                if (pluginMenuExists(db, id) || !coreMenuPathExists(db, SCOPE_SITE, path)) {
+                    keep.add(id);
+                    String label = menuLabel(Authz.str(nav.get("title")), pluginName);
+                    String icon = pluginIcon(Authz.str(nav.get("icon")), "sparkles");
+                    int order = intValue(nav.get("order"), 50);
+                    upsertPluginMenu(db, id, SCOPE_SITE, null, label, icon, path,
+                            Authz.pluginPermissionCode(pluginId), 100 + order, pluginId, "site", now);
+                }
             }
 
             List<Map<String, Object>> adminEntries = new ArrayList<>();
@@ -271,20 +276,30 @@ public final class Menus {
                 String icon = pluginIcon(Authz.str(entry.get("icon")), "plugin");
                 int order = intValue(entry.get("order"), 50);
                 String routePath = pluginAdminRoutePath(pluginId, insideAdmin, Authz.str(entry.get("path")));
-                String parentId = ensurePluginCategoryGroup(db, category, now);
                 String id = "plugin-menu:admin:" + pluginId + ":" + index;
-                keep.add(id);
-                upsertPluginMenu(db, id, SCOPE_ADMIN, parentId, title, icon, routePath,
-                        Authz.pluginPermissionCode(pluginId), 100 + order, pluginId, "admin:" + index, now);
+                if (pluginMenuExists(db, id) || !coreMenuPathExists(db, SCOPE_ADMIN, routePath)) {
+                    String parentId = ensurePluginCategoryGroup(db, category, now);
+                    keep.add(id);
+                    upsertPluginMenu(db, id, SCOPE_ADMIN, parentId, title, icon, routePath,
+                            Authz.pluginPermissionCode(pluginId), 100 + order, pluginId, "admin:" + index, now);
+                }
                 index += 1;
             }
         }
 
+        Set<String> installed = new LinkedHashSet<>();
+        for (Map<String, Object> row : db.query("SELECT id FROM plugins")) {
+            installed.add(Authz.str(row.get("id")));
+        }
+        // 两个站点进程可能共享同一份数据库但插件目录不同：只清理已移除插件的菜单，
+        // 或当前进程确实管理但已失效的菜单，不能误删其他进程负责的插件菜单。
         List<Map<String, Object>> existing = db.query(
-                "SELECT id FROM menus WHERE source = 'plugin' AND plugin_id IS NOT NULL");
+                "SELECT id, plugin_id FROM menus WHERE source = 'plugin' AND plugin_id IS NOT NULL");
         for (Map<String, Object> row : existing) {
             String id = Authz.str(row.get("id"));
-            if (!keep.contains(id)) db.update("DELETE FROM menus WHERE id = ?", id);
+            String pluginId = Authz.str(row.get("plugin_id"));
+            if (installed.contains(pluginId) && (!managed.contains(pluginId) || keep.contains(id))) continue;
+            db.update("DELETE FROM menus WHERE id = ?", id);
         }
         // 清理不再有插件子菜单的插件分类分组。
         db.update("""
@@ -292,6 +307,15 @@ public final class Menus {
                 WHERE source = 'plugin' AND plugin_id IS NULL
                   AND id NOT IN (SELECT DISTINCT parent_id FROM menus WHERE parent_id IS NOT NULL)
                 """);
+    }
+
+    private static boolean pluginMenuExists(Database db, String id) {
+        return db.one("SELECT id FROM menus WHERE id = ?", id) != null;
+    }
+
+    private static boolean coreMenuPathExists(Database db, String scope, String path) {
+        return db.one("SELECT id FROM menus WHERE scope = ? AND source = 'core' AND path = ? LIMIT 1",
+                scope, path) != null;
     }
 
     private static void upsertPluginMenu(Database db, String id, String scope, String parentId, String label,
