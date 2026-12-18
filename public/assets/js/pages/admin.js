@@ -1018,6 +1018,15 @@ async function renderPlugins(main, ctx) {
   let updateTargetId = '';
 
   function rowHtml(plugin) {
+    const hasMenuEntry = Boolean(
+      plugin.nav || (Array.isArray(plugin.adminNav) && plugin.adminNav.length)
+    );
+    const menuManageLink =
+      hasMenuEntry && can(ctx.user, 'system:menu:view')
+        ? `<a class="btn btn-ghost btn-sm" href="#/admin/menus?plugin=${encodeURIComponent(
+            plugin.id
+          )}">${icon('menu')}菜单管理</a>`
+        : '';
     return `
       <tr data-plugin-id="${ui.escapeHtml(plugin.id)}" class="${plugin.error ? 'has-error' : ''}">
         <td data-label="插件">
@@ -1055,6 +1064,7 @@ async function renderPlugins(main, ctx) {
                 )}">${icon('refresh')}重载</button>`
               : ''
           }
+          ${menuManageLink}
           ${
             plugin.clientUrl && plugin.nav && plugin.enabled
               ? `<a class="btn btn-ghost btn-sm" href="#/plugin/${ui.escapeHtml(

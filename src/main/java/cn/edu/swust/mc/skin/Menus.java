@@ -159,11 +159,16 @@ public final class Menus {
                 SELECT * FROM menus WHERE scope = ? AND visible = 1
                 ORDER BY sort_order ASC, create_time ASC, id ASC
                 """, scope);
+        Set<String> enabledPlugins = new LinkedHashSet<>();
+        for (Map<String, Object> row : db.query("SELECT id FROM plugins WHERE enabled = 1")) {
+            enabledPlugins.add(Authz.str(row.get("id")));
+        }
         List<Map<String, Object>> filtered = new ArrayList<>();
         Set<String> visibleIds = new LinkedHashSet<>();
         for (Map<String, Object> row : rows) {
             String pluginId = Authz.str(row.get("plugin_id"));
-            if (!pluginId.isEmpty() && !app.plugins.isActive(pluginId)) continue;
+            // 插件可能只安装在另一服务进程的 PLUGINS_DIR 中，菜单可见性应以共享数据库里的全局启用状态为准。
+            if (!pluginId.isEmpty() && !enabledPlugins.contains(pluginId)) continue;
             if (SCOPE_SITE.equals(scope) && Authz.bool(row.get("auth_required")) && user == null) continue;
             if (!canSee(db, user, Authz.str(row.get("permission")))) continue;
             String id = Authz.str(row.get("id"));
@@ -245,11 +250,11 @@ public final class Menus {
         Database db = app.db;
         String now = Security.isoNow();
         Set<String> keep = new LinkedHashSet<>();
-        Set<String> managed = new LinkedHashSet<>();
+        Set<String> syncedPluginIds = new LinkedHashSet<>();
         for (Map<String, Object> source : app.plugins.menuSources()) {
             String pluginId = Authz.str(source.get("id"));
             if (pluginId.isEmpty()) continue;
-            managed.add(pluginId);
+            syncedPluginIds.add(pluginId);
             String pluginName = Authz.str(source.get("name"));
             String client = Authz.str(source.get("client"));
             Object navObj = source.get("nav");
@@ -309,21 +314,29 @@ public final class Menus {
             }
         }
 
-        Set<String> installed = new LinkedHashSet<>();
-        for (Map<String, Object> row : db.query("SELECT id FROM plugins")) {
-            installed.add(Authz.str(row.get("id")));
-        }
-        // 两个站点进程可能共享同一份数据库但插件目录不同：只清理已移除插件的菜单，
-        // 或当前进程确实管理但已失效的菜单，不能误删其他进程负责的插件菜单。
+        // 只清理本次扫描到的插件自身已失效的菜单；共享数据库中其他服务插件目录里的菜单必须保留。
         List<Map<String, Object>> existing = db.query(
                 "SELECT id, plugin_id FROM menus WHERE source = 'plugin' AND plugin_id IS NOT NULL");
         for (Map<String, Object> row : existing) {
             String id = Authz.str(row.get("id"));
             String pluginId = Authz.str(row.get("plugin_id"));
-            if (installed.contains(pluginId) && (!managed.contains(pluginId) || keep.contains(id))) continue;
-            db.update("DELETE FROM menus WHERE id = ?", id);
+            if (syncedPluginIds.contains(pluginId) && !keep.contains(id)) {
+                db.update("DELETE FROM menus WHERE id = ?", id);
+            }
         }
         // 清理不再有插件子菜单的插件分类分组。
+        db.update("""
+                DELETE FROM menus
+                WHERE source = 'plugin' AND plugin_id IS NULL
+                  AND id NOT IN (SELECT DISTINCT parent_id FROM menus WHERE parent_id IS NOT NULL)
+                """);
+    }
+
+    /** 精确删除某个插件的菜单，仅在插件被明确卸载或目录从当前服务移除时调用。 */
+    public static void deletePluginMenus(Database db, String pluginId) {
+        String id = pluginId == null ? "" : pluginId.trim();
+        if (id.isEmpty()) return;
+        db.update("DELETE FROM menus WHERE source = 'plugin' AND plugin_id = ?", id);
         db.update("""
                 DELETE FROM menus
                 WHERE source = 'plugin' AND plugin_id IS NULL

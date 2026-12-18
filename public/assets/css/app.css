@@ -9598,12 +9598,6 @@ body.is-admin .site-main {
   display: none;
 }
 
-@media (max-width: 900px) {
-  .menu-table {
-    min-width: 760px;
-  }
-}
-
 .plugin-menu-badge {
   display: inline-flex;
   align-items: center;

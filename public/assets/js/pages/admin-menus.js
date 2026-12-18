@@ -68,6 +68,39 @@ function findItem(scope, id) {
 
 let stateMenus = {};
 let statePermissions = [];
+const MENU_COLLAPSED_KEY = 'swust.admin.menus.collapsed';
+const collapsedMenuIds = new Set();
+try {
+  const stored = JSON.parse(localStorage.getItem(MENU_COLLAPSED_KEY) || '[]');
+  if (Array.isArray(stored)) {
+    for (const id of stored) collapsedMenuIds.add(String(id));
+  }
+} catch {
+  // 忽略损坏的本地折叠状态
+}
+
+function persistCollapsedMenus() {
+  try {
+    localStorage.setItem(MENU_COLLAPSED_KEY, JSON.stringify([...collapsedMenuIds]));
+  } catch {
+    // 忽略无法写入本地存储的情况
+  }
+}
+
+function syncMenuCollapse(root) {
+  root.querySelectorAll('.menu-row[data-ancestor-ids]').forEach((row) => {
+    const ancestors = String(row.dataset.ancestorIds || '')
+      .split(/\s+/)
+      .filter(Boolean);
+    row.hidden = ancestors.some((id) => collapsedMenuIds.has(id));
+  });
+  root.querySelectorAll('.menu-collapse-btn[data-action="toggle-menu-children"]').forEach((button) => {
+    const collapsed = collapsedMenuIds.has(button.dataset.id || '');
+    button.classList.toggle('is-collapsed', collapsed);
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.title = collapsed ? '展开子菜单' : '折叠子菜单';
+  });
+}
 
 function permissionOptionsHtml(selected) {
   const groups = new Map();
@@ -488,14 +521,14 @@ function openEditor(ctx, { scope, item = null, parentId = null }) {
   });
 }
 
-function menuRowsHtml(scope, items, canCreate, canEdit, canDelete) {
+function menuRowsHtml(scope, items, canCreate, canEdit, canDelete, emptyText = '') {
   if (!items.length) {
     return `
       <tr>
         <td colspan="6">
           <div class="empty-state compact">
             <span class="empty-icon">${icon('menu')}</span>
-            <p>还没有${SCOPE_META[scope].title}，点击右上角新建。</p>
+            <p>${ui.escapeHtml(emptyText || `还没有${SCOPE_META[scope].title}，点击右上角新建。`)}</p>
           </div>
         </td>
       </tr>
@@ -506,7 +539,7 @@ function menuRowsHtml(scope, items, canCreate, canEdit, canDelete) {
     item.source === 'plugin' ? ' <span class="plugin-menu-badge">插件</span>' : '';
   const rows = [];
 
-  const renderItem = (item, depth, parentLabel = '', parentDefaultChildId = '') => {
+  const renderItem = (item, depth, parentLabel = '', parentDefaultChildId = '', ancestors = []) => {
     const levelLabel = depth === 1 ? '一级' : depth === 2 ? '二级' : '三级';
     const children = item.children || [];
     const isGroup = Boolean(item.isGroup);
@@ -517,10 +550,24 @@ function menuRowsHtml(scope, items, canCreate, canEdit, canDelete) {
       : null;
     const canAddChild =
       canCreate && isGroup && depth < maxDepth && !(item.source === 'plugin' && item.pluginId);
+    const hasChildren = children.length > 0;
+    const isCollapsed = collapsedMenuIds.has(item.id);
+    const hiddenByAncestor = ancestors.some((id) => collapsedMenuIds.has(id));
     rows.push(`
-      <tr class="menu-row menu-row-level-${depth}" data-menu-id="${ui.escapeHtml(item.id)}">
+      <tr class="menu-row menu-row-level-${depth}" data-menu-id="${ui.escapeHtml(item.id)}" data-ancestor-ids="${ui.escapeHtml(
+        ancestors.join(' ')
+      )}"${hiddenByAncestor ? ' hidden' : ''}>
         <td data-label="菜单">
           <div class="menu-name-cell${depth > 1 ? ' menu-name-child' : ''}" style="--menu-depth:${depth}">
+            ${
+              hasChildren
+                ? `<button type="button" class="menu-collapse-btn${isCollapsed ? ' is-collapsed' : ''}" data-action="toggle-menu-children" data-id="${ui.escapeHtml(
+                    item.id
+                  )}" aria-expanded="${isCollapsed ? 'false' : 'true'}" title="${
+                    isCollapsed ? '展开子菜单' : '折叠子菜单'
+                  }">${icon('chevron')}</button>`
+                : '<span class="menu-collapse-spacer" aria-hidden="true"></span>'
+            }
             ${depth > 1 ? '<span class="menu-child-branch" aria-hidden="true">↳</span>' : ''}
             ${showIcon ? `<span class="menu-icon-badge${depth > 1 ? ' sm' : ''}">${icon(item.icon)}</span>` : ''}
             <div>
@@ -576,12 +623,25 @@ function menuRowsHtml(scope, items, canCreate, canEdit, canDelete) {
       </tr>
     `);
     for (const child of children) {
-      renderItem(child, depth + 1, item.label, item.defaultChildId || '');
+      renderItem(child, depth + 1, item.label, item.defaultChildId || '', [...ancestors, item.id]);
     }
   };
 
   for (const item of items) renderItem(item, 1);
   return rows.join('');
+}
+
+function filterTreeByPlugin(items, pluginId) {
+  const result = [];
+  for (const item of items || []) {
+    if (item.pluginId === pluginId) {
+      result.push(item);
+      continue;
+    }
+    const children = filterTreeByPlugin(item.children || [], pluginId);
+    if (children.length) result.push({ ...item, children });
+  }
+  return result;
 }
 
 export async function renderMenus(main, ctx) {
@@ -596,14 +656,37 @@ export async function renderMenus(main, ctx) {
   }
   stateMenus = data.menus || { site: [], admin: [] };
   statePermissions = data.permissions || [];
+  const pluginFilter = String(ctx.query?.plugin || '').trim();
+  const pluginInfo = pluginFilter
+    ? (ctx.plugins || []).find((item) => item.id === pluginFilter)
+    : null;
+  const visibleMenus = pluginFilter
+    ? {
+        site: filterTreeByPlugin(stateMenus.site, pluginFilter),
+        admin: filterTreeByPlugin(stateMenus.admin, pluginFilter),
+      }
+    : stateMenus;
   const canCreate = can(ctx.user, 'system:menu:create');
   const canEdit = can(ctx.user, 'system:menu:edit');
   const canDelete = can(ctx.user, 'system:menu:delete');
+  const countAllMenus = (items) =>
+    (items || []).reduce((total, item) => total + 1 + countAllMenus(item.children || []), 0);
+  const scopeTotals = {
+    site: countAllMenus(visibleMenus.site || []),
+    admin: countAllMenus(visibleMenus.admin || []),
+  };
+  const requestedScope = String(ctx.query?.scope || '').trim();
+  const initialScope =
+    requestedScope === 'site' || requestedScope === 'admin'
+      ? requestedScope
+      : pluginFilter && !visibleMenus.site.length && visibleMenus.admin.length
+        ? 'admin'
+        : 'site';
 
   const sections = ['site', 'admin']
     .map((scope) => {
       const meta = SCOPE_META[scope];
-      const items = stateMenus[scope] || [];
+      const items = visibleMenus[scope] || [];
       let countL2 = 0;
       let countL3 = 0;
       const countRows = (list, depth) => {
@@ -615,7 +698,9 @@ export async function renderMenus(main, ctx) {
       };
       for (const item of items) countRows(item.children || [], 2);
       return `
-        <section class="menu-scope-section" data-scope-section="${scope}">
+        <section class="menu-scope-section" data-scope-section="${scope}" role="tabpanel"${
+          initialScope === scope ? '' : ' hidden'
+        }>
           <div class="panel-head menu-scope-head">
             <div>
               <p class="eyebrow">${meta.eyebrow}</p>
@@ -639,7 +724,14 @@ export async function renderMenus(main, ctx) {
                 </tr>
               </thead>
               <tbody>
-                ${menuRowsHtml(scope, items, canCreate, canEdit, canDelete)}
+                ${menuRowsHtml(
+                  scope,
+                  items,
+                  canCreate && !pluginFilter,
+                  canEdit,
+                  canDelete,
+                  pluginFilter ? `该插件没有注册${meta.title}` : ''
+                )}
               </tbody>
             </table>
           </div>
@@ -657,15 +749,58 @@ export async function renderMenus(main, ctx) {
       </div>
       <div class="admin-head-actions">
         ${
-          canCreate
+          canCreate && !pluginFilter
             ? `<button class="btn btn-primary" data-action="create-menu" data-scope="site">${icon('plus')}新建站点菜单</button>
                <button class="btn btn-ghost" data-action="create-menu" data-scope="admin">${icon('plus')}新建后台菜单</button>`
             : ''
         }
       </div>
     </section>
+    ${
+      pluginFilter
+        ? `<div class="panel menu-filter-banner">
+            <div class="menu-filter-text">
+              ${icon('plugin')}
+              <span>正在查看插件「<strong>${ui.escapeHtml(pluginInfo?.name || pluginFilter)}</strong>」注册的菜单${
+                pluginInfo?.version ? ` · v${ui.escapeHtml(pluginInfo.version)}` : ''
+              }</span>
+            </div>
+            <a class="btn btn-ghost btn-sm" href="#/admin/menus">${icon('arrow')}查看全部菜单</a>
+          </div>`
+        : ''
+    }
+    <div class="menu-scope-tabs" role="tablist" aria-label="菜单所属端">
+      ${['site', 'admin']
+        .map(
+          (scope) => `
+          <button type="button" class="menu-scope-tab${scope === initialScope ? ' is-active' : ''}"
+            data-action="switch-menu-scope" data-scope="${scope}" data-scope-tab="${scope}" role="tab"
+            aria-selected="${scope === initialScope}">
+            ${icon(scope === 'site' ? 'panel' : 'menu')}
+            <span>${scope === 'site' ? '站点菜单' : '后台菜单'}</span>
+            <span class="menu-scope-count">${scopeTotals[scope]}</span>
+          </button>`
+        )
+        .join('')}
+    </div>
     <div class="menu-sections">${sections}</div>
   `;
+
+  const applyScope = (scope) => {
+    if (scope !== 'site' && scope !== 'admin') return;
+    main.querySelectorAll('[data-scope-tab]').forEach((button) => {
+      const active = button.dataset.scopeTab === scope;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-selected', String(active));
+    });
+    main.querySelectorAll('[data-scope-section]').forEach((section) => {
+      section.hidden = section.dataset.scopeSection !== scope;
+    });
+    const params = new URLSearchParams(ctx.query || {});
+    params.set('scope', scope);
+    const nextHash = `#/admin/menus?${params.toString()}`;
+    if (location.hash !== nextHash) history.replaceState(null, '', nextHash);
+  };
 
   async function onMainClick(event) {
     const button = event.target.closest('[data-action]');
@@ -673,12 +808,23 @@ export async function renderMenus(main, ctx) {
     const action = button.dataset.action;
     const scope = button.dataset.scope;
     const id = button.dataset.id || '';
+    if (action === 'switch-menu-scope') {
+      applyScope(scope);
+      return;
+    }
     const item = id ? findItem(scope, id) : null;
     if (action === 'create-menu') {
       openEditor(ctx, { scope });
       return;
     }
     if (!item) return;
+    if (action === 'toggle-menu-children') {
+      if (collapsedMenuIds.has(id)) collapsedMenuIds.delete(id);
+      else collapsedMenuIds.add(id);
+      persistCollapsedMenus();
+      syncMenuCollapse(main);
+      return;
+    }
     if (action === 'add-child') {
       openEditor(ctx, { scope, parentId: item.id });
       return;
