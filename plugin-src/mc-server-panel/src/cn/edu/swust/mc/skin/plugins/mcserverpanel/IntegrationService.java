@@ -37,6 +37,10 @@ final class IntegrationService {
             "(?i)Loading Minecraft\\s+([0-9][^\\s]*) with NeoForge");
     private static final Pattern MC_FORGE = Pattern.compile(
             "(?i)Loading Minecraft\\s+([0-9][^\\s]*) with Forge");
+    private static final Pattern MC_FORGE_OLD = Pattern.compile(
+            "(?i)for Minecraft\\s+([0-9][^\\s]*)");
+    private static final Pattern FORGE_FILE_VERSION = Pattern.compile(
+            "(?i)(?:minecraftforge-universal|forge)-([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)");
     private static final Pattern STARTING = Pattern.compile(
             "(?i)Starting minecraft server version\\s+([0-9][^\\s]*)");
     private static final Pattern PAPER_API = Pattern.compile(
@@ -218,17 +222,23 @@ final class IntegrationService {
         Path neoForge = dir.resolve("libraries/net/neoforged/neoforge");
         Path forge = dir.resolve("libraries/net/minecraftforge/forge");
         Path fabricLoader = dir.resolve("libraries/net/fabricmc/fabric-loader");
+        Path legacyForgeJar = rootForgeJar(dir);
 
         if (Files.isDirectory(neoForge)) {
             detection.loader = "neoforge";
             String raw = firstChildName(neoForge);
             detection.version = neoMcVersion(raw);
             detection.evidence = "libraries/net/neoforged/neoforge/" + (raw == null ? "" : raw);
-        } else if (Files.isDirectory(forge)) {
+        } else if (Files.isDirectory(forge) || legacyForgeJar != null) {
             detection.loader = "forge";
-            String raw = firstChildName(forge);
-            detection.version = raw == null ? "" : cleanVersion(raw);
-            detection.evidence = "libraries/net/minecraftforge/forge/" + (raw == null ? "" : raw);
+            if (Files.isDirectory(forge)) {
+                String raw = firstChildName(forge);
+                detection.version = raw == null ? "" : cleanVersion(raw);
+                detection.evidence = "libraries/net/minecraftforge/forge/" + (raw == null ? "" : raw);
+            } else {
+                detection.version = forgeFileVersion(legacyForgeJar);
+                detection.evidence = "Forge 服务端 jar: " + legacyForgeJar.getFileName();
+            }
         } else if (Files.isRegularFile(dir.resolve("fabric-server-launch.jar"))
                 || Files.isDirectory(fabricLoader)
                 || lower.contains("fabric-server-launch")) {
@@ -254,6 +264,7 @@ final class IntegrationService {
         } else if (lower.contains("forge") || lower.contains("libraries/net/minecraftforge")) {
             detection.loader = "forge";
             detection.version = versionAfter(lower, "forge/");
+            if (detection.version.isBlank()) detection.version = versionAfter(lower, "forge-");
             detection.evidence = "启动命令 Forge";
         } else if (lower.contains("fabric")) {
             detection.loader = "fabric";
@@ -399,6 +410,8 @@ final class IntegrationService {
         if (neo.find()) return cleanVersion(neo.group(1));
         Matcher forge = MC_FORGE.matcher(log);
         if (forge.find()) return cleanVersion(forge.group(1));
+        Matcher forgeOld = MC_FORGE_OLD.matcher(log);
+        if (forgeOld.find()) return cleanVersion(forgeOld.group(1));
         Matcher paper = PAPER_API.matcher(log);
         if (paper.find()) return cleanVersion(paper.group(1));
         Matcher starting = STARTING.matcher(log);
@@ -411,10 +424,31 @@ final class IntegrationService {
         if (!current.isBlank()) {
             Matcher mc = Pattern.compile("(?i)MC:\\s*([0-9][0-9.]*)").matcher(current);
             if (mc.find()) return cleanVersion(mc.group(1));
-            Matcher version = Pattern.compile("(?i)\"currentVersion\"\\s*:\\s*\"([0-9][0-9.]*)").matcher(current);
+            Matcher version = Pattern.compile("(?i)\"currentVersion\"\\s*:\\s*\"([0-9][0-9.]*)\"").matcher(current);
             if (version.find()) return cleanVersion(version.group(1));
         }
         return highestNumericChild(dir.resolve("versions"));
+    }
+
+    private static Path rootForgeJar(Path dir) {
+        if (!Files.isDirectory(dir)) return null;
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+            for (Path item : stream) {
+                if (!Files.isRegularFile(item)) continue;
+                String name = item.getFileName().toString().toLowerCase(Locale.ROOT);
+                if (!name.endsWith(".jar")) continue;
+                // Forge 1.6/1.7 服务端安装后通常把 universal jar 放在实例根目录。
+                if (name.startsWith("forge-") || name.startsWith("minecraftforge-universal-")) return item;
+            }
+        } catch (IOException ignored) {
+        }
+        return null;
+    }
+
+    private static String forgeFileVersion(Path jar) {
+        if (jar == null) return "";
+        Matcher matcher = FORGE_FILE_VERSION.matcher(jar.getFileName().toString());
+        return matcher.find() ? cleanVersion(matcher.group(1)) : "";
     }
 
     private static String fabricVersion(Path dir, String log) {
