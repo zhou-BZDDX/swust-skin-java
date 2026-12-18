@@ -352,7 +352,8 @@ final class IntegrationService {
             "1.21.5", "1.21.8", "1.21.10", "1.21.11", "26.1", "26.2", "26.3");
 
     private static String forgeFamily(String version) {
-        if (!atLeast(version, "1.8") || atLeast(version, "1.21")) return null;
+        if (!atLeast(version, "1.6") || atLeast(version, "1.21")) return null;
+        if (!atLeast(version, "1.8")) return "1.6-1.7";
         if (!atLeast(version, "1.13")) return "1.8-1.12";
         if (!atLeast(version, "1.17")) return "1.13-1.16";
         if (atLeast(version, "1.17") && !atLeast(version, "1.18")) return "1.17";

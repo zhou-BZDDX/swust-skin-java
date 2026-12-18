@@ -7,7 +7,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.List;
 
 public final class ReportClient {
@@ -64,7 +63,7 @@ public final class ReportClient {
         StringBuilder json = new StringBuilder(512);
         json.append('{')
                 .append("\"serverId\":\"").append(escape(config.serverId)).append("\",")
-                .append("\"observedAt\":\"").append(Instant.now()).append("\",")
+                .append("\"observedAt\":\"").append(IsoTime.now()).append("\",")
                 .append("\"sequence\":").append(sequence).append(',')
                 .append("\"meta\":{")
                 .append("\"version\":\"").append(escape(version)).append("\",")

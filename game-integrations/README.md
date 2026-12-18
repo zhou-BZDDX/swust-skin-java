@@ -61,6 +61,7 @@ game-integrations/dist/fabric/26/minecraft-server-report-fabric-26-1.0.0.jar
 Forge 代表产物：
 
 ```text
+game-integrations/dist/forge/1.6-1.7/minecraft-server-report-forge-1.6-1.7-1.0.0.jar
 game-integrations/dist/forge/1.8-1.12/minecraft-server-report-forge-1.8-1.12-1.0.0.jar
 game-integrations/dist/forge/1.13-1.16/minecraft-server-report-forge-1.13-1.16-1.0.0.jar
 game-integrations/dist/forge/1.17/minecraft-server-report-forge-1.17-1.0.0.jar
@@ -69,7 +70,7 @@ game-integrations/dist/forge/1.19/minecraft-server-report-forge-1.19-1.0.0.jar
 game-integrations/dist/forge/1.20/minecraft-server-report-forge-1.20-1.0.0.jar
 ```
 
-Forge 1.8–1.17 使用反射适配层，不把 Minecraft 映射类型写死；对应源码在 `forge-legacy12/`、`forge-legacy13/`、`forge-legacy17/`。
+Forge 1.6–1.17 使用反射适配层，不把 Minecraft 映射类型写死；对应源码在 `forge-legacy16/`、`forge-legacy12/`、`forge-legacy13/`、`forge-legacy17/`。1.6–1.7 使用 Java 7 字节码（Forge 1.6.4 的旧版 LaunchWrapper 通常需要 Java 7），并包含 1.6/1.7 的 SRG 字段与方法名（如 `func_71203_ab`、`field_72404_b`、`func_70005_c_`）。
 
 NeoForge 产物（每个 Minecraft 小版本一个 JAR）：
 
@@ -103,7 +104,7 @@ plugins/MinecraftServerReport/config.properties
 plugins/MinecraftServerReport/playtime.properties
 ```
 
-单个 Paper JAR 使用 Bukkit 1.8.8 稳定 API，面向 1.8–26.3；编译目标 Java 8，可在更高 Java 版本运行。插件未声明 `api-version`，新版本 Paper 会按 legacy 插件加载。
+单个 Paper JAR 使用 Bukkit 1.8.8 稳定 API，面向 Paper/Spigot/CraftBukkit 1.6–26.3；对 1.6/1.7 通过反射适配 `Bukkit.getOnlinePlayers()`（旧版返回 `Player[]`）、`Player.getUniqueId()`（旧版缺失时回退角色名键）；编译目标为 Java 7 字节码，可在 Java 7 及更高 Java 版本运行。插件未声明 `api-version`，新版本 Paper 会按 legacy 插件加载。
 
 ## Fabric / Forge / NeoForge
 
@@ -116,7 +117,7 @@ plugins/MinecraftServerReport/playtime.properties
 版本矩阵在 `versions.json`。每个 minor family 生成一个 JAR，并通过 loader 的版本范围覆盖该 family 的所有已发布小版本：
 
 - Fabric：1.14.x / 1.15.x / 1.16.x / 1.17.x / 1.18.x / 1.19.x / 1.20–1.20.4 / 1.20.5–1.20.6 / 1.21.x / 26.x
-- Forge：1.8–1.12 / 1.13–1.16 / 1.17 / 1.18.x / 1.19.x / 1.20.1
+- Forge：1.6–1.7 / 1.8–1.12 / 1.13–1.16 / 1.17 / 1.18.x / 1.19.x / 1.20.1（1.6–1.7 为手工预构建 Java 7 产物）
 - NeoForge：1.20.2–1.20.6 / 1.21.x / 26.x（仅加载器已发布时）
 - 1.21+ 不使用 Forge
 
@@ -137,9 +138,9 @@ Linux/macOS 使用 `build-matrix.sh`（同样先构建 `core` 和 `paper`）。�
 
 ## 实机验证
 
-- Paper：1.8–26.3。1.12/1.12.1 的 Paperclip 仍指向已下线的 S3 地址，测试时需预置 Mojang 官方 server jar；1.17 需要 JDK 16。
+- Paper/Bukkit：1.6–26.3（1.6/1.7 通过反射适配旧版 Bukkit API，1.8–26.3 沿用原有实机验证；1.12/1.12.1 的 Paperclip 仍指向已下线的 S3 地址，测试时需预置 Mojang 官方 server jar；1.17 需要 JDK 16）。
 - Fabric：1.14–26.3，含仅提供 v0 生命周期 API 的早期版本。
-- Forge：1.8–1.20.1；1.8–1.17 使用反射适配，1.13–1.16 的 loader 范围为 `[25,)`。
+- Forge：1.6–1.20.1；1.6–1.7 使用 `forge-legacy16` 反射适配与 Java 7 字节码（1.7.10 实机验证，1.6.4 核对 SRG 映射），1.8–1.17 使用反射适配，1.13–1.16 的 loader 范围为 `[25,)`。
 - NeoForge：1.20.2–26.3；服务器安装统一使用 `neoforged.forgecdn.net`。
 
 个别版本受上游工具链限制：Forge 1.16.3/1.16.4 在当前 JDK 8u451 上会因旧版 ModLauncher 的 `ManifestEntryVerifier` 构造器缺失而启动失败；Forge 1.19.3 会触发其 nightconfig 配置修正的 `ConcurrentModificationException`；这两类问题与上报模组无关。Paper 1.12/1.12.1 的 Paperclip 仍引用失效的 S3 下载地址，测试时需要预置 Mojang 官方 server jar。

@@ -23,8 +23,8 @@
       <artifactId>minecraft-server-report-core</artifactId>
       <version>${project.version}</version>
     </dependency>
-    <!-- Compile against the 1.8.8 API so the same JAR stays compatible with
-         Paper/Spigot 1.8 through current releases. -->
+    <!-- Compile against the 1.8.8 API (reflection handles 1.6/1.7 legacy servers)
+         so the same JAR stays compatible with Paper/Spigot/CraftBukkit 1.6 through current releases. -->
     <dependency>
       <groupId>org.spigotmc</groupId>
       <artifactId>spigot-api</artifactId>

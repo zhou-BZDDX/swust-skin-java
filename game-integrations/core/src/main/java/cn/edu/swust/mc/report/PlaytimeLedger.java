@@ -6,7 +6,6 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -197,7 +196,7 @@ public final class PlaytimeLedger {
     }
 
     private static String iso(long millis) {
-        return millis <= 0 ? null : Instant.ofEpochMilli(millis).toString();
+        return millis <= 0 ? null : IsoTime.format(millis);
     }
 
     private static long parseLong(String value) {

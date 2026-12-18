@@ -3,9 +3,10 @@
     "loader": "paper",
     "family": "universal",
     "compile": "1.8.8",
-    "range": ">=1.8 <27",
-    "java": 8,
-    "available": true
+    "range": ">=1.6 <27",
+    "java": 7,
+    "available": true,
+    "note": "Bukkit 1.8.8 API + reflection for 1.6/1.7 legacy servers; Java 7-compatible bytecode."
   },
   "fabric": [
     {
@@ -122,6 +123,16 @@
     }
   ],
   "forge": [
+    {
+      "family": "1.6-1.7",
+      "compile": "1.7.10",
+      "range": "[1.6,1.8)",
+      "java": 7,
+      "forge": "10.13.4.1614",
+      "available": true,
+      "manual": true,
+      "note": "Reflection adapter; prebuilt dist/forge/1.6-1.7 (Java 7 bytecode)."
+    },
     {
       "family": "1.8-1.12",
       "compile": "1.12.2",

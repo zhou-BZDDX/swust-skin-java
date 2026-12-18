@@ -5,6 +5,7 @@ import cn.edu.swust.mc.report.PlaytimeLedger;
 import cn.edu.swust.mc.report.ReportConfig;
 import cn.edu.swust.mc.report.Reporter;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -16,8 +17,10 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -40,12 +43,25 @@ public final class MinecraftServerReportPlugin extends JavaPlugin implements Lis
             if (!config.valid()) {
                 getLogger().warning("请先在 plugins/MinecraftServerReport/config.properties 填写 base-url、server-id 和 api-key");
             }
-            String version = Bukkit.getBukkitVersion().split("-")[0];
-            reporter = new Reporter(config, ledger, () -> new ArrayList<>(online.values()),
-                    Bukkit::getMaxPlayers, version, "paper");
+            String version = getServer().getBukkitVersion().split("-")[0];
+            reporter = new Reporter(config, ledger,
+                    new Reporter.OnlineSupplier() {
+                        @Override
+                        public List<OnlinePlayer> get() {
+                            return new ArrayList<OnlinePlayer>(online.values());
+                        }
+                    },
+                    new Reporter.MaxPlayersSupplier() {
+                        @Override
+                        public int getAsInt() {
+                            return getServer().getMaxPlayers();
+                        }
+                    },
+                    version, "paper");
             getServer().getPluginManager().registerEvents(this, this);
             long now = System.currentTimeMillis();
-            for (Player player : Bukkit.getOnlinePlayers()) {
+            // 1.6/1.7 的 Bukkit.getOnlinePlayers() 返回数组，不能直接按 1.8+ 的 Collection 描述符调用。
+            for (Player player : onlinePlayers()) {
                 track(player, now);
                 ledger.join(key(player), player.getName(), now);
             }
@@ -87,10 +103,16 @@ public final class MinecraftServerReportPlugin extends JavaPlugin implements Lis
     @EventHandler
     public void onMove(PlayerMoveEvent event) {
         if (ledger == null) return;
-        if (event.getFrom().getWorld() != event.getTo().getWorld()
-                || event.getFrom().distanceSquared(event.getTo()) > 0.0001
-                || Math.abs(event.getFrom().getYaw() - event.getTo().getYaw()) > 0.5
-                || Math.abs(event.getFrom().getPitch() - event.getTo().getPitch()) > 0.5) {
+        Location from = event.getFrom();
+        Location to = event.getTo();
+        if (from == null || to == null) return;
+        double dx = from.getX() - to.getX();
+        double dy = from.getY() - to.getY();
+        double dz = from.getZ() - to.getZ();
+        if (from.getWorld() != to.getWorld()
+                || dx * dx + dy * dy + dz * dz > 0.0001
+                || Math.abs(from.getYaw() - to.getYaw()) > 0.5
+                || Math.abs(from.getPitch() - to.getPitch()) > 0.5) {
             Player player = event.getPlayer();
             ledger.markActivity(key(player), player.getName(), System.currentTimeMillis());
         }
@@ -116,7 +138,38 @@ public final class MinecraftServerReportPlugin extends JavaPlugin implements Lis
         if (ledger != null) ledger.markActivity(key, player.getName(), now);
     }
 
+    /** 反射兼容 1.6/1.7（Player[]）与 1.8+（Collection）的在线玩家返回类型。 */
+    private static List<Player> onlinePlayers() {
+        List<Player> result = new ArrayList<Player>();
+        try {
+            Method method = Bukkit.class.getMethod("getOnlinePlayers");
+            Object value = method.invoke(null);
+            if (value instanceof Player[]) {
+                for (Player player : (Player[]) value) {
+                    if (player != null) result.add(player);
+                }
+            } else if (value instanceof Iterable<?>) {
+                for (Object item : (Iterable<?>) value) {
+                    if (item instanceof Player) result.add((Player) item);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return result;
+    }
+
+    /** 1.6.4 的 Player 没有 getUniqueId()，回退到站点同样支持的名字键。 */
     private static String key(Player player) {
-        return player.getUniqueId().toString().replace("-", "").toLowerCase();
+        try {
+            Method method = player.getClass().getMethod("getUniqueId");
+            Object value = method.invoke(player);
+            if (value != null) {
+                String uuid = String.valueOf(value).replace("-", "").toLowerCase(Locale.ROOT);
+                if (uuid.matches("^[0-9a-f]{32}$")) return uuid;
+            }
+        } catch (Throwable ignored) {
+        }
+        String name = player.getName();
+        return "name:" + (name == null ? "player" : name.toLowerCase(Locale.ROOT));
     }
 }
