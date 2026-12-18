@@ -110,13 +110,13 @@
     },
     {
       "family": "26",
-      "compile": "26.3",
+      "compile": "26.4.1",
       "range": ">=26 <27",
       "java": 25,
-      "loom": "1.16-SNAPSHOT",
+      "loom": "1.20.2",
       "yarn": "none",
-      "loader": "0.20.0",
-      "api": "0.163.0+26.3",
+      "loader": "0.20.1",
+      "api": "0.169.5+26.4.1",
       "project": "fabric26",
       "available": true,
       "note": "26.x uses unobfuscated official names; built from game-integrations/fabric26."
@@ -336,11 +336,21 @@
     {
       "family": "26.3",
       "compile": "26.3",
-      "range": "[26.3,27)",
+      "range": "[26.3,26.4)",
       "java": 25,
       "neoforge": "26.3.0.101",
       "loaderRange": "[4,)",
-      "neoforgeRange": "[26.3,27)",
+      "neoforgeRange": "[26.3,26.4)",
+      "available": true
+    },
+    {
+      "family": "26.4",
+      "compile": "26.4",
+      "range": "[26.4,27)",
+      "java": 25,
+      "neoforge": "26.4.0.34-beta",
+      "loaderRange": "[4,)",
+      "neoforgeRange": "[26.4,27)",
       "available": true
     }
   ]

@@ -336,13 +336,14 @@ final class IntegrationService {
                     "config/minecraft-server-report/config.properties");
         }
         if ("neoforge".equals(detection.loader)) {
-            if (!NEOFORGE_VERSIONS.contains(detection.version)) {
+            String family = neoFamily(detection.version);
+            if (!NEOFORGE_VERSIONS.contains(family)) {
                 detection.reportReason = "NeoForge " + detection.version + " 没有对应的上报包";
                 return null;
             }
-            return reportArtifact(detection, "integrations/dist/neoforge/" + detection.version
-                            + "/minecraft-server-report-neoforge-" + detection.version + "-1.0.0.jar",
-                    "mods", "minecraft-server-report-neoforge-" + detection.version + "-1.0.0.jar",
+            return reportArtifact(detection, "integrations/dist/neoforge/" + family
+                            + "/minecraft-server-report-neoforge-" + family + "-1.0.0.jar",
+                    "mods", "minecraft-server-report-neoforge-" + family + "-1.0.0.jar",
                     "config/minecraft-server-report/config.properties");
         }
         detection.reportReason = "不支持的服务端类型";
@@ -360,7 +361,7 @@ final class IntegrationService {
 
     private static final Set<String> NEOFORGE_VERSIONS = Set.of(
             "1.20.2", "1.20.4", "1.20.6", "1.21", "1.21.1", "1.21.3", "1.21.4",
-            "1.21.5", "1.21.8", "1.21.10", "1.21.11", "26.1", "26.2", "26.3");
+            "1.21.5", "1.21.8", "1.21.10", "1.21.11", "26.1", "26.2", "26.3", "26.4");
 
     private static String forgeFamily(String version) {
         if (!atLeast(version, "1.6") || atLeast(version, "1.21")) return null;
@@ -372,6 +373,12 @@ final class IntegrationService {
         if (atLeast(version, "1.19") && !atLeast(version, "1.20")) return "1.19";
         if (atLeast(version, "1.20")) return "1.20";
         return null;
+    }
+
+    private static String neoFamily(String version) {
+        int[] parts = parts(version);
+        if (parts.length >= 2 && parts[0] >= 26) return parts[0] + "." + parts[1];
+        return cleanVersion(version);
     }
 
     private static String fabricFamily(String version) {

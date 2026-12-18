@@ -10,7 +10,7 @@
     "main": ["cn.edu.swust.mc.report.fabric26.Fabric26ReportMod"]
   },
   "depends": {
-    "fabricloader": ">=0.20.0",
+    "fabricloader": ">=0.20.1",
     "minecraft": ">=26 <27",
     "fabric-lifecycle-events-v1": "*",
     "java": ">=25"

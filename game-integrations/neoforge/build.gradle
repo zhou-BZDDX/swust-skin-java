@@ -68,3 +68,17 @@ tasks.named('jar', Jar) {
 base {
     archivesName = "minecraft-server-report-neoforge-${minecraft_family}"
 }
+
+// ModDevGradle 内置的 maven.neoforged.net 在受限网络下不可达，统一改走 ForgeCDN 镜像。
+afterEvaluate {
+    repositories.all { repo ->
+        if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+            def u = repo.url.toString()
+            if (u.contains('maven.neoforged.net/releases')) {
+                repo.url = uri(u.replace('https://maven.neoforged.net/releases', 'https://neoforged.forgecdn.net/releases'))
+            } else if (u.contains('maven.neoforged.net/mojang-meta')) {
+                repo.url = uri(u.replace('https://maven.neoforged.net/mojang-meta', 'https://neoforged.forgecdn.net/mojang-meta'))
+            }
+        }
+    }
+}

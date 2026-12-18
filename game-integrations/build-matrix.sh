@@ -21,7 +21,7 @@ build_gradle() {
 }
 
 echo "Minecraft server report build matrix"
-echo "Paper/Bukkit: 1.6 -> 26.3 (universal, Java 7 bytecode)"
+echo "Paper/Bukkit: 1.6 -> 26.4 (universal, Java 7 bytecode)"
 if [[ "$DRY_RUN" == "0" ]]; then
   (cd "$ROOT" && "$MVN" -q -DskipTests package)
   mkdir -p "$DIST/paper/universal"

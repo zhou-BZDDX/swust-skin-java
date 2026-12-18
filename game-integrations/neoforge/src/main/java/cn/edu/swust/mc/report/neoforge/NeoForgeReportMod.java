@@ -90,8 +90,8 @@ public final class NeoForgeReportMod {
     public void onJoin(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || ledger == null) return;
         String key = key(player);
-        ONLINE.put(key, new OnlinePlayer(key, player.getGameProfile().getName()));
-        ledger.join(key, player.getGameProfile().getName(), System.currentTimeMillis());
+        ONLINE.put(key, new OnlinePlayer(key, playerName(player)));
+        ledger.join(key, playerName(player), System.currentTimeMillis());
         if (reporter != null) reporter.requestReport();
     }
 
@@ -99,7 +99,7 @@ public final class NeoForgeReportMod {
     public void onQuit(PlayerEvent.PlayerLoggedOutEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || ledger == null) return;
         String key = key(player);
-        ledger.leave(key, player.getGameProfile().getName(), System.currentTimeMillis());
+        ledger.leave(key, playerName(player), System.currentTimeMillis());
         ONLINE.remove(key);
         LOOKS.remove(player.getUUID());
         if (reporter != null) reporter.requestReport();
@@ -112,7 +112,7 @@ public final class NeoForgeReportMod {
             Look previous = LOOKS.get(player.getUUID());
             Look look = new Look(player.position(), player.getYRot(), player.getXRot());
             if (previous == null || previous.changed(look)) {
-                ledger.markActivity(key(player), player.getGameProfile().getName(), now);
+                ledger.markActivity(key(player), playerName(player), now);
             }
             LOOKS.put(player.getUUID(), look);
         }
@@ -128,6 +128,19 @@ public final class NeoForgeReportMod {
             }
         }
         return "unknown";
+    }
+
+    /** GameProfile 在 authlib 13 起改为 record（name()），旧版本为 getName()。 */
+    private static String playerName(ServerPlayer player) {
+        Object profile = player.getGameProfile();
+        for (String method : new String[]{"name", "getName"}) {
+            try {
+                Object value = profile.getClass().getMethod(method).invoke(profile);
+                if (value instanceof String text && !text.isBlank()) return text;
+            } catch (ReflectiveOperationException ignored) {
+            }
+        }
+        return key(player);
     }
 
     private static String key(ServerPlayer player) {

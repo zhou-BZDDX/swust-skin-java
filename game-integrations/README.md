@@ -89,11 +89,12 @@ game-integrations/dist/neoforge/1.21.11/minecraft-server-report-neoforge-1.21.11
 game-integrations/dist/neoforge/26.1/minecraft-server-report-neoforge-26.1-1.0.0.jar
 game-integrations/dist/neoforge/26.2/minecraft-server-report-neoforge-26.2-1.0.0.jar
 game-integrations/dist/neoforge/26.3/minecraft-server-report-neoforge-26.3-1.0.0.jar
+game-integrations/dist/neoforge/26.4/minecraft-server-report-neoforge-26.4-1.0.0.jar
 ```
 
 NeoForge 20.2 使用独立反射适配器产出；1.20.4 起按每个 Minecraft 小版本分别构建，不能共用一个 JAR。
 
-Fabric 26.x 使用 `fabric26/` 的 official-name 适配源；1.18–1.21 使用 Yarn 映射。Fabric 构建需要可访问的 Fabric Maven；受限网络可将 `maven.fabricmc.net` 替换为 CreeperHost 镜像。Forge 1.18 / 1.19 在 Windows 上可能触发 ForgeGradle 的映射产物注册问题，推荐在 Linux/WSL 中使用 `forge5/`、Gradle 7.6.4 和 JDK 17 构建；Forge 1.20 可直接使用 `forge/`。NeoForge 1.21–1.21.11 使用 JDK 21，26.x 使用 JDK 25 和 ModDevGradle 2。NeoForge 依赖与服务器安装器统一从 `https://neoforged.forgecdn.net/releases/` 获取；安装服务器端时使用 `--mirror https://neoforged.forgecdn.net/releases/`。受限网络下 Forge 依赖可通过 `https://maven.creeperhost.net` 获取。
+Fabric 26.x 使用 `fabric26/` 的 official-name 适配源；1.18–1.21 使用 Yarn 映射。Fabric 构建需要可访问的 Fabric Maven；受限网络可将 `maven.fabricmc.net` 替换为 CreeperHost 镜像。Minecraft 26.4 起 Mojang 的 LWJGL 版本号带 `-mojang` 后缀，Fabric 26.x 构建使用 Loom 1.20.2 和 Gradle 9.9.4 + JDK 25。Forge 1.18 / 1.19 在 Windows 上可能触发 ForgeGradle 的映射产物注册问题，推荐在 Linux/WSL 中使用 `forge5/`、Gradle 7.6.4 和 JDK 17 构建；Forge 1.20 可直接使用 `forge/`。NeoForge 1.21–1.21.11 使用 JDK 21，26.x 使用 JDK 25 和 ModDevGradle 2。NeoForge 依赖与服务器安装器统一从 `https://neoforged.forgecdn.net/releases/` 获取；安装服务器端时使用 `--mirror https://neoforged.forgecdn.net/releases/`。受限网络下 Forge 依赖可通过 `https://maven.creeperhost.net` 获取。
 
 Fabric 1.14–1.21 同时适配 Fabric API 的 v1 生命周期事件和 1.14/1.15/早期 1.16 的 v0 回调；JAR 不再硬依赖 `fabric-lifecycle-events-v1`。服务器端仍建议安装 Fabric API，但缺少 API 时会输出提示而不是让服务器加载失败。
 
@@ -104,7 +105,7 @@ plugins/MinecraftServerReport/config.properties
 plugins/MinecraftServerReport/playtime.properties
 ```
 
-单个 Paper JAR 使用 Bukkit 1.8.8 稳定 API，面向 Paper/Spigot/CraftBukkit 1.6–26.3；对 1.6/1.7 通过反射适配 `Bukkit.getOnlinePlayers()`（旧版返回 `Player[]`）、`Player.getUniqueId()`（旧版缺失时回退角色名键）；编译目标为 Java 7 字节码，可在 Java 7 及更高 Java 版本运行。插件未声明 `api-version`，新版本 Paper 会按 legacy 插件加载。
+单个 Paper JAR 使用 Bukkit 1.8.8 稳定 API，面向 Paper/Spigot/CraftBukkit 1.6–26.4；对 1.6/1.7 通过反射适配 `Bukkit.getOnlinePlayers()`（旧版返回 `Player[]`）、`Player.getUniqueId()`（旧版缺失时回退角色名键）；编译目标为 Java 7 字节码，可在 Java 7 及更高 Java 版本运行。插件未声明 `api-version`，新版本 Paper 会按 legacy 插件加载。
 
 ## Fabric / Forge / NeoForge
 
@@ -134,14 +135,14 @@ Linux/macOS 使用 `build-matrix.sh`（同样先构建 `core` 和 `paper`）。�
 - JDK 21/25（现代 Fabric/NeoForge）
 - 各加载器自己的 Gradle 环境和网络依赖
 
-26.3 的 NeoForge 是否已发布由构建前元数据检查决定；未发布的组合不会生成 JAR。Fabric 26.x 使用未混淆官方名，若当前 Yarn 不提供映射，需要单独的 official-name 适配源；矩阵会跳过而不是产出不可用文件。
+26.4 的 NeoForge 是否已发布由构建前元数据检查决定；未发布的组合不会生成 JAR。Fabric 26.x 使用未混淆官方名，若当前 Yarn 不提供映射，需要单独的 official-name 适配源；矩阵会跳过而不是产出不可用文件。
 
 ## 实机验证
 
-- Paper/Bukkit：1.6–26.3（1.6/1.7 通过反射适配旧版 Bukkit API，1.8–26.3 沿用原有实机验证；1.12/1.12.1 的 Paperclip 仍指向已下线的 S3 地址，测试时需预置 Mojang 官方 server jar；1.17 需要 JDK 16）。
-- Fabric：1.14–26.3，含仅提供 v0 生命周期 API 的早期版本。
+- Paper/Bukkit：1.6–26.4（1.6/1.7 通过反射适配旧版 Bukkit API，1.8–26.4 沿用原有实机验证；1.12/1.12.1 的 Paperclip 仍指向已下线的 S3 地址，测试时需预置 Mojang 官方 server jar；1.17 需要 JDK 16）。
+- Fabric：1.14–26.4，含仅提供 v0 生命周期 API 的早期版本。
 - Forge：1.6–1.20.1；1.6–1.7 使用 `forge-legacy16` 反射适配与 Java 7 字节码（1.7.10 实机验证，1.6.4 核对 SRG 映射），1.8–1.17 使用反射适配，1.13–1.16 的 loader 范围为 `[25,)`。
-- NeoForge：1.20.2–26.3；服务器安装统一使用 `neoforged.forgecdn.net`。
+- NeoForge：1.20.2–26.4；服务器安装统一使用 `neoforged.forgecdn.net`。
 
 个别版本受上游工具链限制：Forge 1.16.3/1.16.4 在当前 JDK 8u451 上会因旧版 ModLauncher 的 `ManifestEntryVerifier` 构造器缺失而启动失败；Forge 1.19.3 会触发其 nightconfig 配置修正的 `ConcurrentModificationException`；这两类问题与上报模组无关。Paper 1.12/1.12.1 的 Paperclip 仍引用失效的 S3 下载地址，测试时需要预置 Mojang 官方 server jar。
 
