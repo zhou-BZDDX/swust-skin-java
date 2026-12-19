@@ -162,10 +162,10 @@ final class FeedbackNotifier {
                             List<Map<String, Object>> removed, String actorId) {
         if (!available()) return;
         if (added != null && !added.isEmpty()) {
-            emit(EVENT_ASSIGNEE_ADDED, doc, "新增处理人：" + names(added), "反馈新增处理人");
+            emit(EVENT_ASSIGNEE_ADDED, doc, "新增处理人：" + names(added), "反馈新增处理人", personIds(added));
         }
         if (removed != null && !removed.isEmpty()) {
-            emit(EVENT_ASSIGNEE_REMOVED, doc, "移除处理人：" + names(removed), "反馈移除处理人");
+            emit(EVENT_ASSIGNEE_REMOVED, doc, "移除处理人：" + names(removed), "反馈移除处理人", personIds(removed));
         }
     }
 
@@ -173,12 +173,19 @@ final class FeedbackNotifier {
     void onConcluded(Map<String, Object> doc, String status, String actorId) {
         if (!available()) return;
         String label = STATUS_LABELS.getOrDefault(status, status);
-        emit(EVENT_CONCLUDED, doc, "管理员已将反馈标记为「" + label + "」。", "反馈结论：" + label);
+        String authorId = str(doc.get("authorId")).trim();
+        emit(EVENT_CONCLUDED, doc, "管理员已将反馈标记为「" + label + "」。", "反馈结论：" + label,
+                authorId.isEmpty() ? List.of() : List.of(authorId));
     }
 
     // ------------------------------------------------------------------ 平台事件
 
     private void emit(String event, Map<String, Object> doc, String message, String title) {
+        emit(event, doc, message, title, List.of());
+    }
+
+    private void emit(String event, Map<String, Object> doc, String message, String title,
+                      List<String> notifyUserIds) {
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("title", title);
@@ -192,6 +199,9 @@ final class FeedbackNotifier {
             payload.put("status", STATUS_LABELS.getOrDefault(str(doc.get("status")), str(doc.get("status"))));
             payload.put("assignees", assigneeNames(doc));
             payload.put("message", message == null ? "" : message);
+            if (notifyUserIds != null && !notifyUserIds.isEmpty()) {
+                payload.put("notifyUserIds", notifyUserIds);
+            }
             context.emitNotification(event, payload);
         } catch (Throwable e) {
             context.warn("反馈通知触发失败（" + event + "）：" + e.getMessage());
@@ -223,6 +233,15 @@ final class FeedbackNotifier {
     private static String categoryName(Map<String, Object> doc) {
         String category = str(doc.get("categoryName"));
         return category.isBlank() ? "未分类" : category;
+    }
+
+    private static List<String> personIds(List<Map<String, Object>> people) {
+        List<String> ids = new ArrayList<>();
+        for (Map<String, Object> person : people) {
+            String id = str(person.get("id")).trim();
+            if (!id.isEmpty() && !ids.contains(id)) ids.add(id);
+        }
+        return ids;
     }
 
     private static String names(List<Map<String, Object>> people) {

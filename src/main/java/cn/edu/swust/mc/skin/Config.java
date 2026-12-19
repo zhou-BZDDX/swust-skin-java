@@ -46,7 +46,6 @@ public final class Config {
     private final String envMailFromName;
     /** QQ 官方机器人 API 地址，可通过环境变量指向代理或本地测试服务。 */
     public final String qqBotApiBase;
-    public final String qqBotSandboxApiBase;
     public final String qqBotTokenUrl;
     public final String qqBotAppId;
     public final String qqBotAppSecret;
@@ -80,7 +79,6 @@ public final class Config {
         this.envMailFromName = env("MAIL_FROM_NAME", "星空社皮肤站").trim();
         applyMailOverrides(Map.of());
         this.qqBotApiBase = stripTrailingSlash(env("QQBOT_API_BASE", "https://api.bot.qq.com").trim());
-        this.qqBotSandboxApiBase = stripTrailingSlash(env("QQBOT_SANDBOX_API_BASE", "https://sandbox.api.bot.qq.com").trim());
         this.qqBotTokenUrl = env("QQBOT_TOKEN_URL", "https://bots.qq.com/app/getAppAccessToken").trim();
         this.qqBotAppId = firstNonBlank(env("QQBOT_APPID", ""), env("QQBOT_APP_ID", ""));
         this.qqBotAppSecret = firstNonBlank(env("QQBOT_SECRET", ""), env("QQBOT_APP_SECRET", ""));

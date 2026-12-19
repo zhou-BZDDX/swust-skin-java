@@ -302,6 +302,8 @@ CREATE TABLE IF NOT EXISTS notification_bots (
   app_secret TEXT NOT NULL DEFAULT '',
   target_type TEXT NOT NULL DEFAULT '',
   target_id TEXT NOT NULL DEFAULT '',
+  target_ids TEXT NOT NULL DEFAULT '[]',
+  target_all INTEGER NOT NULL DEFAULT 0,
   sandbox INTEGER NOT NULL DEFAULT 0,
   events TEXT NOT NULL DEFAULT '["*"]',
   remark TEXT NOT NULL DEFAULT '',

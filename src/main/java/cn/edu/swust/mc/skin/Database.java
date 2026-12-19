@@ -49,6 +49,8 @@ public final class Database implements AutoCloseable {
             ensureColumn("notification_bots", "app_secret", "TEXT NOT NULL DEFAULT ''");
             ensureColumn("notification_bots", "target_type", "TEXT NOT NULL DEFAULT ''");
             ensureColumn("notification_bots", "target_id", "TEXT NOT NULL DEFAULT ''");
+            ensureColumn("notification_bots", "target_ids", "TEXT NOT NULL DEFAULT '[]'");
+            ensureColumn("notification_bots", "target_all", "INTEGER NOT NULL DEFAULT 0");
             ensureColumn("notification_bots", "sandbox", "INTEGER NOT NULL DEFAULT 0");
             exec("CREATE INDEX IF NOT EXISTS idx_menus_plugin ON menus(plugin_id)");
             exec("PRAGMA user_version = 6");

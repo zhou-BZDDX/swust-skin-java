@@ -25,6 +25,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -111,6 +112,11 @@ public final class Notifications {
         this.config = app.config;
         this.mail = app.mail;
         this.business = new NotificationBusiness(app);
+        try {
+            db.update("UPDATE notification_bots SET sandbox = 0 WHERE sandbox <> 0");
+        } catch (Exception e) {
+            Log.warn("清理旧 QQ 机器人沙箱标记失败：" + e.getMessage());
+        }
         this.http = HttpClient.newBuilder()
                 .connectTimeout(HTTP_CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -466,16 +472,18 @@ public final class Notifications {
         String appId = creds.appId();
         String targetType = Authz.str(row.get("target_type"));
         String targetId = Authz.str(row.get("target_id"));
-        boolean sandbox = Authz.bool(row.get("sandbox"));
+        List<String> targetIds = parseTargetIds(row.get("target_ids"));
+        boolean targetAll = Authz.bool(row.get("target_all"));
         item.put("webhookUrl", "");
-        item.put("webhookUrlMasked", maskQqTarget(appId, targetType, targetId, sandbox));
+        item.put("webhookUrlMasked", botTargetSummary(appId, targetType, targetId, targetIds, targetAll));
         item.put("secretConfigured", false);
         item.put("appId", appId);
         item.put("appSecretConfigured", !creds.appSecret().isEmpty());
         item.put("credentialSource", creds.source());
         item.put("targetType", targetType);
         item.put("targetId", targetId);
-        item.put("sandbox", sandbox);
+        item.put("targetIds", targetIds);
+        item.put("targetAll", targetAll);
         Map<String, Object> last = db.one("""
                 SELECT status, error, created_at, duration_ms
                 FROM notification_logs WHERE channel_id = ? ORDER BY id DESC LIMIT 1
@@ -498,12 +506,12 @@ public final class Notifications {
         String id = Security.nextId(config.snowflakeDataCenter, config.snowflakeMachine);
         db.update("""
                 INSERT INTO notification_bots
-                (id, name, type, enabled, webhook_url, secret, app_id, app_secret, target_type, target_id, sandbox,
-                 events, remark, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, name, type, enabled, webhook_url, secret, app_id, app_secret, target_type, target_id,
+                 target_ids, target_all, sandbox, events, remark, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, id, draft.name(), draft.type(), draft.enabled() ? 1 : 0, draft.webhookUrl(), draft.secret(),
-                "", "", draft.targetType(), draft.targetId(), draft.sandbox() ? 1 : 0,
-                Json.stringify(draft.events()), draft.remark(), now, now);
+                "", "", draft.targetType(), draft.targetId(), Json.stringify(draft.targetIds()),
+                draft.targetAll() ? 1 : 0, 0, Json.stringify(draft.events()), draft.remark(), now, now);
         return botView(botRow(id));
     }
 
@@ -515,11 +523,12 @@ public final class Notifications {
         db.update("""
                 UPDATE notification_bots
                 SET name = ?, type = ?, enabled = ?, webhook_url = ?, secret = ?, app_id = ?, app_secret = ?,
-                    target_type = ?, target_id = ?, sandbox = ?, events = ?, remark = ?, updated_at = ?
+                    target_type = ?, target_id = ?, target_ids = ?, target_all = ?, sandbox = ?, events = ?,
+                    remark = ?, updated_at = ?
                 WHERE id = ?
                 """, draft.name(), draft.type(), draft.enabled() ? 1 : 0, draft.webhookUrl(), draft.secret(),
-                "", "", draft.targetType(), draft.targetId(), draft.sandbox() ? 1 : 0,
-                Json.stringify(draft.events()), draft.remark(), Security.isoNow(), id);
+                "", "", draft.targetType(), draft.targetId(), Json.stringify(draft.targetIds()),
+                draft.targetAll() ? 1 : 0, 0, Json.stringify(draft.events()), draft.remark(), Security.isoNow(), id);
         return botView(botRow(id));
     }
 
@@ -563,7 +572,7 @@ public final class Notifications {
                     Map<String, Object> entry = byKey.get(key);
                     if (entry == null) {
                         String kindLabel = "group".equals(kind) ? "群聊" : "私聊";
-                        String masked = maskQqTarget("", kind, peerId, false);
+                        String masked = maskQqTarget("", kind, peerId);
                         String tail = masked.startsWith("QQ " + kindLabel + " · ")
                                 ? masked.substring(("QQ " + kindLabel + " · ").length()) : masked;
                         entry = new LinkedHashMap<>();
@@ -593,10 +602,91 @@ public final class Notifications {
             return Integer.compare(Authz.num(b.get("count")), Authz.num(a.get("count")));
         });
         if (items.size() > 50) items = new ArrayList<>(items.subList(0, 50));
+        List<Map<String, Object>> boundUsers = boundUsers();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("items", items);
         result.put("total", items.size());
+        result.put("boundUsers", boundUsers);
+        result.put("boundTotal", boundUsers.size());
         return result;
+    }
+
+    /** 读取梦璃插件「绑定QQ」中的已绑定用户，供 QQ 机器人私聊推送目标选择。 */
+    private List<Map<String, Object>> boundUsers() {
+        Map<String, Map<String, Object>> byUser = new LinkedHashMap<>();
+        Map<String, Boolean> c2cBindingByUser = new LinkedHashMap<>();
+        Map<String, Long> timeByUser = new LinkedHashMap<>();
+        try {
+            Map<String, Object> row = db.one(
+                    "SELECT value FROM plugin_data WHERE plugin_id = 'mengli' AND key = 'bindings'");
+            if (row != null) {
+                Map<String, Object> bindings = Json.MAPPER.readValue(Authz.str(row.get("value")),
+                        new TypeReference<Map<String, Object>>() {
+                        });
+                if (bindings != null) {
+                    for (Map.Entry<String, Object> entry : bindings.entrySet()) {
+                        if (!(entry.getValue() instanceof Map<?, ?> raw)) continue;
+                        Map<String, Object> binding = mapOf(raw);
+                        String bindingKey = Authz.str(binding.get("bindingKey")).trim();
+                        if (bindingKey.isEmpty()) bindingKey = Authz.str(entry.getKey()).trim();
+                        String userId = Authz.str(binding.get("userId")).trim();
+                        if (userId.isEmpty() && bindingKey.startsWith("c2c:")) {
+                            String[] parts = bindingKey.split(":");
+                            if (parts.length >= 3) userId = parts[parts.length - 1].trim();
+                        }
+                        if (userId.length() < 2 || userId.length() > 200 || userId.matches(".*[\\s/?#].*")) continue;
+                        String boundAt = Authz.str(binding.get("boundAt")).trim();
+                        long boundAtMillis = parseInstant(boundAt);
+                        boolean c2cBinding = bindingKey.startsWith("c2c:");
+                        String siteUserId = Authz.str(binding.get("siteUserId")).trim();
+                        // 同一站点账号只保留一条：优先私聊绑定（userId 为 c2c user_openid），其次取最近绑定。
+                        String dedupeKey = !siteUserId.isEmpty() ? "site:" + siteUserId : "user:" + userId;
+                        Long existingTime = timeByUser.get(dedupeKey);
+                        if (existingTime != null) {
+                            boolean existingC2c = Boolean.TRUE.equals(c2cBindingByUser.get(dedupeKey));
+                            if (existingC2c && !c2cBinding) continue;
+                            if (existingC2c == c2cBinding && boundAtMillis <= existingTime) continue;
+                        }
+
+                        String siteUsername = Authz.str(binding.get("siteUsername")).trim();
+                        String siteNickname = Authz.str(binding.get("siteNickname")).trim();
+                        String nickname = Authz.str(binding.get("nickname")).trim();
+                        String display = !siteNickname.isEmpty() ? siteNickname
+                                : (!nickname.isEmpty() ? nickname
+                                : (!siteUsername.isEmpty() ? siteUsername : "已绑定用户"));
+                        String account = !siteUsername.isEmpty() && !siteUsername.equals(display)
+                                ? "（@" + siteUsername + "）" : "";
+                        String masked = maskQqTarget("", "c2c", userId);
+                        String maskedTarget = masked.startsWith("QQ 私聊 · ")
+                                ? masked.substring(("QQ 私聊 · ").length()) : masked;
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("userId", userId);
+                        item.put("label", display + account + " · 私聊 " + maskedTarget);
+                        item.put("maskedTarget", maskedTarget);
+                        item.put("siteUserId", siteUserId);
+                        item.put("siteUsername", siteUsername);
+                        item.put("siteNickname", siteNickname);
+                        item.put("nickname", nickname);
+                        item.put("qq", Authz.str(binding.get("qq")).trim());
+                        item.put("boundAt", boundAt);
+                        byUser.put(dedupeKey, item);
+                        c2cBindingByUser.put(dedupeKey, c2cBinding);
+                        timeByUser.put(dedupeKey, boundAtMillis);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.warn("读取梦璃已绑定用户失败：" + e.getMessage());
+        }
+        List<Map<String, Object>> users = new ArrayList<>(byUser.values());
+        users.sort((a, b) -> {
+            long ta = parseInstant(a.get("boundAt"));
+            long tb = parseInstant(b.get("boundAt"));
+            if (ta != tb) return Long.compare(tb, ta);
+            return Authz.str(a.get("label")).compareTo(Authz.str(b.get("label")));
+        });
+        if (users.size() > 200) users = new ArrayList<>(users.subList(0, 200));
+        return users;
     }
 
     private static long parseInstant(Object value) {
@@ -620,9 +710,18 @@ public final class Notifications {
             if (existing == null) throw Web.notFound("机器人渠道不存在");
         }
         BotDraft draft = resolveBotDraft(body, existing);
+        List<BotTargetRecipient> recipients = resolveTargetRecipients(draft.targetType(), draft.targetId(),
+                draft.targetIds(), draft.targetAll());
+        if (recipients.isEmpty()) {
+            throw new Web.HttpError(409, "targets_unavailable", draft.targetType().equals("c2c")
+                    && (draft.targetAll() || !draft.targetIds().isEmpty())
+                    ? "所选已绑定用户不存在或已解绑，请刷新已绑定用户列表后重试"
+                    : "机器人推送目标不能为空");
+        }
+        BotTargetRecipient first = recipients.get(0);
         BotChannel channel = new BotChannel(existing == null ? null : id, draft.name(), draft.type(),
                 draft.webhookUrl(), draft.secret(), draft.appId(), draft.appSecret(), draft.targetType(),
-                draft.targetId(), draft.sandbox());
+                first.userId());
         String site = siteName();
         Message message = testMessage("这是一条来自「" + site + "」通知管理的测试消息，收到即表示「" + draft.name()
                 + "」机器人通道配置可用。");
@@ -634,7 +733,8 @@ public final class Notifications {
         }
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("ok", true);
-        response.put("message", "测试消息已发送至「" + draft.name() + "」");
+        response.put("message", "测试消息已发送至「" + draft.name() + "」"
+                + (recipients.size() > 1 ? "（共 " + recipients.size() + " 个目标，测试仅发送首个）" : ""));
         response.put("durationMs", result.durationMs());
         return response;
     }
@@ -664,13 +764,198 @@ public final class Notifications {
         String targetType = body.containsKey("targetType") ? cleanQqTargetType(body.get("targetType"))
                 : (has ? Authz.str(existing.get("target_type")) : "");
         if (targetType.isEmpty()) throw Web.badRequest("请选择 QQ 机器人推送目标类型");
-        String targetId = body.containsKey("targetId") ? cleanQqTargetId(body.get("targetId"))
-                : (has ? Authz.str(existing.get("target_id")) : "");
-        if (targetId.isEmpty()) throw Web.badRequest("请填写 QQ 机器人目标 OpenID");
-        boolean sandbox = body.containsKey("sandbox") ? Authz.bool(body.get("sandbox"))
-                : (has && Authz.bool(existing.get("sandbox")));
+        boolean targetPatch = body.containsKey("targetId") || body.containsKey("targetIds")
+                || body.containsKey("targetAll") || body.containsKey("targetType");
+        String targetId;
+        List<String> targetIds;
+        boolean targetAll;
+        if (!targetPatch && has) {
+            targetId = Authz.str(existing.get("target_id")).trim();
+            targetIds = parseTargetIds(existing.get("target_ids"));
+            targetAll = Authz.bool(existing.get("target_all"));
+        } else {
+            List<String> inputIds = body.containsKey("targetIds")
+                    ? normalizeTargetIds(body.get("targetIds"))
+                    : (has ? parseTargetIds(existing.get("target_ids")) : List.of());
+            boolean inputAll = body.containsKey("targetAll")
+                    ? Authz.bool(body.get("targetAll"))
+                    : (has && Authz.bool(existing.get("target_all")));
+            String rawTargetId = body.containsKey("targetId")
+                    ? Authz.str(body.get("targetId")).trim()
+                    : (has ? Authz.str(existing.get("target_id")).trim() : "");
+            if ("group".equals(targetType)) {
+                if (rawTargetId.isEmpty()) throw Web.badRequest("请填写 QQ 机器人群聊目标 OpenID");
+                targetId = cleanQqTargetId(rawTargetId);
+                targetIds = List.of();
+                targetAll = false;
+            } else if (inputAll) {
+                targetId = "";
+                targetIds = List.of();
+                targetAll = true;
+            } else if (!inputIds.isEmpty()) {
+                validateBoundTargetIds(inputIds);
+                targetId = "";
+                targetIds = inputIds;
+                targetAll = false;
+            } else {
+                if (rawTargetId.isEmpty()) throw Web.badRequest("请选择已绑定用户或填写 QQ 机器人私聊目标 OpenID");
+                targetId = cleanQqTargetId(rawTargetId);
+                targetIds = List.of();
+                targetAll = false;
+            }
+        }
+        if ("group".equals(targetType) && targetId.isEmpty()) {
+            throw Web.badRequest("请填写 QQ 机器人群聊目标 OpenID");
+        }
         return new BotDraft(name, type, enabled, "", "", creds.appId(), creds.appSecret(), targetType, targetId,
-                sandbox, events, remark);
+                targetIds, targetAll, events, remark);
+    }
+
+    // ------------------------------------------------------------------ QQ 机器人推送目标
+
+    private List<BotTargetRecipient> resolveTargetRecipients(String targetType, String targetId,
+                                                                    List<String> targetIds, boolean targetAll) {
+        List<BotTargetRecipient> recipients = new ArrayList<>();
+        if ("group".equals(targetType)) {
+            String id = targetId == null ? "" : targetId.trim();
+            if (!id.isEmpty()) recipients.add(new BotTargetRecipient("", id));
+            return recipients;
+        }
+        if (!"c2c".equals(targetType)) return recipients;
+        if (targetAll || (targetIds != null && !targetIds.isEmpty())) {
+            List<Map<String, Object>> bound = boundUsers();
+            Map<String, Map<String, Object>> bySiteUser = new LinkedHashMap<>();
+            for (Map<String, Object> user : bound) {
+                String siteUserId = Authz.str(user.get("siteUserId")).trim();
+                if (!siteUserId.isEmpty()) bySiteUser.put(siteUserId, user);
+            }
+            if (targetAll) {
+                for (Map<String, Object> user : bound) {
+                    String userId = Authz.str(user.get("userId")).trim();
+                    if (!userId.isEmpty()) {
+                        recipients.add(new BotTargetRecipient(Authz.str(user.get("siteUserId")).trim(), userId));
+                    }
+                }
+            } else {
+                for (String siteUserId : targetIds) {
+                    Map<String, Object> user = bySiteUser.get(siteUserId);
+                    if (user == null) continue;
+                    String userId = Authz.str(user.get("userId")).trim();
+                    if (userId.isEmpty()) continue;
+                    if (recipients.stream().noneMatch(r -> r.userId().equals(userId))) {
+                        recipients.add(new BotTargetRecipient(siteUserId, userId));
+                    }
+                }
+            }
+        } else {
+            String id = targetId == null ? "" : targetId.trim();
+            if (!id.isEmpty()) recipients.add(new BotTargetRecipient("", id));
+        }
+        return recipients;
+    }
+
+    private static Set<String> requiredNotifyUserIds(Map<String, Object> payload) {
+        Set<String> ids = new LinkedHashSet<>();
+        if (payload == null) return ids;
+        for (String key : List.of("notifyUserIds", "recipientUserIds", "targetUserIds", "notifyUsers")) {
+            addNotifyIds(ids, payload.get(key));
+        }
+        return ids;
+    }
+
+    private static void addNotifyIds(Set<String> ids, Object raw) {
+        if (raw instanceof List<?> list) {
+            for (Object item : list) addNotifyIds(ids, item);
+            return;
+        }
+        if (raw instanceof Map<?, ?> map) {
+            Map<String, Object> value = mapOf(map);
+            for (String key : List.of("siteUserId", "id", "userId")) {
+                String id = Authz.str(value.get(key)).trim();
+                if (!id.isEmpty() && ids.add(id)) return;
+            }
+            return;
+        }
+        if (raw == null) return;
+        for (String item : String.valueOf(raw).split("[,\\s]+")) {
+            String id = item.trim();
+            if (!id.isEmpty()) ids.add(id);
+        }
+    }
+
+    private static List<String> normalizeTargetIds(Object raw) {
+        List<Object> input = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            input.addAll(list);
+        } else if (raw != null) {
+            String text = Authz.str(raw).trim();
+            if (text.startsWith("[")) {
+                try {
+                    List<Object> parsed = Json.MAPPER.readValue(text, new TypeReference<List<Object>>() {
+                    });
+                    if (parsed != null) input.addAll(parsed);
+                } catch (Exception e) {
+                    throw Web.badRequest("已绑定用户列表格式不正确");
+                }
+            } else {
+                for (String item : text.split("[,\\s]+")) input.add(item);
+            }
+        }
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (Object item : input) {
+            String id = Authz.str(item).trim();
+            if (id.isEmpty()) continue;
+            if (id.length() > 100 || !id.matches("^[A-Za-z0-9_-]+$")) {
+                throw Web.badRequest("已绑定用户标识格式不正确");
+            }
+            ids.add(id);
+            if (ids.size() > 200) throw Web.badRequest("一次最多选择 200 位已绑定用户");
+        }
+        return new ArrayList<>(ids);
+    }
+
+    private static List<String> parseTargetIds(Object raw) {
+        List<String> ids = new ArrayList<>();
+        if (raw == null) return ids;
+        try {
+            Object parsed = raw instanceof String ? Authz.parseJson(raw, null) : raw;
+            if (parsed instanceof List<?> list) {
+                LinkedHashSet<String> set = new LinkedHashSet<>();
+                for (Object item : list) {
+                    String id = Authz.str(item).trim();
+                    if (!id.isEmpty() && id.length() <= 100 && id.matches("^[A-Za-z0-9_-]+$")) set.add(id);
+                }
+                ids.addAll(set);
+            }
+        } catch (Exception ignored) {
+        }
+        return ids;
+    }
+
+    private void validateBoundTargetIds(List<String> targetIds) {
+        LinkedHashSet<String> available = new LinkedHashSet<>();
+        for (Map<String, Object> user : boundUsers()) {
+            String siteUserId = Authz.str(user.get("siteUserId")).trim();
+            if (!siteUserId.isEmpty()) available.add(siteUserId);
+        }
+        for (String id : targetIds) {
+            if (!available.contains(id)) {
+                throw Web.badRequest("所选已绑定用户不存在或已解绑，请刷新已绑定用户列表后重试");
+            }
+        }
+    }
+
+    private static String botTargetSummary(String appId, String targetType, String targetId,
+                                           List<String> targetIds, boolean targetAll) {
+        String app = appId == null ? "" : appId.trim();
+        String suffix = app.isEmpty() ? "" : " · AppID " + app;
+        if ("c2c".equals(targetType)) {
+            if (targetAll) return "QQ 私聊 · 全部已绑定用户" + suffix;
+            if (targetIds != null && !targetIds.isEmpty()) {
+                return "QQ 私聊 · 已选 " + targetIds.size() + " 位绑定用户" + suffix;
+            }
+        }
+        return maskQqTarget(appId, targetType, targetId);
     }
 
     // ------------------------------------------------------------------ 梦璃机器人凭据
@@ -950,25 +1235,39 @@ public final class Notifications {
         if (event == null || event.isBlank()) return;
         String key = event.trim();
         try {
-            Message message = describe(key, payload == null ? Map.of() : payload);
+            Map<String, Object> eventPayload = payload == null ? Map.of() : payload;
+            Message message = describe(key, eventPayload);
+            Set<String> requiredUserIds = requiredNotifyUserIds(eventPayload);
             if (botNotificationsAvailable()) {
                 for (Map<String, Object> row : db.query(
                         "SELECT * FROM notification_bots WHERE enabled = 1 AND type = 'qqbot' ORDER BY created_at ASC, id ASC")) {
                     List<String> events = storedEvents(row.get("events"), List.of(WILDCARD));
                     if (!subscribed(events, key)) continue;
+                    String targetType = Authz.str(row.get("target_type"));
+                    List<BotTargetRecipient> recipients = resolveTargetRecipients(targetType,
+                            Authz.str(row.get("target_id")), parseTargetIds(row.get("target_ids")),
+                            Authz.bool(row.get("target_all")));
+                    if (recipients.isEmpty()) continue;
+                    // 按事件指定需要通知的用户筛选：群聊与手动 OpenID 目标不受影响，绑定用户仅保留命中目标。
+                    if (!requiredUserIds.isEmpty() && "c2c".equals(targetType)) {
+                        recipients.removeIf(recipient -> !recipient.siteUserId().isEmpty()
+                                && !requiredUserIds.contains(recipient.siteUserId()));
+                    }
+                    if (recipients.isEmpty()) continue;
                     QqCredentials creds = resolveQqCredentials();
-                    BotChannel channel = new BotChannel(
-                            Authz.str(row.get("id")),
-                            Authz.str(row.get("name")),
-                            Authz.str(row.get("type")),
-                            "",
-                            "",
-                            creds.appId(),
-                            creds.appSecret(),
-                            Authz.str(row.get("target_type")),
-                            Authz.str(row.get("target_id")),
-                            Authz.bool(row.get("sandbox")));
-                    submit(() -> deliverBotAndLog(channel, message));
+                    for (BotTargetRecipient recipient : recipients) {
+                        BotChannel channel = new BotChannel(
+                                Authz.str(row.get("id")),
+                                Authz.str(row.get("name")),
+                                Authz.str(row.get("type")),
+                                "",
+                                "",
+                                creds.appId(),
+                                creds.appSecret(),
+                                targetType,
+                                recipient.userId());
+                        submit(() -> deliverBotAndLog(channel, message));
+                    }
                 }
             }
         } catch (Exception e) {
@@ -1107,7 +1406,8 @@ public final class Notifications {
             String body = renderTemplate(setting(KEY_BODY_TEMPLATE, DEFAULT_BODY_TEMPLATE), message, null).trim();
             String text = (title + "\n\n" + body).trim();
             List<String> chunks = splitQqMessage(text, 1400);
-            String apiBase = channel.sandbox ? config.qqBotSandboxApiBase : config.qqBotApiBase;
+            // QQ 官方沙箱 API 不开放群聊 / 私聊主动消息（返回 HTTP 400「沙箱环境不能访问此资源」），统一使用正式环境。
+            String apiBase = config.qqBotApiBase;
             String segment = "c2c".equals(channel.targetType) ? "users" : "groups";
             String encodedTarget = URLEncoder.encode(channel.targetId, StandardCharsets.UTF_8).replace("+", "%20");
             String url = apiBase + "/v2/" + segment + "/" + encodedTarget + "/messages";
@@ -1231,17 +1531,17 @@ public final class Notifications {
 
     static String botTargetLabel(BotChannel channel) {
         if (isQqBot(channel.type)) {
-            return maskQqTarget(channel.appId, channel.targetType, channel.targetId, channel.sandbox);
+            return maskQqTarget(channel.appId, channel.targetType, channel.targetId);
         }
         return maskUrl(channel.webhookUrl);
     }
 
-    static String maskQqTarget(String appId, String targetType, String targetId, boolean sandbox) {
+    static String maskQqTarget(String appId, String targetType, String targetId) {
         String kind = "c2c".equals(targetType) ? "私聊" : "群聊";
         String id = targetId == null ? "" : targetId.trim();
         if (id.length() > 7) id = id.substring(0, 4) + "…" + id.substring(id.length() - 2);
         String app = appId == null ? "" : appId.trim();
-        return "QQ " + kind + (sandbox ? "（沙箱）" : "") + " · " + (id.isEmpty() ? "未设置" : id)
+        return "QQ " + kind + " · " + (id.isEmpty() ? "未设置" : id)
                 + (app.isEmpty() ? "" : " · AppID " + app);
     }
 
@@ -1830,12 +2130,15 @@ public final class Notifications {
     }
 
     private record BotChannel(String id, String name, String type, String webhookUrl, String secret,
-                              String appId, String appSecret, String targetType, String targetId, boolean sandbox) {
+                              String appId, String appSecret, String targetType, String targetId) {
     }
 
     private record BotDraft(String name, String type, boolean enabled, String webhookUrl, String secret,
-                            String appId, String appSecret, String targetType, String targetId, boolean sandbox,
-                            List<String> events, String remark) {
+                            String appId, String appSecret, String targetType, String targetId,
+                            List<String> targetIds, boolean targetAll, List<String> events, String remark) {
+    }
+
+    private record BotTargetRecipient(String siteUserId, String userId) {
     }
 
     private record QqToken(String value, long expiresAt) {
