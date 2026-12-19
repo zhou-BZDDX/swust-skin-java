@@ -417,77 +417,138 @@ public final class LauncherDomainPlugin implements SkinPlugin {
         return out;
     }
 
-    private static Map<String, Object> homeCard(boolean visible, int col, int width, int row, int height) {
+    private static final double HOME_REF_WIDTH = 1164d;
+
+    private static Map<String, Object> homeCard(double x, double w, int y, int h) {
         Map<String, Object> card = new LinkedHashMap<>();
-        card.put("visible", visible);
-        card.put("col", col);
-        card.put("width", width);
-        card.put("row", row);
-        card.put("height", height);
+        card.put("x", round4(x));
+        card.put("w", round4(w));
+        card.put("y", y);
+        card.put("h", h);
         return card;
+    }
+
+    private static double round4(double value) {
+        return Math.round(value * 10000d) / 10000d;
+    }
+
+    private static double numDouble(Object value, double fallback) {
+        double number;
+        if (value instanceof Number n) {
+            number = n.doubleValue();
+        } else {
+            try {
+                String text = String.valueOf(value == null ? "" : value).trim();
+                if (text.isEmpty()) return fallback;
+                number = Double.parseDouble(text);
+            } catch (Exception e) {
+                return fallback;
+            }
+        }
+        return Double.isFinite(number) ? number : fallback;
     }
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> defaultHomeLayout() {
-        // 与启动器站点型域首页默认布局保持一致：左列启动/时钟，中列服务器/公告，右列日历，底部最近游玩。
+        // 自由布局（参考画布宽 1164px）：x/w 为画布宽度比例，y/h 为像素；与启动器站点型域默认首页一致。
         Map<String, Object> cards = new LinkedHashMap<>();
-        cards.put("launch", homeCard(true, 1, 3, 1, 6));
-        cards.put("servers", homeCard(true, 4, 6, 1, 6));
-        cards.put("calendar", homeCard(true, 10, 3, 1, 10));
-        cards.put("announce", homeCard(true, 4, 6, 7, 4));
-        cards.put("clock", homeCard(true, 1, 3, 7, 4));
-        cards.put("pinned", homeCard(true, 1, 3, 11, 4));
-        cards.put("news", homeCard(true, 4, 9, 11, 4));
-        cards.put("recent", homeCard(true, 1, 12, 15, 3));
+        cards.put("launch", homeCard(0.0, 0.2397, 0, 320));
+        cards.put("servers", homeCard(0.2534, 0.4931, 0, 320));
+        cards.put("calendar", homeCard(0.7603, 0.2397, 0, 544));
+        cards.put("announce", homeCard(0.2534, 0.4931, 336, 208));
+        cards.put("clock", homeCard(0.0, 0.2397, 336, 208));
+        cards.put("pinned", homeCard(0.0, 0.2397, 560, 208));
+        cards.put("news", homeCard(0.2534, 0.7466, 560, 208));
+        cards.put("recent", homeCard(0.0, 1.0, 784, 152));
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("version", 1);
-        out.put("columns", 12);
-        out.put("rowHeight", 40);
-        out.put("gap", 16);
+        out.put("version", 2);
+        out.put("referenceWidth", 1164);
         out.put("cards", cards);
         return out;
     }
 
     @SuppressWarnings("unchecked")
     private Map<String, Object> normalizeHomeLayout(Object raw) {
-        Map<?, ?> source = raw instanceof Map<?, ?> map && map.get("cards") instanceof Map<?, ?> cards ? cards : Map.of();
+        Map<?, ?> root = raw instanceof Map<?, ?> map ? map : Map.of();
+        Map<?, ?> source = root.get("cards") instanceof Map<?, ?> cards ? cards : Map.of();
         Map<String, Object> defaults = (Map<String, Object>) defaultHomeLayout().get("cards");
+        boolean freeform = numDouble(root.get("version"), 0) >= 2;
+        if (!freeform) {
+            for (String id : HOME_CARD_IDS) {
+                if (!(source.get(id) instanceof Map<?, ?> item)) continue;
+                if (item.containsKey("x") || item.containsKey("w") || item.containsKey("y") || item.containsKey("h")) {
+                    freeform = true;
+                    break;
+                }
+            }
+        }
         Map<String, Object> cards = new LinkedHashMap<>();
         for (String id : HOME_CARD_IDS) {
             Map<?, ?> item = source.get(id) instanceof Map<?, ?> map ? map : Map.of();
             Map<String, Object> fallback = (Map<String, Object>) defaults.get(id);
-            boolean visible = !item.containsKey("visible") || Authz.bool(item.get("visible"));
-            int col = item.containsKey("col") ? (int) longValue(item.get("col")) : Authz.num(fallback.get("col"));
-            int width = item.containsKey("width") ? (int) longValue(item.get("width")) : Authz.num(fallback.get("width"));
-            int row = item.containsKey("row") ? (int) longValue(item.get("row")) : Authz.num(fallback.get("row"));
-            int height = item.containsKey("height") ? (int) longValue(item.get("height")) : Authz.num(fallback.get("height"));
-            col = Math.max(1, Math.min(12, col));
-            width = Math.max(1, Math.min(12, width));
-            row = Math.max(1, Math.min(200, row));
-            height = Math.max(1, Math.min(30, height));
-            if (col + width - 1 > 12) throw Web.badRequest("卡片超出 12 列：" + id);
-            cards.put(id, homeCard(visible, col, width, row, height));
+            double x, w;
+            int y, h;
+            if (freeform) {
+                x = numDouble(item.get("x"), numDouble(fallback.get("x"), 0));
+                w = numDouble(item.get("w"), numDouble(fallback.get("w"), 0.2));
+                y = (int) Math.round(numDouble(item.get("y"), numDouble(fallback.get("y"), 0)));
+                h = (int) Math.round(numDouble(item.get("h"), numDouble(fallback.get("h"), 160)));
+                if (x < -0.0001 || x > 1.0001) throw Web.badRequest("卡片超出画布：" + id);
+                if (w < 0.1 || w > 1.0001) throw Web.badRequest("卡片宽度不合法：" + id);
+                if (x + w > 1.0005) throw Web.badRequest("卡片超出画布：" + id);
+                if (y < 0 || y > 5000) throw Web.badRequest("卡片纵向位置不合法：" + id);
+                if (h < 100 || h > 2000) throw Web.badRequest("卡片高度不合法：" + id);
+                x = Math.max(0, Math.min(1, x));
+                w = Math.max(0.1, Math.min(1, w));
+                if (x + w > 1) x = Math.max(0, 1 - w);
+                y = Math.max(0, Math.min(5000, y));
+                h = Math.max(100, Math.min(2000, h));
+            } else if (item.containsKey("col") && item.containsKey("width") && item.containsKey("row") && item.containsKey("height")) {
+                // 兼容旧版 12 列网格配置，读取时换算成参考画布中的自由坐标。
+                long colsRaw = longValue(root.get("columns"));
+                int cols = colsRaw <= 0 ? 12 : (int) Math.max(1, Math.min(24, colsRaw));
+                double gap = Math.max(0, Math.min(48, numDouble(root.get("gap"), 16)));
+                long rowHeightRaw = longValue(root.get("rowHeight"));
+                int rowHeight = rowHeightRaw <= 0 ? 40 : (int) Math.max(8, Math.min(200, rowHeightRaw));
+                int col = (int) longValue(item.get("col"));
+                int width = (int) longValue(item.get("width"));
+                int row = (int) longValue(item.get("row"));
+                int height = (int) longValue(item.get("height"));
+                if (col < 1 || width < 1 || col + width - 1 > cols || row < 1 || height < 1) {
+                    throw Web.badRequest("旧版卡片位置不合法：" + id);
+                }
+                double cell = (HOME_REF_WIDTH - gap * (cols - 1)) / cols;
+                x = ((col - 1) * (cell + gap)) / HOME_REF_WIDTH;
+                w = (width * cell + (width - 1) * gap) / HOME_REF_WIDTH;
+                y = (int) Math.round((row - 1) * (rowHeight + gap));
+                h = (int) Math.round(height * rowHeight + (height - 1) * gap);
+                if (y < 0 || y > 5000 || h < 100 || h > 2000) throw Web.badRequest("旧版卡片尺寸不合法：" + id);
+            } else {
+                x = numDouble(fallback.get("x"), 0);
+                w = numDouble(fallback.get("w"), 0.2);
+                y = (int) Math.round(numDouble(fallback.get("y"), 0));
+                h = (int) Math.round(numDouble(fallback.get("h"), 160));
+            }
+            cards.put(id, homeCard(x, w, y, h));
         }
         for (int i = 0; i < HOME_CARD_IDS.size(); i++) {
             Map<String, Object> a = (Map<String, Object>) cards.get(HOME_CARD_IDS.get(i));
-            if (!Authz.bool(a.get("visible"))) continue;
+            double ax = numDouble(a.get("x"), 0) * HOME_REF_WIDTH, aw = numDouble(a.get("w"), 0) * HOME_REF_WIDTH;
+            int ay = (int) longValue(a.get("y")), ah = (int) longValue(a.get("h"));
             for (int j = i + 1; j < HOME_CARD_IDS.size(); j++) {
                 Map<String, Object> b = (Map<String, Object>) cards.get(HOME_CARD_IDS.get(j));
-                if (!Authz.bool(b.get("visible"))) continue;
-                int ac = Authz.num(a.get("col")), aw = Authz.num(a.get("width"));
-                int ar = Authz.num(a.get("row")), ah = Authz.num(a.get("height"));
-                int bc = Authz.num(b.get("col")), bw = Authz.num(b.get("width"));
-                int br = Authz.num(b.get("row")), bh = Authz.num(b.get("height"));
-                if (ac < bc + bw && bc < ac + aw && ar < br + bh && br < ar + ah) {
+                double bx = numDouble(b.get("x"), 0) * HOME_REF_WIDTH, bw = numDouble(b.get("w"), 0) * HOME_REF_WIDTH;
+                int by = (int) longValue(b.get("y")), bh = (int) longValue(b.get("h"));
+                boolean overlapX = ax < bx + bw - 0.5 && bx < ax + aw - 0.5;
+                boolean overlapY = ay < by + bh - 0.5 && by < ay + ah - 0.5;
+                if (overlapX && overlapY) {
                     throw Web.badRequest("首页卡片重叠：" + HOME_CARD_IDS.get(i) + " / " + HOME_CARD_IDS.get(j));
                 }
             }
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("version", 1);
-        out.put("columns", 12);
-        out.put("rowHeight", 40);
-        out.put("gap", 16);
+        out.put("version", 2);
+        out.put("referenceWidth", 1164);
         out.put("cards", cards);
         return out;
     }

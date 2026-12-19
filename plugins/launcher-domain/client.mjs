@@ -35,16 +35,79 @@ const STYLE = `
 .ld-pack-table th, .ld-pack-table td { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ld-pack-table .table-actions-col, .ld-pack-table td.table-actions { width:210px; }
 .ld-pack-actions .btn { margin-left:0; }
-.ld-home-layout { display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:18px; align-items:start; }
-.ld-home-table input[type=number] { width:72px; }
-.ld-home-preview { border:1px solid var(--line); border-radius:14px; padding:10px; background:rgba(44,76,102,.03); }
-.ld-home-preview-grid { position:relative; height:420px; border-radius:10px; overflow:hidden; background:repeating-linear-gradient(to bottom, rgba(44,76,102,.07) 0 1px, transparent 1px 100%), repeating-linear-gradient(to right, rgba(44,76,102,.06) 0 1px, transparent 1px 100%); background-size:100% 32px, 8.3333% 100%; }
-.ld-home-preview-card { position:absolute; border-radius:8px; padding:5px 6px; font-size:10px; line-height:1.25; overflow:hidden; border:1px solid rgba(44,76,102,.22); background:rgba(255,255,255,.88); color:var(--navy); }
-.ld-home-preview-card.hidden { display:none; }
-.ld-home-preview-card[data-card="launch"] { background:linear-gradient(135deg, rgba(44,76,102,.16), rgba(255,255,255,.95)); }
-.ld-home-preview-card[data-card="news"] { background:linear-gradient(135deg, rgba(255,246,224,.95), rgba(255,255,255,.9)); }
-.ld-home-preview-card[data-card="recent"] { background:rgba(240,246,255,.92); }
-@media (max-width:900px){ .ld-home-layout { grid-template-columns:1fr; } }
+.ld-home-editor { display:flex; flex-direction:column; gap:12px; }
+.ld-home-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:9px 12px; border:1px solid var(--line); border-radius:12px; background:rgba(44,76,102,.04); color:var(--muted); font-size:11.5px; }
+.ld-home-toolbar strong { color:var(--text); font-size:12px; }
+.ld-home-toolbar > span { display:inline-flex; align-items:center; gap:5px; }
+.ld-home-toolbar .ld-home-status { margin-left:auto; padding:2px 8px; border-radius:999px; background:rgba(44,76,102,.08); color:var(--muted); font-weight:600; }
+.ld-home-toolbar .ld-home-status[data-dirty="1"] { background:rgba(255,170,50,.14); color:#b86a00; }
+.ld-home-legend-dot { width:7px; height:7px; border-radius:2px; background:#5b9dff; }
+.ld-home-legend-corner { width:7px; height:7px; border-right:2px solid #5b9dff; border-bottom:2px solid #5b9dff; }
+.ld-home-canvas-shell { border-radius:16px; overflow:hidden; border:1px solid rgba(118,148,200,.26); background:#0b1019; box-shadow:0 14px 34px rgba(15,28,52,.14); }
+.ld-home-canvas-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 14px; background:linear-gradient(180deg,#131c2c,#0e1522); border-bottom:1px solid rgba(130,165,220,.15); color:#c8d7ef; font-size:11px; letter-spacing:.02em; }
+.ld-home-dots { display:inline-flex; gap:5px; }
+.ld-home-dots i { width:7px; height:7px; border-radius:50%; background:#354259; display:block; }
+.ld-home-dots i:nth-child(1) { background:#ff6b6b; }
+.ld-home-dots i:nth-child(2) { background:#f5c451; }
+.ld-home-dots i:nth-child(3) { background:#45cf8f; }
+.ld-home-viewport { position:relative; overflow:auto; background:#090e17; }
+.ld-home-viewport-inner { position:relative; min-width:0; }
+.ld-home-stage { position:absolute; left:0; top:0; width:1164px; height:720px; transform-origin:0 0; overflow:hidden; background:radial-gradient(circle at 18% 0%, rgba(64,124,255,.14), transparent 40%), radial-gradient(circle at 86% 6%, rgba(137,92,255,.12), transparent 36%), #0b111d; }
+.ld-home-stage::before { content:""; position:absolute; inset:0; background-image:radial-gradient(rgba(142,174,228,.13) 1px, transparent 1px); background-size:20px 20px; opacity:.4; pointer-events:none; }
+.ld-home-guides { position:absolute; inset:0; z-index:50; pointer-events:none; }
+.ld-home-guide-v { position:absolute; top:0; bottom:0; width:1px; background:#6cacff; box-shadow:0 0 7px rgba(108,172,255,.8); }
+.ld-home-guide-h { position:absolute; left:0; right:0; height:1px; background:#6cacff; box-shadow:0 0 7px rgba(108,172,255,.8); }
+.ld-home-card { position:absolute; display:flex; flex-direction:column; box-sizing:border-box; border-radius:14px; border:1px solid rgba(140,168,218,.2); background:linear-gradient(180deg, rgba(27,37,56,.96), rgba(17,24,39,.97)); box-shadow:0 10px 24px rgba(0,0,0,.22); color:#e6eefb; overflow:hidden; cursor:grab; user-select:none; touch-action:none; transition:border-color .15s, box-shadow .15s; }
+.ld-home-card:hover { border-color:rgba(116,164,255,.48); box-shadow:0 14px 30px rgba(0,0,0,.32); }
+.ld-home-card.is-dragging { cursor:grabbing; z-index:30; border-color:#5b9dff; box-shadow:0 18px 40px rgba(0,0,0,.46), 0 0 0 1px rgba(91,157,255,.5); transition:none; }
+.ld-home-card.is-resizing { z-index:30; border-color:#5b9dff; box-shadow:0 18px 40px rgba(0,0,0,.46), 0 0 0 1px rgba(91,157,255,.5); transition:none; }
+.ld-home-card.is-invalid { border-color:#ff6b7a !important; box-shadow:0 0 0 2px rgba(255,107,122,.35), 0 18px 40px rgba(0,0,0,.46) !important; }
+.ld-home-card-head { display:flex; align-items:center; gap:7px; padding:10px 12px 8px; flex:0 0 auto; pointer-events:none; }
+.ld-home-card-dot { width:8px; height:8px; border-radius:3px; background:#5b9dff; box-shadow:0 0 10px rgba(91,157,255,.55); flex:0 0 auto; }
+.ld-home-card-head strong { font-size:12px; font-weight:650; letter-spacing:.02em; color:#eaf1fd; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ld-home-card-tag { margin-left:auto; font-size:8.5px; letter-spacing:.09em; text-transform:uppercase; color:#7689a8; flex:0 0 auto; }
+.ld-home-card-body { flex:1; min-height:0; overflow:hidden; padding:0 12px 12px; display:flex; flex-direction:column; gap:8px; pointer-events:none; }
+.ld-home-card-body * { pointer-events:none; }
+.ld-home-resize { position:absolute; right:0; bottom:0; width:24px; height:24px; padding:0; border:0; background:linear-gradient(135deg, transparent 42%, rgba(123,164,238,.45) 43%, rgba(123,164,238,.45) 51%, transparent 52%, transparent 62%, rgba(123,164,238,.65) 63%, rgba(123,164,238,.65) 72%, transparent 73%); border-radius:0 0 13px 0; cursor:nwse-resize; opacity:.45; touch-action:none; }
+.ld-home-card:hover .ld-home-resize, .ld-home-card.is-resizing .ld-home-resize { opacity:1; }
+.ld-home-resize:focus-visible { outline:2px solid #7db2ff; outline-offset:-3px; opacity:1; }
+.ld-hp-grow { flex:1; min-width:0; }
+.ld-hp-row { display:flex; align-items:center; gap:7px; }
+.ld-hp-between { justify-content:space-between; }
+.ld-hp-strong { font-size:11px; font-weight:600; color:#edf4ff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ld-hp-muted { font-size:9.5px; color:#8397b7; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ld-hp-chip { display:inline-flex; align-items:center; gap:5px; padding:3px 7px; border-radius:8px; background:rgba(124,163,232,.1); border:1px solid rgba(134,169,228,.14); color:#bfcde4; font-size:9.5px; }
+.ld-hp-pill { display:inline-flex; align-items:center; justify-content:center; padding:2px 6px; border-radius:999px; background:rgba(70,220,150,.13); border:1px solid rgba(70,220,150,.22); color:#57dfa3; font-size:8.5px; flex:0 0 auto; }
+.ld-hp-dot { width:6px; height:6px; border-radius:50%; background:#4cd79a; box-shadow:0 0 7px rgba(76,215,154,.5); flex:0 0 auto; }
+.ld-hp-launch-version { display:flex; align-items:center; gap:8px; padding:8px 9px; border-radius:10px; background:rgba(130,165,230,.08); border:1px solid rgba(130,165,230,.13); }
+.ld-hp-avatar { width:24px; height:24px; border-radius:8px; background:linear-gradient(135deg,#52c9b4,#407ff1); flex:0 0 auto; }
+.ld-hp-launch-account { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:1px 2px; }
+.ld-hp-btn { display:flex; align-items:center; justify-content:center; min-height:32px; margin-top:auto; border-radius:9px; background:linear-gradient(135deg,#3d7df0,#6b5bf5); color:#fff; font-size:11px; font-weight:650; letter-spacing:.04em; box-shadow:0 6px 16px rgba(60,118,240,.24); flex:0 0 auto; }
+.ld-hp-server { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 9px; border-radius:10px; background:rgba(130,165,230,.065); border:1px solid rgba(130,165,230,.1); }
+.ld-hp-cal { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; min-height:0; }
+.ld-hp-cal-month { font-size:11px; color:#92a7c9; letter-spacing:.08em; }
+.ld-hp-cal-day { font-size:62px; line-height:1; font-weight:700; letter-spacing:-.04em; color:#eff5ff; }
+.ld-hp-cal-week { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; width:100%; margin-top:8px; }
+.ld-hp-cal-week span { height:19px; display:flex; align-items:center; justify-content:center; border-radius:5px; font-size:8.5px; color:#8194b2; background:rgba(130,165,230,.06); }
+.ld-hp-cal-week span.active { background:#3f7df0; color:#fff; font-weight:700; }
+.ld-hp-clock { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; min-height:0; }
+.ld-hp-clock-time { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:34px; font-weight:700; line-height:1; letter-spacing:.02em; color:#edf4ff; }
+.ld-hp-clock-date { font-size:10px; color:#8ea3c4; letter-spacing:.04em; }
+.ld-hp-clock-slogan { font-size:9.5px; color:#6d82a4; }
+.ld-hp-announce { font-size:11px; line-height:1.65; color:#c9d7ed; white-space:pre-wrap; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
+.ld-hp-list { display:flex; flex-direction:column; gap:6px; min-height:0; overflow:hidden; }
+.ld-hp-list-item { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:9px; background:rgba(130,165,230,.06); border:1px solid rgba(130,165,230,.08); font-size:10px; color:#c6d4ea; min-width:0; }
+.ld-hp-icon { width:24px; height:24px; border-radius:7px; background:rgba(96,148,240,.18); color:#95baff; display:flex; align-items:center; justify-content:center; font-size:9px; font-weight:700; flex:0 0 auto; }
+.ld-home-card[data-card="recent"] .ld-hp-list { flex-direction:row; flex-wrap:wrap; align-content:flex-start; }
+.ld-home-card[data-card="recent"] .ld-hp-list-item { flex:1 1 170px; }
+.ld-hp-news-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.ld-hp-news-item { display:flex; gap:8px; padding:7px; border-radius:10px; background:rgba(130,165,230,.06); border:1px solid rgba(130,165,230,.09); min-width:0; }
+.ld-hp-news-thumb { width:40px; height:40px; border-radius:8px; flex:0 0 auto; background:linear-gradient(135deg,#2f7b55,#5cbb7b); }
+.ld-hp-news-item:nth-child(2) .ld-hp-news-thumb { background:linear-gradient(135deg,#5b4c9a,#8a68d8); }
+.ld-hp-news-item:nth-child(3) .ld-hp-news-thumb { background:linear-gradient(135deg,#8a5a32,#d59a55); }
+.ld-hp-news-item:nth-child(4) .ld-hp-news-thumb { background:linear-gradient(135deg,#2e668a,#54a6d8); }
+.ld-hp-news-title { font-size:10px; line-height:1.35; color:#dce8fb; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.ld-hp-news-meta { margin-top:2px; font-size:8.5px; color:#7d91b0; }
 @media (max-width:700px){ .ld-hero{padding:20px; align-items:flex-start; flex-direction:column;} .ld-hero h1{font-size:24px;} }
 </style>`;
 
@@ -58,6 +121,160 @@ const HOME_CARDS = [
   ['news', 'Minecraft 新闻'],
   ['recent', '最近游玩'],
 ];
+
+const HOME_REF_WIDTH = 1164;
+const HOME_MIN_W = 117;
+const HOME_MIN_H = 100;
+const HOME_MAX_H = 2000;
+const HOME_GAP = 16;
+const HOME_DEFAULT_CARDS = {
+  launch: { x: 0, y: 0, w: 279, h: 320 },
+  servers: { x: 295, y: 0, w: 574, h: 320 },
+  calendar: { x: 885, y: 0, w: 279, h: 544 },
+  announce: { x: 295, y: 336, w: 574, h: 208 },
+  clock: { x: 0, y: 336, w: 279, h: 208 },
+  pinned: { x: 0, y: 560, w: 279, h: 208 },
+  news: { x: 295, y: 560, w: 869, h: 208 },
+  recent: { x: 0, y: 784, w: 1164, h: 152 },
+};
+
+const homeHasNumber = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+const round4Home = (value) => Math.round(value * 10000) / 10000;
+
+function defaultHomeCards() {
+  const cards = {};
+  for (const [id] of HOME_CARDS) cards[id] = { ...HOME_DEFAULT_CARDS[id] };
+  return cards;
+}
+
+function clampHomeRect(rect) {
+  const w = Math.max(HOME_MIN_W, Math.min(HOME_REF_WIDTH, Math.round(Number(rect && rect.w) || HOME_MIN_W)));
+  const h = Math.max(HOME_MIN_H, Math.min(HOME_MAX_H, Math.round(Number(rect && rect.h) || HOME_MIN_H)));
+  const x = Math.max(0, Math.min(HOME_REF_WIDTH - w, Math.round(Number(rect && rect.x) || 0)));
+  const y = Math.max(0, Math.min(5000, Math.round(Number(rect && rect.y) || 0)));
+  return { x, y, w, h };
+}
+
+function homeCardsFromLayout(layout) {
+  const cards = defaultHomeCards();
+  const source = layout && layout.cards ? layout.cards : {};
+  for (const [id] of HOME_CARDS) {
+    const fallback = cards[id];
+    const c = source[id];
+    if (!c || typeof c !== 'object') continue;
+    if (homeHasNumber(c.x) && homeHasNumber(c.w)) {
+      cards[id] = clampHomeRect({
+        x: Number(c.x) * HOME_REF_WIDTH,
+        y: homeHasNumber(c.y) ? Number(c.y) : fallback.y,
+        w: Number(c.w) * HOME_REF_WIDTH,
+        h: homeHasNumber(c.h) ? Number(c.h) : fallback.h,
+      });
+    } else if (homeHasNumber(c.col) && homeHasNumber(c.width) && homeHasNumber(c.row) && homeHasNumber(c.height)) {
+      const cols = Math.max(1, Math.min(24, Number(layout.columns) || 12));
+      const gap = Math.max(0, Math.min(48, homeHasNumber(layout.gap) ? Number(layout.gap) : HOME_GAP));
+      const rowHeight = Math.max(8, Math.min(200, Number(layout.rowHeight) || 40));
+      const cell = (HOME_REF_WIDTH - gap * (cols - 1)) / cols;
+      const col = Math.max(1, Math.min(cols, Number(c.col) || 1));
+      const span = Math.max(1, Math.min(cols - col + 1, Number(c.width) || 1));
+      const row = Math.max(1, Number(c.row) || 1);
+      const rows = Math.max(1, Number(c.height) || 1);
+      cards[id] = clampHomeRect({
+        x: (col - 1) * (cell + gap),
+        y: (row - 1) * (rowHeight + gap),
+        w: span * cell + (span - 1) * gap,
+        h: rows * rowHeight + (rows - 1) * gap,
+      });
+    }
+  }
+  return cards;
+}
+
+function homeLayoutFromCards(cards) {
+  const out = {};
+  for (const [id] of HOME_CARDS) {
+    const r = clampHomeRect(cards[id]);
+    let x = Math.max(0, Math.min(1, round4Home(r.x / HOME_REF_WIDTH)));
+    let w = Math.max(0.1, Math.min(1, round4Home(r.w / HOME_REF_WIDTH)));
+    if (x + w > 1) x = Math.max(0, round4Home(1 - w));
+    out[id] = { x, w, y: r.y, h: r.h };
+  }
+  return { version: 2, referenceWidth: HOME_REF_WIDTH, cards: out };
+}
+
+function homeRectsOverlap(a, b) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+function homePreviewBody(id, domain, escapeHtml) {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, '0');
+  const weekdays = '日一二三四五六';
+  const dateText = `${now.getFullYear()}年${pad(now.getMonth() + 1)}月${pad(now.getDate())}日`;
+  if (id === 'launch') {
+    return `
+      <div class="ld-hp-launch-version">
+        <span class="ld-hp-avatar"></span>
+        <div class="ld-hp-grow"><div class="ld-hp-strong">Minecraft 1.21.4</div><div class="ld-hp-muted">Fabric · 生存一区</div></div>
+        <span class="ld-hp-pill">就绪</span>
+      </div>
+      <div class="ld-hp-launch-account"><span class="ld-hp-muted">当前账户</span><span class="ld-hp-chip">Steve</span></div>
+      <div class="ld-hp-btn">启动游戏</div>`;
+  }
+  if (id === 'servers') {
+    return `
+      <div class="ld-hp-server"><span class="ld-hp-row"><span class="ld-hp-dot"></span><span class="ld-hp-strong">生存一区</span></span><span class="ld-hp-muted">在线 12 / 50</span></div>
+      <div class="ld-hp-server"><span class="ld-hp-row"><span class="ld-hp-dot"></span><span class="ld-hp-strong">创造二区</span></span><span class="ld-hp-muted">在线 8 / 30</span></div>
+      <div class="ld-hp-server"><span class="ld-hp-row"><span class="ld-hp-dot"></span><span class="ld-hp-strong">模组服</span></span><span class="ld-hp-muted">在线 5 / 20</span></div>`;
+  }
+  if (id === 'calendar') {
+    return `
+      <div class="ld-hp-cal">
+        <div class="ld-hp-cal-month">${now.getFullYear()} 年 ${now.getMonth() + 1} 月</div>
+        <div class="ld-hp-cal-day">${pad(now.getDate())}</div>
+        <div class="ld-hp-cal-month">星期${weekdays[now.getDay()]}</div>
+        <div class="ld-hp-cal-week">${['日', '一', '二', '三', '四', '五', '六']
+          .map((day, index) => `<span class="${index === now.getDay() ? 'active' : ''}">${day}</span>`)
+          .join('')}</div>
+      </div>`;
+  }
+  if (id === 'announce') {
+    const raw = String((domain && domain.announcement) || '').trim();
+    const text = raw || '欢迎来到 SWUSTMCL 社团域，最新公告与活动会同步显示在这里。';
+    return `<div class="ld-hp-announce">${escapeHtml(text.slice(0, 160))}</div>`;
+  }
+  if (id === 'clock') {
+    return `
+      <div class="ld-hp-clock">
+        <div class="ld-hp-clock-time" data-home-clock-time>${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}</div>
+        <div class="ld-hp-clock-date" data-home-clock-date>${dateText} · 星期${weekdays[now.getDay()]}</div>
+        <div class="ld-hp-clock-slogan">一方一世界</div>
+      </div>`;
+  }
+  if (id === 'pinned') {
+    return `
+      <div class="ld-hp-list">
+        <div class="ld-hp-list-item"><span class="ld-hp-icon">C</span><div class="ld-hp-grow"><div class="ld-hp-strong">Create 机械动力</div><div class="ld-hp-muted">1.20.1 · Forge</div></div><span class="ld-hp-pill">固定</span></div>
+        <div class="ld-hp-list-item"><span class="ld-hp-icon">S</span><div class="ld-hp-grow"><div class="ld-hp-strong">生存一区</div><div class="ld-hp-muted">1.21.4 · Fabric</div></div><span class="ld-hp-pill">固定</span></div>
+        <div class="ld-hp-list-item"><span class="ld-hp-icon">R</span><div class="ld-hp-grow"><div class="ld-hp-strong">RLCraft 冒险</div><div class="ld-hp-muted">1.12.2 · Forge</div></div><span class="ld-hp-pill">固定</span></div>
+      </div>`;
+  }
+  if (id === 'news') {
+    return `
+      <div class="ld-hp-news-grid">
+        <div class="ld-hp-news-item"><span class="ld-hp-news-thumb"></span><div class="ld-hp-grow"><div class="ld-hp-news-title">Minecraft 26.4 快照发布：全新探索与建造内容</div><div class="ld-hp-news-meta">Minecraft.net · 2 小时前</div></div></div>
+        <div class="ld-hp-news-item"><span class="ld-hp-news-thumb"></span><div class="ld-hp-grow"><div class="ld-hp-news-title">社区投票开启：下个版本的主题生物群系</div><div class="ld-hp-news-meta">Minecraft.net · 昨天</div></div></div>
+        <div class="ld-hp-news-item"><span class="ld-hp-news-thumb"></span><div class="ld-hp-grow"><div class="ld-hp-news-title">开发者日志：性能优化与渲染管线改进</div><div class="ld-hp-news-meta">Minecraft.net · 2 天前</div></div></div>
+        <div class="ld-hp-news-item"><span class="ld-hp-news-thumb"></span><div class="ld-hp-grow"><div class="ld-hp-news-title">本月社区活动与建筑大赛获奖作品</div><div class="ld-hp-news-meta">Minecraft.net · 4 天前</div></div></div>
+      </div>`;
+  }
+  return `
+    <div class="ld-hp-list">
+      <div class="ld-hp-list-item"><span class="ld-hp-icon">S</span><div class="ld-hp-grow"><div class="ld-hp-strong">生存一区</div><div class="ld-hp-muted">1.21.4 · Fabric</div></div><span class="ld-hp-pill">最近</span></div>
+      <div class="ld-hp-list-item"><span class="ld-hp-icon">C</span><div class="ld-hp-grow"><div class="ld-hp-strong">Create 机械动力</div><div class="ld-hp-muted">1.20.1 · Forge</div></div><span class="ld-hp-pill">最近</span></div>
+      <div class="ld-hp-list-item"><span class="ld-hp-icon">R</span><div class="ld-hp-grow"><div class="ld-hp-strong">RLCraft 冒险</div><div class="ld-hp-muted">1.12.2 · Forge</div></div><span class="ld-hp-pill">最近</span></div>
+      <div class="ld-hp-list-item"><span class="ld-hp-icon">M</span><div class="ld-hp-grow"><div class="ld-hp-strong">Minecraft 1.21.4</div><div class="ld-hp-muted">原版 · 最新版本</div></div><span class="ld-hp-pill">最近</span></div>
+    </div>`;
+}
 
 const TYPE_LABEL = {
   modpack: '整合包',
@@ -84,6 +301,8 @@ export async function mount(root, ctx) {
   const { api, ui, icon, escapeHtml, user } = ctx;
   const adminMode = ctx.query.tab === 'admin';
   let disposed = false;
+  let homeClockTimer = null;
+  let homeResizeObserver = null;
 
   root.innerHTML = `${STYLE}<section class="ld-page">${ui.loadingBlock('正在读取域信息…')}</section>`;
 
@@ -217,12 +436,19 @@ export async function mount(root, ctx) {
   }
 
   function adminView(data) {
+    if (homeClockTimer) {
+      clearInterval(homeClockTimer);
+      homeClockTimer = null;
+    }
+    if (homeResizeObserver) {
+      homeResizeObserver.disconnect();
+      homeResizeObserver = null;
+    }
     const domain = data.domain || {};
     const servers = data.servers || [];
     const resources = data.resources || [];
     const packs = data.packs || [];
     const tokens = data.tokens || [];
-    const homeLayout = data.homeLayout || { cards: {} };
     const homeLayoutConfigured = Boolean(data.homeLayoutConfigured);
     root.innerHTML = `${STYLE}
       <section class="ld-page">
@@ -255,29 +481,34 @@ export async function mount(root, ctx) {
         <section class="panel">
           <div class="panel-head">
             <div><p class="eyebrow">HOME LAYOUT</p><h3>首页卡片布局</h3></div>
-            <div class="row" style="gap:8px">
+            <div class="row" style="gap:8px; flex-wrap:wrap">
               <span class="badge ${homeLayoutConfigured ? 'badge-green' : 'badge-orange'}">${homeLayoutConfigured ? '已启用统一布局' : '未启用，使用用户本地布局'}</span>
-              <button class="btn btn-ghost btn-sm" data-home-clear>${homeLayoutConfigured ? '取消统一布局' : '恢复默认'}</button>
+              <button class="btn btn-ghost btn-sm" data-home-reset>${icon('refresh')}恢复默认</button>
+              ${homeLayoutConfigured ? `<button class="btn btn-ghost btn-sm danger-text" data-home-clear>取消统一布局</button>` : ''}
               <button class="btn btn-primary btn-sm" data-home-save>${icon('check')}保存布局</button>
             </div>
           </div>
-          <p class="field-hint">按 12 列网格设置卡片位置和大小，默认布局与启动器站点型域首页一致；保存后域内所有玩家统一使用该布局，启动器内不再允许拖动/缩放。</p>
-          <div class="ld-home-layout">
-            <div class="table-panel"><table class="data-table ld-home-table" data-table-key="ld-home-cards">
-              <thead><tr><th>卡片</th><th>显示</th><th>起始列</th><th>宽度</th><th>起始行</th><th>高度</th></tr></thead>
-              <tbody>${HOME_CARDS.map(([id, label]) => {
-                const card = (homeLayout.cards || {})[id] || {};
-                return `<tr data-home-card="${id}">
-                  <td data-label="卡片"><strong>${label}</strong><small class="field-hint">${id}</small></td>
-                  <td data-label="显示"><input type="checkbox" data-home-field="visible" ${card.visible !== false ? 'checked' : ''} /></td>
-                  <td data-label="起始列"><input type="number" data-home-field="col" min="1" max="12" value="${Number(card.col) || 1}" /></td>
-                  <td data-label="宽度"><input type="number" data-home-field="width" min="1" max="12" value="${Number(card.width) || 6}" /></td>
-                  <td data-label="起始行"><input type="number" data-home-field="row" min="1" max="200" value="${Number(card.row) || 1}" /></td>
-                  <td data-label="高度"><input type="number" data-home-field="height" min="1" max="30" value="${Number(card.height) || 6}" /></td>
-                </tr>`;
-              }).join('')}</tbody>
-            </table></div>
-            <div class="ld-home-preview"><div class="ld-home-preview-grid" data-home-preview></div></div>
+          <p class="field-hint">自由拖动卡片调整位置，拖动右下角手柄调整大小；靠近画布或其他卡片边缘会自动吸附对齐。所有 ${HOME_CARDS.length} 张卡片始终显示，保存后域内所有玩家统一使用该布局，启动器内不再允许拖动/缩放。</p>
+          <div class="ld-home-editor">
+            <div class="ld-home-toolbar">
+              <strong>自由画布 1164 × 自适应</strong>
+              <span><span class="ld-home-legend-dot"></span>拖动卡片移动</span>
+              <span><span class="ld-home-legend-corner"></span>右下角调整大小</span>
+              <span>自动吸附对齐</span>
+              <span class="ld-home-status" data-home-status></span>
+            </div>
+            <div class="ld-home-canvas-shell">
+              <div class="ld-home-canvas-bar">
+                <span class="ld-home-dots"><i></i><i></i><i></i></span>
+                <span>启动器 · 域首页预览</span>
+                <span data-home-scale>100%</span>
+              </div>
+              <div class="ld-home-viewport" data-home-viewport>
+                <div class="ld-home-viewport-inner" data-home-viewport-inner>
+                  <div class="ld-home-stage" data-home-stage></div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -435,60 +666,326 @@ export async function mount(root, ctx) {
       });
     });
 
-    const homeGrid = root.querySelector('[data-home-preview]');
-    const readHomeLayout = () => {
-      const cards = {};
-      root.querySelectorAll('[data-home-card]').forEach((row) => {
-        const id = row.dataset.homeCard;
-        const field = (name) => row.querySelector(`[data-home-field="${name}"]`);
-        cards[id] = {
-          visible: Boolean(field('visible').checked),
-          col: Math.max(1, Math.min(12, Number(field('col').value) || 1)),
-          width: Math.max(1, Math.min(12, Number(field('width').value) || 1)),
-          row: Math.max(1, Math.min(200, Number(field('row').value) || 1)),
-          height: Math.max(1, Math.min(30, Number(field('height').value) || 1)),
-        };
-      });
-      return { version: 1, columns: 12, rowHeight: 40, gap: 16, cards };
+    const homeStage = root.querySelector('[data-home-stage]');
+    const homeViewport = root.querySelector('[data-home-viewport]');
+    const homeViewportInner = root.querySelector('[data-home-viewport-inner]');
+    const homeStatusEl = root.querySelector('[data-home-status]');
+    const homeScaleEl = root.querySelector('[data-home-scale]');
+    let homeGuides = null;
+    let homeDraft = homeCardsFromLayout(data.homeLayout);
+    let homeDirty = false;
+    let homeScale = 1;
+    let homeObservedWidth = 0;
+    let gesture = null;
+
+    const syncHomeStatus = () => {
+      if (!homeStatusEl) return;
+      homeStatusEl.dataset.dirty = homeDirty ? '1' : '0';
+      homeStatusEl.textContent = homeDirty
+        ? '有未保存的修改'
+        : homeLayoutConfigured
+          ? `已启用统一布局 · ${HOME_CARDS.length} 张卡片`
+          : `默认布局 · ${HOME_CARDS.length} 张卡片`;
     };
-    const drawHomePreview = () => {
-      if (!homeGrid) return;
-      const layout = readHomeLayout();
-      const maxBottom = Math.max(18, ...HOME_CARDS.map(([id]) => {
-        const c = layout.cards[id];
-        return c && c.visible ? c.row + c.height - 1 : 0;
-      }));
-      const scale = Math.min(32, 400 / maxBottom);
-      homeGrid.innerHTML = '';
+
+    const setCardRect = (el, rect) => {
+      if (!el) return;
+      el.style.left = rect.x + 'px';
+      el.style.top = rect.y + 'px';
+      el.style.width = rect.w + 'px';
+      el.style.height = rect.h + 'px';
+    };
+
+    const updateHomeStageSize = () => {
+      if (!homeStage || !homeViewportInner) return;
+      let maxBottom = 0;
+      for (const el of homeStage.querySelectorAll('.ld-home-card')) {
+        maxBottom = Math.max(maxBottom, (parseFloat(el.style.top) || 0) + (parseFloat(el.style.height) || 0));
+      }
+      const height = Math.max(540, maxBottom + 28);
+      homeStage.style.height = height + 'px';
+      homeViewportInner.style.height = Math.round(height * homeScale) + 'px';
+    };
+
+    const updateHomeScale = () => {
+      if (!homeViewport || !homeStage || !homeViewportInner) return;
+      const width = homeViewport.clientWidth || 0;
+      if (!width) return;
+      const scale = Math.min(1.15, Math.max(0.52, width / HOME_REF_WIDTH));
+      homeScale = scale;
+      homeStage.style.transform = `scale(${scale})`;
+      homeViewportInner.style.width = Math.round(HOME_REF_WIDTH * scale) + 'px';
+      if (homeScaleEl) homeScaleEl.textContent = Math.round(scale * 100) + '%';
+      updateHomeStageSize();
+    };
+
+    const renderHomeCards = () => {
+      if (!homeStage) return;
+      homeStage.innerHTML = '';
       for (const [id, label] of HOME_CARDS) {
-        const c = layout.cards[id];
-        if (!c || !c.visible) continue;
         const el = document.createElement('div');
-        el.className = 'ld-home-preview-card';
-        el.dataset.card = id;
-        el.textContent = label;
-        el.title = `${label}：第 ${c.col} 列，宽 ${c.width} 列，第 ${c.row} 行，高 ${c.height} 行`;
-        el.style.left = (((c.col - 1) / 12) * 100) + '%';
-        el.style.width = ((c.width / 12) * 100) + '%';
-        el.style.top = ((c.row - 1) * scale) + 'px';
-        el.style.height = Math.max(20, c.height * scale - 3) + 'px';
-        homeGrid.append(el);
+        el.className = 'ld-home-card';
+        el.dataset.homeCard = id;
+        el.title = `${label}：拖动移动，右下角手柄调整大小`;
+        el.innerHTML = `<div class="ld-home-card-head"><span class="ld-home-card-dot"></span><strong>${label}</strong><span class="ld-home-card-tag">${id}</span></div><div class="ld-home-card-body">${homePreviewBody(id, domain, escapeHtml)}</div><button type="button" class="ld-home-resize" data-home-resize aria-label="调整${label}大小" title="拖动调整大小"></button>`;
+        setCardRect(el, homeDraft[id]);
+        homeStage.append(el);
+      }
+      homeGuides = document.createElement('div');
+      homeGuides.className = 'ld-home-guides';
+      homeStage.append(homeGuides);
+      updateHomeStageSize();
+    };
+
+    const drawGuides = (xGuide, yGuide) => {
+      if (!homeGuides) return;
+      homeGuides.innerHTML = '';
+      if (Number.isFinite(xGuide)) {
+        const line = document.createElement('div');
+        line.className = 'ld-home-guide-v';
+        line.style.left = xGuide + 'px';
+        homeGuides.append(line);
+      }
+      if (Number.isFinite(yGuide)) {
+        const line = document.createElement('div');
+        line.className = 'ld-home-guide-h';
+        line.style.top = yGuide + 'px';
+        homeGuides.append(line);
       }
     };
-    root.querySelectorAll('[data-home-field]').forEach((input) => {
-      input.addEventListener('input', drawHomePreview);
-      input.addEventListener('change', drawHomePreview);
+
+    const clearGuides = () => {
+      if (homeGuides) homeGuides.innerHTML = '';
+    };
+
+    const overlapsOtherCard = (id, rect) => {
+      for (const [otherId] of HOME_CARDS) {
+        if (otherId === id) continue;
+        if (homeRectsOverlap(rect, homeDraft[otherId])) return true;
+      }
+      return false;
+    };
+
+    const findSnap = (value, targets) => {
+      let best = null;
+      for (const target of targets) {
+        if (!Number.isFinite(target.value)) continue;
+        const distance = Math.abs(value - target.value);
+        if (distance <= 8 && (!best || distance < best.distance)) best = { ...target, distance };
+      }
+      return best;
+    };
+
+    const snappedMove = (id, start, rawX, rawY) => {
+      const maxX = HOME_REF_WIDTH - start.w;
+      let x = Math.max(0, Math.min(maxX, rawX));
+      let y = Math.max(0, rawY);
+      const xTargets = [{ value: 0, guide: 0 }, { value: maxX, guide: HOME_REF_WIDTH }];
+      const yTargets = [{ value: 0, guide: 0 }];
+      for (const [otherId] of HOME_CARDS) {
+        if (otherId === id) continue;
+        const o = homeDraft[otherId];
+        xTargets.push(
+          { value: o.x, guide: o.x },
+          { value: o.x + o.w - start.w, guide: o.x + o.w },
+          { value: o.x + o.w + HOME_GAP, guide: o.x + o.w },
+          { value: o.x - start.w - HOME_GAP, guide: o.x },
+          { value: o.x + (o.w - start.w) / 2, guide: o.x + o.w / 2 },
+        );
+        yTargets.push(
+          { value: o.y, guide: o.y },
+          { value: o.y + o.h - start.h, guide: o.y + o.h },
+          { value: o.y + o.h + HOME_GAP, guide: o.y + o.h },
+          { value: o.y - start.h - HOME_GAP, guide: o.y },
+          { value: o.y + (o.h - start.h) / 2, guide: o.y + o.h / 2 },
+        );
+      }
+      const snapX = findSnap(x, xTargets.filter((t) => t.value >= 0 && t.value <= maxX));
+      if (snapX) x = snapX.value;
+      const snapY = findSnap(y, yTargets.filter((t) => t.value >= 0));
+      if (snapY) y = snapY.value;
+      return {
+        rect: {
+          x: Math.round(Math.max(0, Math.min(maxX, x))),
+          y: Math.round(Math.max(0, y)),
+          w: start.w,
+          h: start.h,
+        },
+        xGuide: snapX ? snapX.guide : null,
+        yGuide: snapY ? snapY.guide : null,
+      };
+    };
+
+    const snappedResize = (id, start, rawW, rawH) => {
+      const maxW = HOME_REF_WIDTH - start.x;
+      let w = Math.max(HOME_MIN_W, Math.min(maxW, rawW));
+      let h = Math.max(HOME_MIN_H, Math.min(HOME_MAX_H, rawH));
+      const right = start.x + w;
+      const bottom = start.y + h;
+      const rightTargets = [{ value: HOME_REF_WIDTH, guide: HOME_REF_WIDTH }];
+      const bottomTargets = [];
+      for (const [otherId] of HOME_CARDS) {
+        if (otherId === id) continue;
+        const o = homeDraft[otherId];
+        rightTargets.push(
+          { value: o.x, guide: o.x },
+          { value: o.x + o.w, guide: o.x + o.w },
+          { value: o.x - HOME_GAP, guide: o.x - HOME_GAP },
+        );
+        bottomTargets.push(
+          { value: o.y, guide: o.y },
+          { value: o.y + o.h, guide: o.y + o.h },
+          { value: o.y - HOME_GAP, guide: o.y - HOME_GAP },
+        );
+      }
+      const snapRight = findSnap(right, rightTargets.filter((t) => t.value >= start.x + HOME_MIN_W && t.value <= HOME_REF_WIDTH));
+      if (snapRight) w = snapRight.value - start.x;
+      const snapBottom = findSnap(bottom, bottomTargets.filter((t) => t.value >= start.y + HOME_MIN_H));
+      if (snapBottom) h = snapBottom.value - start.y;
+      return {
+        rect: {
+          x: start.x,
+          y: start.y,
+          w: Math.round(Math.max(HOME_MIN_W, Math.min(maxW, w))),
+          h: Math.round(Math.max(HOME_MIN_H, Math.min(HOME_MAX_H, h))),
+        },
+        xGuide: snapRight ? snapRight.guide : null,
+        yGuide: snapBottom ? snapBottom.guide : null,
+      };
+    };
+
+    if (homeStage) {
+      homeStage.addEventListener('pointerdown', (event) => {
+        if (gesture) return;
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        const cardEl = event.target.closest('.ld-home-card');
+        if (!cardEl || !homeStage.contains(cardEl)) return;
+        const id = cardEl.dataset.homeCard;
+        if (!HOME_DEFAULT_CARDS[id]) return;
+        const startRect = { ...homeDraft[id] };
+        gesture = {
+          id,
+          cardEl,
+          mode: event.target.closest('.ld-home-resize') ? 'resize' : 'move',
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          startRect,
+          current: { ...startRect },
+          invalid: false,
+        };
+        cardEl.classList.add(gesture.mode === 'resize' ? 'is-resizing' : 'is-dragging');
+        try {
+          cardEl.setPointerCapture(event.pointerId);
+        } catch {}
+        event.preventDefault();
+      });
+
+      homeStage.addEventListener('pointermove', (event) => {
+        if (!gesture || event.pointerId !== gesture.pointerId) return;
+        const scale = homeScale || 1;
+        const dx = (event.clientX - gesture.startX) / scale;
+        const dy = (event.clientY - gesture.startY) / scale;
+        const result =
+          gesture.mode === 'resize'
+            ? snappedResize(gesture.id, gesture.startRect, gesture.startRect.w + dx, gesture.startRect.h + dy)
+            : snappedMove(gesture.id, gesture.startRect, gesture.startRect.x + dx, gesture.startRect.y + dy);
+        gesture.current = result.rect;
+        gesture.invalid = overlapsOtherCard(gesture.id, result.rect);
+        setCardRect(gesture.cardEl, result.rect);
+        gesture.cardEl.classList.toggle('is-invalid', gesture.invalid);
+        drawGuides(result.xGuide, result.yGuide);
+        updateHomeStageSize();
+        event.preventDefault();
+      });
+
+      const finishGesture = (event) => {
+        if (!gesture || (event && event.pointerId !== gesture.pointerId)) return;
+        const active = gesture;
+        gesture = null;
+        try {
+          if (active.cardEl.hasPointerCapture(active.pointerId)) active.cardEl.releasePointerCapture(active.pointerId);
+        } catch {}
+        active.cardEl.classList.remove('is-dragging', 'is-resizing', 'is-invalid');
+        clearGuides();
+        if (active.invalid) {
+          setCardRect(active.cardEl, active.startRect);
+          updateHomeStageSize();
+          toast('卡片不能重叠，已恢复原位置', 'error');
+          return;
+        }
+        const moved =
+          active.current.x !== active.startRect.x ||
+          active.current.y !== active.startRect.y ||
+          active.current.w !== active.startRect.w ||
+          active.current.h !== active.startRect.h;
+        if (!moved) {
+          setCardRect(active.cardEl, active.startRect);
+          return;
+        }
+        homeDraft[active.id] = active.current;
+        homeDirty = true;
+        syncHomeStatus();
+      };
+
+      homeStage.addEventListener('pointerup', finishGesture);
+      homeStage.addEventListener('pointercancel', finishGesture);
+      homeStage.addEventListener('lostpointercapture', finishGesture);
+    }
+
+    renderHomeCards();
+    syncHomeStatus();
+    updateHomeScale();
+
+    homeClockTimer = setInterval(() => {
+      if (disposed || !root.isConnected) {
+        clearInterval(homeClockTimer);
+        homeClockTimer = null;
+        return;
+      }
+      const now = new Date();
+      const pad = (value) => String(value).padStart(2, '0');
+      const timeEl = root.querySelector('[data-home-clock-time]');
+      if (timeEl) timeEl.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+      const dateEl = root.querySelector('[data-home-clock-date]');
+      if (dateEl) {
+        dateEl.textContent = `${now.getFullYear()}年${pad(now.getMonth() + 1)}月${pad(now.getDate())}日 · 星期${'日一二三四五六'[now.getDay()]}`;
+      }
+    }, 1000);
+
+    if (typeof ResizeObserver !== 'undefined' && homeViewport) {
+      homeObservedWidth = homeViewport.clientWidth;
+      homeResizeObserver = new ResizeObserver(() => {
+        const width = homeViewport.clientWidth;
+        if (!width || width === homeObservedWidth) return;
+        homeObservedWidth = width;
+        updateHomeScale();
+      });
+      homeResizeObserver.observe(homeViewport);
+    }
+
+    root.querySelector('[data-home-reset]')?.addEventListener('click', () => {
+      if (gesture) return;
+      homeDraft = defaultHomeCards();
+      homeDirty = true;
+      renderHomeCards();
+      syncHomeStatus();
+      updateHomeScale();
     });
-    drawHomePreview();
+
     root.querySelector('[data-home-save]')?.addEventListener('click', async () => {
+      if (gesture) return;
       try {
-        const next = await api.post('/plugins/launcher-domain/admin/home-layout', { homeLayout: readHomeLayout() });
+        const next = await api.post('/plugins/launcher-domain/admin/home-layout', {
+          homeLayout: homeLayoutFromCards(homeDraft),
+        });
         toast('首页卡片布局已保存');
         adminView(next);
       } catch (error) {
         toast(error.message, 'error');
       }
     });
+
     root.querySelector('[data-home-clear]')?.addEventListener('click', async () => {
       if (!homeLayoutConfigured) {
         adminView(data);
@@ -788,5 +1285,13 @@ export async function mount(root, ctx) {
   await load();
   return () => {
     disposed = true;
+    if (homeClockTimer) {
+      clearInterval(homeClockTimer);
+      homeClockTimer = null;
+    }
+    if (homeResizeObserver) {
+      homeResizeObserver.disconnect();
+      homeResizeObserver = null;
+    }
   };
 }
