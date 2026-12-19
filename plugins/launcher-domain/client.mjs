@@ -43,6 +43,14 @@ const STYLE = `
 .ld-home-toolbar .ld-home-status[data-dirty="1"] { background:rgba(255,170,50,.14); color:#b86a00; }
 .ld-home-legend-dot { width:7px; height:7px; border-radius:2px; background:#5b9dff; }
 .ld-home-legend-corner { width:7px; height:7px; border-right:2px solid #5b9dff; border-bottom:2px solid #5b9dff; }
+.ld-home-legend-dock { width:7px; height:7px; border-radius:2px; border-left:2px solid #5b9dff; background:rgba(91,157,255,.28); }
+.ld-home-vis-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:8px 10px; border:1px solid var(--line); border-radius:11px; background:rgba(44,76,102,.02); }
+.ld-home-vis-label { margin-right:2px; color:var(--muted); font-size:11px; font-weight:600; }
+.ld-home-vis-toggle { display:inline-flex; align-items:center; gap:5px; height:26px; padding:0 9px; border:1px solid var(--line); border-radius:999px; background:rgba(255,255,255,.72); color:var(--muted); font:inherit; font-size:11px; cursor:pointer; transition:background .15s, border-color .15s, color .15s; }
+.ld-home-vis-toggle:hover { border-color:rgba(80,130,210,.4); color:var(--text); }
+.ld-home-vis-toggle[aria-pressed="true"] { border-color:rgba(63,125,240,.34); background:rgba(63,125,240,.12); color:#245fc4; font-weight:600; }
+.ld-home-vis-toggle[aria-pressed="false"] { background:rgba(120,135,155,.09); color:var(--muted-2); text-decoration:line-through; }
+.ld-home-vis-dot { width:6px; height:6px; border-radius:50%; background:currentColor; opacity:.72; flex:0 0 auto; }
 .ld-home-canvas-shell { border-radius:16px; overflow:hidden; border:1px solid rgba(118,148,200,.26); background:#0b1019; box-shadow:0 14px 34px rgba(15,28,52,.14); }
 .ld-home-canvas-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 14px; background:linear-gradient(180deg,#131c2c,#0e1522); border-bottom:1px solid rgba(130,165,220,.15); color:#c8d7ef; font-size:11px; letter-spacing:.02em; }
 .ld-home-dots { display:inline-flex; gap:5px; }
@@ -57,11 +65,21 @@ const STYLE = `
 .ld-home-guides { position:absolute; inset:0; z-index:50; pointer-events:none; }
 .ld-home-guide-v { position:absolute; top:0; bottom:0; width:1px; background:#6cacff; box-shadow:0 0 7px rgba(108,172,255,.8); }
 .ld-home-guide-h { position:absolute; left:0; right:0; height:1px; background:#6cacff; box-shadow:0 0 7px rgba(108,172,255,.8); }
-.ld-home-card { position:absolute; display:flex; flex-direction:column; box-sizing:border-box; border-radius:14px; border:1px solid rgba(140,168,218,.2); background:linear-gradient(180deg, rgba(27,37,56,.96), rgba(17,24,39,.97)); box-shadow:0 10px 24px rgba(0,0,0,.22); color:#e6eefb; overflow:hidden; cursor:grab; user-select:none; touch-action:none; transition:border-color .15s, box-shadow .15s; }
+.ld-home-card { position:absolute; z-index:2; display:flex; flex-direction:column; box-sizing:border-box; border-radius:14px; border:1px solid rgba(140,168,218,.2); background:linear-gradient(180deg, rgba(27,37,56,.96), rgba(17,24,39,.97)); box-shadow:0 10px 24px rgba(0,0,0,.22); color:#e6eefb; overflow:hidden; cursor:grab; user-select:none; touch-action:none; transition:border-color .15s, box-shadow .15s, opacity .15s; }
 .ld-home-card:hover { border-color:rgba(116,164,255,.48); box-shadow:0 14px 30px rgba(0,0,0,.32); }
 .ld-home-card.is-dragging { cursor:grabbing; z-index:30; border-color:#5b9dff; box-shadow:0 18px 40px rgba(0,0,0,.46), 0 0 0 1px rgba(91,157,255,.5); transition:none; }
 .ld-home-card.is-resizing { z-index:30; border-color:#5b9dff; box-shadow:0 18px 40px rgba(0,0,0,.46), 0 0 0 1px rgba(91,157,255,.5); transition:none; }
 .ld-home-card.is-invalid { border-color:#ff6b7a !important; box-shadow:0 0 0 2px rgba(255,107,122,.35), 0 18px 40px rgba(0,0,0,.46) !important; }
+.ld-home-card.is-hidden-preview { z-index:1; opacity:.4; border-style:dashed; }
+.ld-home-card.is-hidden-preview:hover { opacity:.62; }
+.ld-home-card.is-docked { border-color:rgba(91,157,255,.56); }
+.ld-home-card.is-docked::before { content:""; position:absolute; z-index:4; background:#57a5ff; box-shadow:0 0 12px rgba(87,165,255,.72); pointer-events:none; }
+.ld-home-card.is-docked[data-dock="left"]::before { left:0; top:0; bottom:0; width:3px; }
+.ld-home-card.is-docked[data-dock="right"]::before { right:0; top:0; bottom:0; width:3px; }
+.ld-home-card.is-docked[data-dock="top"]::before { left:0; right:0; top:0; height:3px; }
+.ld-home-card.is-dock-waiting { border-color:#62a8ff; animation:ld-dock-pulse .45s ease-in-out infinite alternate; }
+.ld-home-card.is-dock-waiting::after { content:"贴边固定中…"; position:absolute; right:8px; bottom:28px; z-index:5; padding:2px 7px; border-radius:999px; background:rgba(63,125,240,.28); color:#cfe3ff; font-size:9px; letter-spacing:.02em; pointer-events:none; }
+@keyframes ld-dock-pulse { from { box-shadow:0 10px 24px rgba(0,0,0,.22); } to { box-shadow:0 0 0 4px rgba(91,157,255,.32), 0 14px 30px rgba(0,0,0,.32); } }
 .ld-home-card-head { display:flex; align-items:center; gap:7px; padding:10px 12px 8px; flex:0 0 auto; pointer-events:none; }
 .ld-home-card-dot { width:8px; height:8px; border-radius:3px; background:#5b9dff; box-shadow:0 0 10px rgba(91,157,255,.55); flex:0 0 auto; }
 .ld-home-card-head strong { font-size:12px; font-weight:650; letter-spacing:.02em; color:#eaf1fd; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -100,14 +118,15 @@ const STYLE = `
 .ld-hp-icon { width:24px; height:24px; border-radius:7px; background:rgba(96,148,240,.18); color:#95baff; display:flex; align-items:center; justify-content:center; font-size:9px; font-weight:700; flex:0 0 auto; }
 .ld-home-card[data-card="recent"] .ld-hp-list { flex-direction:row; flex-wrap:wrap; align-content:flex-start; }
 .ld-home-card[data-card="recent"] .ld-hp-list-item { flex:1 1 170px; }
-.ld-hp-news-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.ld-hp-news-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap:8px; min-height:0; align-content:start; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; pointer-events:auto; }
+.ld-home-card-body .ld-hp-news-grid { pointer-events:auto; }
 .ld-hp-news-item { display:flex; gap:8px; padding:7px; border-radius:10px; background:rgba(130,165,230,.06); border:1px solid rgba(130,165,230,.09); min-width:0; }
 .ld-hp-news-thumb { width:40px; height:40px; border-radius:8px; flex:0 0 auto; background:linear-gradient(135deg,#2f7b55,#5cbb7b); }
 .ld-hp-news-item:nth-child(2) .ld-hp-news-thumb { background:linear-gradient(135deg,#5b4c9a,#8a68d8); }
 .ld-hp-news-item:nth-child(3) .ld-hp-news-thumb { background:linear-gradient(135deg,#8a5a32,#d59a55); }
 .ld-hp-news-item:nth-child(4) .ld-hp-news-thumb { background:linear-gradient(135deg,#2e668a,#54a6d8); }
 .ld-hp-news-title { font-size:10px; line-height:1.35; color:#dce8fb; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.ld-hp-news-meta { margin-top:2px; font-size:8.5px; color:#7d91b0; }
+.ld-hp-news-meta { margin-top:2px; font-size:8.5px; color:#7d91b0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 @media (max-width:700px){ .ld-hero{padding:20px; align-items:flex-start; flex-direction:column;} .ld-hero h1{font-size:24px;} }
 </style>`;
 
@@ -127,6 +146,10 @@ const HOME_MIN_W = 117;
 const HOME_MIN_H = 100;
 const HOME_MAX_H = 2000;
 const HOME_GAP = 16;
+const HOME_DOCK_MS = 700;
+const HOME_EDGE_TOLERANCE = 3;
+const HOME_DOCK_LABELS = { left: '左侧', right: '右侧', top: '顶部' };
+const HOME_CARD_LABELS = Object.fromEntries(HOME_CARDS);
 const HOME_DEFAULT_CARDS = {
   launch: { x: 0, y: 0, w: 279, h: 320 },
   servers: { x: 295, y: 0, w: 574, h: 320 },
@@ -143,7 +166,7 @@ const round4Home = (value) => Math.round(value * 10000) / 10000;
 
 function defaultHomeCards() {
   const cards = {};
-  for (const [id] of HOME_CARDS) cards[id] = { ...HOME_DEFAULT_CARDS[id] };
+  for (const [id] of HOME_CARDS) cards[id] = { ...HOME_DEFAULT_CARDS[id], visible: true, dock: null };
   return cards;
 }
 
@@ -155,6 +178,14 @@ function clampHomeRect(rect) {
   return { x, y, w, h };
 }
 
+function alignHomeDock(rect, dock) {
+  const out = { ...rect };
+  if (dock === 'left') out.x = 0;
+  else if (dock === 'right') out.x = Math.max(0, HOME_REF_WIDTH - out.w);
+  else if (dock === 'top') out.y = 0;
+  return out;
+}
+
 function homeCardsFromLayout(layout) {
   const cards = defaultHomeCards();
   const source = layout && layout.cards ? layout.cards : {};
@@ -162,13 +193,16 @@ function homeCardsFromLayout(layout) {
     const fallback = cards[id];
     const c = source[id];
     if (!c || typeof c !== 'object') continue;
+    const visible = c.visible !== false;
+    const dock = HOME_DOCK_LABELS[c.dock] ? c.dock : null;
     if (homeHasNumber(c.x) && homeHasNumber(c.w)) {
-      cards[id] = clampHomeRect({
+      const rect = clampHomeRect({
         x: Number(c.x) * HOME_REF_WIDTH,
         y: homeHasNumber(c.y) ? Number(c.y) : fallback.y,
         w: Number(c.w) * HOME_REF_WIDTH,
         h: homeHasNumber(c.h) ? Number(c.h) : fallback.h,
       });
+      cards[id] = { ...alignHomeDock(rect, dock), visible, dock };
     } else if (homeHasNumber(c.col) && homeHasNumber(c.width) && homeHasNumber(c.row) && homeHasNumber(c.height)) {
       const cols = Math.max(1, Math.min(24, Number(layout.columns) || 12));
       const gap = Math.max(0, Math.min(48, homeHasNumber(layout.gap) ? Number(layout.gap) : HOME_GAP));
@@ -178,12 +212,18 @@ function homeCardsFromLayout(layout) {
       const span = Math.max(1, Math.min(cols - col + 1, Number(c.width) || 1));
       const row = Math.max(1, Number(c.row) || 1);
       const rows = Math.max(1, Number(c.height) || 1);
-      cards[id] = clampHomeRect({
-        x: (col - 1) * (cell + gap),
-        y: (row - 1) * (rowHeight + gap),
-        w: span * cell + (span - 1) * gap,
-        h: rows * rowHeight + (rows - 1) * gap,
-      });
+      cards[id] = {
+        ...clampHomeRect({
+          x: (col - 1) * (cell + gap),
+          y: (row - 1) * (rowHeight + gap),
+          w: span * cell + (span - 1) * gap,
+          h: rows * rowHeight + (rows - 1) * gap,
+        }),
+        visible,
+        dock: null,
+      };
+    } else {
+      cards[id] = { ...fallback, visible, dock: null };
     }
   }
   return cards;
@@ -192,11 +232,18 @@ function homeCardsFromLayout(layout) {
 function homeLayoutFromCards(cards) {
   const out = {};
   for (const [id] of HOME_CARDS) {
-    const r = clampHomeRect(cards[id]);
+    const update = cards[id] || {};
+    const visible = update.visible !== false;
+    const dock = HOME_DOCK_LABELS[update.dock] ? update.dock : null;
+    const r = alignHomeDock(clampHomeRect(update), dock);
     let x = Math.max(0, Math.min(1, round4Home(r.x / HOME_REF_WIDTH)));
     let w = Math.max(0.1, Math.min(1, round4Home(r.w / HOME_REF_WIDTH)));
     if (x + w > 1) x = Math.max(0, round4Home(1 - w));
-    out[id] = { x, w, y: r.y, h: r.h };
+    if (dock === 'left') x = 0;
+    else if (dock === 'right') x = Math.max(0, round4Home(1 - w));
+    const card = { x, w, y: dock === 'top' ? 0 : r.y, h: r.h, visible };
+    if (dock) card.dock = dock;
+    out[id] = card;
   }
   return { version: 2, referenceWidth: HOME_REF_WIDTH, cards: out };
 }
@@ -488,14 +535,19 @@ export async function mount(root, ctx) {
               <button class="btn btn-primary btn-sm" data-home-save>${icon('check')}保存布局</button>
             </div>
           </div>
-          <p class="field-hint">自由拖动卡片调整位置，拖动右下角手柄调整大小；靠近画布或其他卡片边缘会自动吸附对齐。所有 ${HOME_CARDS.length} 张卡片始终显示，保存后域内所有玩家统一使用该布局，启动器内不再允许拖动/缩放。</p>
+          <p class="field-hint">自由拖动卡片调整位置，拖动右下角手柄调整大小；靠近画布或其他卡片边缘会自动吸附对齐。拖动卡片贴住左/右/上边缘停留约 0.7 秒可固定到该边缘，用下方开关控制卡片显示或隐藏；保存后域内所有玩家统一使用该布局，启动器内不再允许拖动/缩放。</p>
           <div class="ld-home-editor">
             <div class="ld-home-toolbar">
               <strong>自由画布 1164 × 自适应</strong>
               <span><span class="ld-home-legend-dot"></span>拖动卡片移动</span>
               <span><span class="ld-home-legend-corner"></span>右下角调整大小</span>
+              <span><span class="ld-home-legend-dock"></span>贴边停留固定</span>
               <span>自动吸附对齐</span>
               <span class="ld-home-status" data-home-status></span>
+            </div>
+            <div class="ld-home-vis-row" role="group" aria-label="卡片显示开关">
+              <span class="ld-home-vis-label">显示卡片</span>
+              ${HOME_CARDS.map(([id, label]) => `<button type="button" class="ld-home-vis-toggle" data-home-visible="${id}" aria-pressed="true" title="显示或隐藏${label}"><span class="ld-home-vis-dot"></span>${label}</button>`).join('')}
             </div>
             <div class="ld-home-canvas-shell">
               <div class="ld-home-canvas-bar">
@@ -680,12 +732,23 @@ export async function mount(root, ctx) {
 
     const syncHomeStatus = () => {
       if (!homeStatusEl) return;
+      const visibleCount = HOME_CARDS.filter(([id]) => homeDraft[id] && homeDraft[id].visible !== false).length;
       homeStatusEl.dataset.dirty = homeDirty ? '1' : '0';
+      const summary = `显示 ${visibleCount}/${HOME_CARDS.length}`;
       homeStatusEl.textContent = homeDirty
-        ? '有未保存的修改'
+        ? `有未保存的修改 · ${summary}`
         : homeLayoutConfigured
-          ? `已启用统一布局 · ${HOME_CARDS.length} 张卡片`
-          : `默认布局 · ${HOME_CARDS.length} 张卡片`;
+          ? `已启用统一布局 · ${summary}`
+          : `默认布局 · ${summary}`;
+    };
+
+    const syncHomeVisibilityButtons = () => {
+      root.querySelectorAll('[data-home-visible]').forEach((button) => {
+        const id = button.dataset.homeVisible;
+        const visible = !homeDraft[id] || homeDraft[id].visible !== false;
+        button.setAttribute('aria-pressed', visible ? 'true' : 'false');
+        button.title = `${visible ? '隐藏' : '显示'}${HOME_CARD_LABELS[id] || id}`;
+      });
     };
 
     const setCardRect = (el, rect) => {
@@ -694,6 +757,35 @@ export async function mount(root, ctx) {
       el.style.top = rect.y + 'px';
       el.style.width = rect.w + 'px';
       el.style.height = rect.h + 'px';
+    };
+
+    const setCardDockDom = (el, id, dock) => {
+      if (!el) return;
+      const draft = homeDraft[id] || {};
+      const hidden = draft.visible === false;
+      el.classList.toggle('is-hidden-preview', hidden);
+      el.classList.toggle('is-docked', Boolean(dock));
+      el.classList.remove('dock-left', 'dock-right', 'dock-top');
+      if (dock) {
+        el.classList.add(`dock-${dock}`);
+        el.dataset.dock = dock;
+      } else {
+        el.dataset.dock = '';
+      }
+      const label = HOME_CARD_LABELS[id] || id;
+      el.title = hidden
+        ? `${label}（已隐藏）：拖动移动，右下角手柄调整大小`
+        : dock
+          ? `${label}（已固定${HOME_DOCK_LABELS[dock]}边缘）：拖动移动，右下角手柄调整大小`
+          : `${label}：拖动移动，右下角手柄调整大小`;
+      const tag = el.querySelector('.ld-home-card-tag');
+      if (tag) {
+        tag.textContent = dock
+          ? `${hidden ? '已隐藏 · ' : ''}固定 · ${HOME_DOCK_LABELS[dock]}`
+          : hidden
+            ? '已隐藏'
+            : id;
+      }
     };
 
     const updateHomeStageSize = () => {
@@ -726,15 +818,16 @@ export async function mount(root, ctx) {
         const el = document.createElement('div');
         el.className = 'ld-home-card';
         el.dataset.homeCard = id;
-        el.title = `${label}：拖动移动，右下角手柄调整大小`;
         el.innerHTML = `<div class="ld-home-card-head"><span class="ld-home-card-dot"></span><strong>${label}</strong><span class="ld-home-card-tag">${id}</span></div><div class="ld-home-card-body">${homePreviewBody(id, domain, escapeHtml)}</div><button type="button" class="ld-home-resize" data-home-resize aria-label="调整${label}大小" title="拖动调整大小"></button>`;
         setCardRect(el, homeDraft[id]);
+        setCardDockDom(el, id, homeDraft[id].dock || null);
         homeStage.append(el);
       }
       homeGuides = document.createElement('div');
       homeGuides.className = 'ld-home-guides';
       homeStage.append(homeGuides);
       updateHomeStageSize();
+      syncHomeVisibilityButtons();
     };
 
     const drawGuides = (xGuide, yGuide) => {
@@ -758,12 +851,14 @@ export async function mount(root, ctx) {
       if (homeGuides) homeGuides.innerHTML = '';
     };
 
-    const overlapsOtherCard = (id, rect) => {
+    const overlappingCardName = (id, rect) => {
       for (const [otherId] of HOME_CARDS) {
         if (otherId === id) continue;
-        if (homeRectsOverlap(rect, homeDraft[otherId])) return true;
+        const other = homeDraft[otherId];
+        if (!other || other.visible === false) continue;
+        if (homeRectsOverlap(rect, other)) return HOME_CARD_LABELS[otherId] || otherId;
       }
-      return false;
+      return null;
     };
 
     const findSnap = (value, targets) => {
@@ -854,7 +949,62 @@ export async function mount(root, ctx) {
       };
     };
 
+    const dockEdgeFor = (rect, rawX, rawY) => {
+      const edges = [];
+      if (rect.x <= HOME_EDGE_TOLERANCE) edges.push({ edge: 'left', dist: rect.x, over: Math.max(0, -rawX) });
+      if (rect.x + rect.w >= HOME_REF_WIDTH - HOME_EDGE_TOLERANCE) {
+        edges.push({
+          edge: 'right',
+          dist: Math.max(0, HOME_REF_WIDTH - (rect.x + rect.w)),
+          over: Math.max(0, rawX + rect.w - HOME_REF_WIDTH),
+        });
+      }
+      if (rect.y <= HOME_EDGE_TOLERANCE) edges.push({ edge: 'top', dist: rect.y, over: Math.max(0, -rawY) });
+      edges.sort((a, b) => a.dist - b.dist || b.over - a.over);
+      return edges[0] ? edges[0].edge : null;
+    };
+
     if (homeStage) {
+      const scheduleDock = (g, edge) => {
+        if (g.mode !== 'move') return;
+        const activeEdge = edge && !g.invalid ? edge : null;
+        if (g.dock && g.dock !== activeEdge) {
+          g.dock = null;
+          setCardDockDom(g.cardEl, g.id, null);
+        }
+        if (!activeEdge) {
+          if (g.dockTimer) {
+            clearTimeout(g.dockTimer);
+            g.dockTimer = null;
+          }
+          g.waitEdge = null;
+          g.cardEl.classList.remove('is-dock-waiting');
+          return;
+        }
+        if (g.dock) {
+          if (g.dockTimer) {
+            clearTimeout(g.dockTimer);
+            g.dockTimer = null;
+          }
+          g.waitEdge = activeEdge;
+          g.cardEl.classList.remove('is-dock-waiting');
+          setCardDockDom(g.cardEl, g.id, g.dock);
+          return;
+        }
+        if (g.waitEdge !== activeEdge) {
+          if (g.dockTimer) clearTimeout(g.dockTimer);
+          g.waitEdge = activeEdge;
+          g.cardEl.classList.add('is-dock-waiting');
+          g.dockTimer = setTimeout(() => {
+            if (!g.dockTimer || gesture !== g || g.mode !== 'move' || g.waitEdge !== activeEdge || g.invalid) return;
+            g.dockTimer = null;
+            g.dock = activeEdge;
+            g.cardEl.classList.remove('is-dock-waiting');
+            setCardDockDom(g.cardEl, g.id, activeEdge);
+          }, HOME_DOCK_MS);
+        }
+      };
+
       homeStage.addEventListener('pointerdown', (event) => {
         if (gesture) return;
         if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -862,7 +1012,8 @@ export async function mount(root, ctx) {
         if (!cardEl || !homeStage.contains(cardEl)) return;
         const id = cardEl.dataset.homeCard;
         if (!HOME_DEFAULT_CARDS[id]) return;
-        const startRect = { ...homeDraft[id] };
+        const draft = homeDraft[id];
+        const startRect = { x: draft.x, y: draft.y, w: draft.w, h: draft.h };
         gesture = {
           id,
           cardEl,
@@ -871,8 +1022,13 @@ export async function mount(root, ctx) {
           startX: event.clientX,
           startY: event.clientY,
           startRect,
+          startDock: draft.dock || null,
+          dock: draft.dock || null,
+          waitEdge: null,
+          dockTimer: null,
           current: { ...startRect },
           invalid: false,
+          invalidLabel: null,
         };
         cardEl.classList.add(gesture.mode === 'resize' ? 'is-resizing' : 'is-dragging');
         try {
@@ -886,15 +1042,21 @@ export async function mount(root, ctx) {
         const scale = homeScale || 1;
         const dx = (event.clientX - gesture.startX) / scale;
         const dy = (event.clientY - gesture.startY) / scale;
+        const rawX = gesture.startRect.x + dx;
+        const rawY = gesture.startRect.y + dy;
         const result =
           gesture.mode === 'resize'
             ? snappedResize(gesture.id, gesture.startRect, gesture.startRect.w + dx, gesture.startRect.h + dy)
-            : snappedMove(gesture.id, gesture.startRect, gesture.startRect.x + dx, gesture.startRect.y + dy);
+            : snappedMove(gesture.id, gesture.startRect, rawX, rawY);
         gesture.current = result.rect;
-        gesture.invalid = overlapsOtherCard(gesture.id, result.rect);
+        const conflict = overlappingCardName(gesture.id, result.rect);
+        const selfHidden = homeDraft[gesture.id] && homeDraft[gesture.id].visible === false;
+        gesture.invalid = !selfHidden && Boolean(conflict);
+        gesture.invalidLabel = conflict;
         setCardRect(gesture.cardEl, result.rect);
         gesture.cardEl.classList.toggle('is-invalid', gesture.invalid);
         drawGuides(result.xGuide, result.yGuide);
+        if (gesture.mode === 'move') scheduleDock(gesture, dockEdgeFor(result.rect, rawX, rawY));
         updateHomeStageSize();
         event.preventDefault();
       });
@@ -903,15 +1065,20 @@ export async function mount(root, ctx) {
         if (!gesture || (event && event.pointerId !== gesture.pointerId)) return;
         const active = gesture;
         gesture = null;
+        if (active.dockTimer) {
+          clearTimeout(active.dockTimer);
+          active.dockTimer = null;
+        }
         try {
           if (active.cardEl.hasPointerCapture(active.pointerId)) active.cardEl.releasePointerCapture(active.pointerId);
         } catch {}
-        active.cardEl.classList.remove('is-dragging', 'is-resizing', 'is-invalid');
+        active.cardEl.classList.remove('is-dragging', 'is-resizing', 'is-invalid', 'is-dock-waiting');
         clearGuides();
         if (active.invalid) {
           setCardRect(active.cardEl, active.startRect);
+          setCardDockDom(active.cardEl, active.id, homeDraft[active.id].dock || null);
           updateHomeStageSize();
-          toast('卡片不能重叠，已恢复原位置', 'error');
+          toast(`卡片不能与「${active.invalidLabel || '其他卡片'}」重叠，已恢复原位置`, 'error');
           return;
         }
         const moved =
@@ -919,11 +1086,25 @@ export async function mount(root, ctx) {
           active.current.y !== active.startRect.y ||
           active.current.w !== active.startRect.w ||
           active.current.h !== active.startRect.h;
-        if (!moved) {
+        const dockChanged = active.mode === 'move' && (active.dock || null) !== (active.startDock || null);
+        if (!moved && !dockChanged) {
           setCardRect(active.cardEl, active.startRect);
+          setCardDockDom(active.cardEl, active.id, homeDraft[active.id].dock || null);
           return;
         }
-        homeDraft[active.id] = active.current;
+        const next = { ...homeDraft[active.id], ...active.current };
+        next.dock =
+          active.mode === 'resize'
+            ? active.startDock === 'right'
+              ? null
+              : active.startDock || null
+            : active.dock || null;
+        if (next.dock === 'left') next.x = 0;
+        else if (next.dock === 'right') next.x = Math.max(0, HOME_REF_WIDTH - next.w);
+        else if (next.dock === 'top') next.y = 0;
+        homeDraft[active.id] = next;
+        setCardRect(active.cardEl, next);
+        setCardDockDom(active.cardEl, active.id, next.dock);
         homeDirty = true;
         syncHomeStatus();
       };
@@ -963,6 +1144,32 @@ export async function mount(root, ctx) {
       });
       homeResizeObserver.observe(homeViewport);
     }
+
+    root.querySelectorAll('[data-home-visible]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (gesture) return;
+        const id = button.dataset.homeVisible;
+        const card = homeDraft[id];
+        if (!card) return;
+        const el = homeStage ? homeStage.querySelector(`.ld-home-card[data-home-card="${id}"]`) : null;
+        if (card.visible !== false) {
+          card.visible = false;
+          if (el) setCardDockDom(el, id, card.dock || null);
+          homeDirty = true;
+        } else {
+          const conflict = overlappingCardName(id, card);
+          if (conflict) {
+            toast(`「${HOME_CARD_LABELS[id] || id}」与「${conflict}」重叠，请先移开卡片再显示`, 'error');
+            return;
+          }
+          card.visible = true;
+          if (el) setCardDockDom(el, id, card.dock || null);
+          homeDirty = true;
+        }
+        syncHomeVisibilityButtons();
+        syncHomeStatus();
+      });
+    });
 
     root.querySelector('[data-home-reset]')?.addEventListener('click', () => {
       if (gesture) return;

@@ -420,11 +420,17 @@ public final class LauncherDomainPlugin implements SkinPlugin {
     private static final double HOME_REF_WIDTH = 1164d;
 
     private static Map<String, Object> homeCard(double x, double w, int y, int h) {
+        return homeCard(x, w, y, h, true, null);
+    }
+
+    private static Map<String, Object> homeCard(double x, double w, int y, int h, boolean visible, String dock) {
         Map<String, Object> card = new LinkedHashMap<>();
         card.put("x", round4(x));
         card.put("w", round4(w));
         card.put("y", y);
         card.put("h", h);
+        card.put("visible", visible);
+        if (dock != null && !dock.isEmpty()) card.put("dock", dock);
         return card;
     }
 
@@ -488,11 +494,19 @@ public final class LauncherDomainPlugin implements SkinPlugin {
             Map<String, Object> fallback = (Map<String, Object>) defaults.get(id);
             double x, w;
             int y, h;
+            boolean visible = !item.containsKey("visible") || Authz.bool(item.get("visible"));
+            String dock = "";
             if (freeform) {
                 x = numDouble(item.get("x"), numDouble(fallback.get("x"), 0));
                 w = numDouble(item.get("w"), numDouble(fallback.get("w"), 0.2));
                 y = (int) Math.round(numDouble(item.get("y"), numDouble(fallback.get("y"), 0)));
                 h = (int) Math.round(numDouble(item.get("h"), numDouble(fallback.get("h"), 160)));
+                if (item.get("dock") != null) {
+                    dock = String.valueOf(item.get("dock")).trim().toLowerCase();
+                    if (!dock.isEmpty() && !"left".equals(dock) && !"right".equals(dock) && !"top".equals(dock)) {
+                        throw Web.badRequest("卡片固定边缘不合法：" + id);
+                    }
+                }
                 if (x < -0.0001 || x > 1.0001) throw Web.badRequest("卡片超出画布：" + id);
                 if (w < 0.1 || w > 1.0001) throw Web.badRequest("卡片宽度不合法：" + id);
                 if (x + w > 1.0005) throw Web.badRequest("卡片超出画布：" + id);
@@ -503,6 +517,9 @@ public final class LauncherDomainPlugin implements SkinPlugin {
                 if (x + w > 1) x = Math.max(0, 1 - w);
                 y = Math.max(0, Math.min(5000, y));
                 h = Math.max(100, Math.min(2000, h));
+                if ("left".equals(dock)) x = 0;
+                else if ("right".equals(dock)) x = Math.max(0, 1 - w);
+                else if ("top".equals(dock)) y = 0;
             } else if (item.containsKey("col") && item.containsKey("width") && item.containsKey("row") && item.containsKey("height")) {
                 // 兼容旧版 12 列网格配置，读取时换算成参考画布中的自由坐标。
                 long colsRaw = longValue(root.get("columns"));
@@ -529,14 +546,16 @@ public final class LauncherDomainPlugin implements SkinPlugin {
                 y = (int) Math.round(numDouble(fallback.get("y"), 0));
                 h = (int) Math.round(numDouble(fallback.get("h"), 160));
             }
-            cards.put(id, homeCard(x, w, y, h));
+            cards.put(id, homeCard(x, w, y, h, visible, dock));
         }
         for (int i = 0; i < HOME_CARD_IDS.size(); i++) {
             Map<String, Object> a = (Map<String, Object>) cards.get(HOME_CARD_IDS.get(i));
+            if (!Authz.bool(a.get("visible"))) continue;
             double ax = numDouble(a.get("x"), 0) * HOME_REF_WIDTH, aw = numDouble(a.get("w"), 0) * HOME_REF_WIDTH;
             int ay = (int) longValue(a.get("y")), ah = (int) longValue(a.get("h"));
             for (int j = i + 1; j < HOME_CARD_IDS.size(); j++) {
                 Map<String, Object> b = (Map<String, Object>) cards.get(HOME_CARD_IDS.get(j));
+                if (!Authz.bool(b.get("visible"))) continue;
                 double bx = numDouble(b.get("x"), 0) * HOME_REF_WIDTH, bw = numDouble(b.get("w"), 0) * HOME_REF_WIDTH;
                 int by = (int) longValue(b.get("y")), bh = (int) longValue(b.get("h"));
                 boolean overlapX = ax < bx + bw - 0.5 && bx < ax + aw - 0.5;
