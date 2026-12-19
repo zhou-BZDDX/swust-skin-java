@@ -127,6 +127,15 @@ const STYLE = `
 .ld-hp-news-item:nth-child(4) .ld-hp-news-thumb { background:linear-gradient(135deg,#2e668a,#54a6d8); }
 .ld-hp-news-title { font-size:10px; line-height:1.35; color:#dce8fb; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .ld-hp-news-meta { margin-top:2px; font-size:8.5px; color:#7d91b0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ld-hp-activity-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); gap:8px; min-height:0; align-content:start; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; pointer-events:auto; }
+.ld-home-card-body .ld-hp-activity-list { pointer-events:auto; }
+.ld-hp-activity-item { display:flex; flex-direction:column; gap:4px; padding:8px 9px; border-radius:10px; background:rgba(130,165,230,.06); border:1px solid rgba(130,165,230,.09); min-width:0; }
+.ld-hp-activity-top { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.ld-hp-activity-title { font-size:10.5px; font-weight:600; color:#e8f0fd; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ld-hp-activity-badge { flex:none; padding:1px 6px; border-radius:999px; font-size:8px; border:1px solid rgba(70,220,150,.2); background:rgba(70,220,150,.14); color:#5be3a5; }
+.ld-hp-activity-badge.joined { border-color:rgba(90,150,255,.22); background:rgba(90,150,255,.16); color:#9bc4ff; }
+.ld-hp-activity-meta { font-size:8.8px; color:#8498b7; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ld-hp-activity-summary { font-size:9.5px; line-height:1.45; color:#b8c7df; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 @media (max-width:700px){ .ld-hero{padding:20px; align-items:flex-start; flex-direction:column;} .ld-hero h1{font-size:24px;} }
 </style>`;
 
@@ -139,6 +148,7 @@ const HOME_CARDS = [
   ['pinned', '固定实例'],
   ['news', 'Minecraft 新闻'],
   ['recent', '最近游玩'],
+  ['activity', '社团活动'],
 ];
 
 const HOME_REF_WIDTH = 1164;
@@ -159,6 +169,7 @@ const HOME_DEFAULT_CARDS = {
   pinned: { x: 0, y: 560, w: 279, h: 208 },
   news: { x: 295, y: 560, w: 869, h: 208 },
   recent: { x: 0, y: 784, w: 1164, h: 152 },
+  activity: { x: 0, y: 952, w: 1164, h: 208 },
 };
 
 const homeHasNumber = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
@@ -312,6 +323,21 @@ function homePreviewBody(id, domain, escapeHtml) {
         <div class="ld-hp-news-item"><span class="ld-hp-news-thumb"></span><div class="ld-hp-grow"><div class="ld-hp-news-title">社区投票开启：下个版本的主题生物群系</div><div class="ld-hp-news-meta">Minecraft.net · 昨天</div></div></div>
         <div class="ld-hp-news-item"><span class="ld-hp-news-thumb"></span><div class="ld-hp-grow"><div class="ld-hp-news-title">开发者日志：性能优化与渲染管线改进</div><div class="ld-hp-news-meta">Minecraft.net · 2 天前</div></div></div>
         <div class="ld-hp-news-item"><span class="ld-hp-news-thumb"></span><div class="ld-hp-grow"><div class="ld-hp-news-title">本月社区活动与建筑大赛获奖作品</div><div class="ld-hp-news-meta">Minecraft.net · 4 天前</div></div></div>
+      </div>`;
+  }
+  if (id === 'activity') {
+    return `
+      <div class="ld-hp-activity-list">
+        <div class="ld-hp-activity-item">
+          <div class="ld-hp-activity-top"><span class="ld-hp-activity-title">周末建筑工坊：古镇街区搭建</span><span class="ld-hp-activity-badge">开放报名</span></div>
+          <div class="ld-hp-activity-meta">12月20日 19:00 · 学苑广场 · 12 人报名</div>
+          <div class="ld-hp-activity-summary">一起搭建冬季古镇街区，优秀作品将展示在服务器主城。</div>
+        </div>
+        <div class="ld-hp-activity-item">
+          <div class="ld-hp-activity-top"><span class="ld-hp-activity-title">冬季生存挑战赛</span><span class="ld-hp-activity-badge joined">已报名</span></div>
+          <div class="ld-hp-activity-meta">12月27日 14:00 · 长期生存服 · 28 人报名</div>
+          <div class="ld-hp-activity-summary">限时生存挑战，完成指定目标即可获得活动纪念奖励。</div>
+        </div>
       </div>`;
   }
   return `

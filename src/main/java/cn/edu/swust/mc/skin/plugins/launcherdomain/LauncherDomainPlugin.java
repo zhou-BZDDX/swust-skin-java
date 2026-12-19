@@ -68,7 +68,7 @@ public final class LauncherDomainPlugin implements SkinPlugin {
     private static final Set<String> POLICIES = Set.of("required", "optional");
     private static final Set<Integer> MIN_JAVA_VALUES = Set.of(0, 8, 11, 16, 17, 21, 25, 26);
     private static final ConcurrentHashMap<String, Object> BLOB_LOCKS = new ConcurrentHashMap<>();
-    private static final List<String> HOME_CARD_IDS = List.of("launch", "servers", "calendar", "announce", "clock", "pinned", "news", "recent");
+    private static final List<String> HOME_CARD_IDS = List.of("launch", "servers", "calendar", "announce", "clock", "pinned", "news", "recent", "activity");
     private static final String EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(8))
@@ -466,6 +466,7 @@ public final class LauncherDomainPlugin implements SkinPlugin {
         cards.put("pinned", homeCard(0.0, 0.2397, 560, 208));
         cards.put("news", homeCard(0.2534, 0.7466, 560, 208));
         cards.put("recent", homeCard(0.0, 1.0, 784, 152));
+        cards.put("activity", homeCard(0.0, 1.0, 952, 208));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("version", 2);
         out.put("referenceWidth", 1164);
@@ -545,6 +546,21 @@ public final class LauncherDomainPlugin implements SkinPlugin {
                 w = numDouble(fallback.get("w"), 0.2);
                 y = (int) Math.round(numDouble(fallback.get("y"), 0));
                 h = (int) Math.round(numDouble(fallback.get("h"), 160));
+            }
+            // 旧布局还没有活动卡片时，默认排在现有内容下方，避免与新卡片产生重叠或留出大段空白。
+            if ("activity".equals(id) && !source.containsKey(id) && !cards.isEmpty()) {
+                int maxBottom = 0;
+                for (Object value : cards.values()) {
+                    Map<?, ?> existing = (Map<?, ?>) value;
+                    int bottom = (int) longValue(existing.get("y")) + (int) longValue(existing.get("h"));
+                    if (bottom > maxBottom) maxBottom = bottom;
+                }
+                x = 0;
+                w = 1;
+                y = Math.min(5000, maxBottom + 16);
+                h = 208;
+                visible = true;
+                dock = "";
             }
             cards.put(id, homeCard(x, w, y, h, visible, dock));
         }
