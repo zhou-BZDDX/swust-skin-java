@@ -150,7 +150,7 @@ sudo systemctl restart swust-skin
   - **皮肤站接入（梦璃插件）**：`mengli.bind`（皮肤站账号绑定），QQ 用户通过梦璃完成皮肤站账号绑定时触发。
   - **MC 服务器实时播报（minecraft-server 插件）**：`minecraft.server.online`、`minecraft.server.offline`、`minecraft.player.join`、`minecraft.player.leave`，根据 MC 服务器心跳上报实时播报服务器上线 / 离线与玩家进入 / 离开。
   - **MC 新闻推送（mc-news 插件）**：`mc-news.published`，轮询发现并自动推送新文章时触发（首次建立基线或仅爬取不推送时不触发）。
-  - **问题反馈（feedback 插件）**可继续通过 `PluginContext.registerNotificationEvent` / `emitNotification` 注册和触发自身事件。
+  - **问题反馈（feedback 插件）**：`feedback.created`（新反馈提交）、`feedback.assignee.added`（新增处理人）、`feedback.assignee.removed`（移除处理人）、`feedback.concluded`（状态变更为已解决或不予处理）。
 - **通知记录**：只展示平台对外发送邮件的记录，包括注册 / 找回密码 / 修改密码 / 更换邮箱验证码邮件、插件通过 `ctx.sendMail` 发送的邮件与通知管理测试邮件；记录类型、邮件主题（`mail.verify.register`、`mail.verify.reset`、`mail.verify.change_password`、`mail.verify.change_email`、`mail.test`、`mail.send`）、发送说明、收件人（脱敏）、发送结果、耗时与错误信息，不记录验证码明文。支持按仅失败与关键词筛选、分页查看详情和清空记录，最多保留最近 1000 条平台外发邮件记录。管理员订阅事件的历史投递与机器人发送记录不再显示在该页。
 - **权限**：`system:notification:view`、`system:notification:edit`、`system:notification:test`。升级后自动授予内置管理员角色并添加「系统 → 通知管理」菜单；可在角色管理中按需分配给其他角色。测试发送权限与编辑权限独立，可只授予值班管理员测试权限。
 
@@ -412,15 +412,15 @@ plugin-src/activity/build.sh      # Windows: plugin-src\activity\build.bat
 - 社员提交缺陷反馈 / 功能建议 / 使用咨询，可附最多 6 张截图，并可选择一个由管理员维护的自定义分类，在「我的反馈」中跟进进度、追加说明、修改未完结的内容或撤回。
 - 管理员在「反馈管理」中跨用户检索与筛选反馈，回复用户、填写仅管理员可见的内部备注、指派处理人（支持多人协作）、修正严重程度，并流转「待处理 / 处理中 / 已解决 / 不予处理 / 已归档」状态。
 - 「分类管理」页支持新增、编辑（重命名、设置默认处理人，默认处理人可多选）、启用/停用与删除分类；用户提交该分类的反馈时会自动指派给这些默认处理人。停用或删除后不再出现在提交表单中，历史反馈仍保留原分类名称。
-- 「通知管理」页可启用邮件提醒、编辑邮件主题与正文模板，并设置一组独立于分类的默认处理人（可多选）、按收件邮箱统计的单日接收上限和按确认发送用户统计的单日发送上限。该页签继续保留并作为反馈通知的详细配置入口。插件在清单中声明了通知能力，可在主站「系统 → 通知管理 → 业务通知」统一启用或停用；停用后自动邮件提醒、操作前的通知询问与测试发送都会停用。反馈插件通过宿主共享邮件服务发信，主站「邮件通知」中保存的 SMTP 配置对其同步生效。
-- 邮件提醒覆盖：新反馈（分类有默认处理人时通知处理人，否则通知通知管理里的默认处理人；都未配置时兜底通知管理员邮箱）、处理人新增与移除、状态变更为「已解决」或「不予处理」时通知提交人。操作前会先询问操作人是否发送邮件通知；同一邮箱每天接收的通知数受单日接收上限控制，同一用户每天确认发送通知的次数受单日发送上限控制。邮件由宿主 SMTP 配置（`.env` 的 `MAIL_*` 或后台「通知管理」中保存的配置）发送。
+- 「通知管理」页可启用/停用反馈通知并查看已注册的通知事件，同时提供「前往平台机器人通知」入口。机器人渠道（梦璃 QQ 机器人）、事件订阅与消息模板统一在平台「系统 → 通知管理 → 机器人通知」中维护，插件在清单中声明通知能力后可在「业务通知」统一启停；平台停用通知能力后，插件自动通知、操作前询问与测试发送都会停用。
+- 反馈通知事件：`feedback.created`（新反馈提交）、`feedback.assignee.added`（新增处理人）、`feedback.assignee.removed`（移除处理人）、`feedback.concluded`（状态变更为「已解决」或「不予处理」）。在平台通知管理中为机器人渠道订阅对应事件即可接收；提交反馈、修改分类、调整处理人与变更结论前会先询问操作人是否发送通知。
 - 管理员给出结论（已解决 / 不予处理）后，提交人可归档；结论超过 7 天仍未归档的，在下次读取反馈时由插件自动归档。
 - 全部处理过程留痕，用户端不会看到内部备注。
 
 数据位置：
 
 ```text
-data/plugin-data/feedback/     feedbacks.json、categories.json、notifications.json、notification-counts.json、attachments/*（附件文件缓存）
+data/plugin-data/feedback/     feedbacks.json、categories.json、notifications.json、attachments/*（附件文件缓存）
 ```
 
 附件本体写入宿主插件数据库（`plugin_data`），文件目录仅作读取缓存；因此部署目录不可写或容器重建后，已上传图片仍可读取。提交反馈时还会随记录保存一张缩略图，即使附件接口暂时不可用，详情页与编辑页也能正常显示预览。

@@ -215,6 +215,13 @@ const STYLE = `
 .fb-check-row { display: inline-flex; align-items: center; justify-content: flex-start; gap: 8px; width: fit-content; max-width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--navy); }
 .fb-field .fb-check-row input[type="checkbox"] { width: 16px; height: 16px; min-width: 0; flex: none; margin: 0; padding: 0; accent-color: var(--navy); }
 .fb-notice { padding: 10px 12px; border-radius: 9px; border: 1px solid rgba(207,170,85,.5); background: rgba(232,201,122,.14); color: #a1752c; font-size: 11.5px; line-height: 1.7; margin-bottom: 12px; }
+.fb-event-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fb-event-item { display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.fb-event-item > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fb-event-item strong { font-size: 12px; color: var(--navy); }
+.fb-event-item code { font-family: var(--font-mono); font-size: 10px; color: var(--muted); background: var(--paper); border-radius: 5px; padding: 1px 5px; }
+.fb-event-item small { font-size: 10.5px; color: var(--muted); line-height: 1.6; }
+@media (max-width: 720px) { .fb-event-list { grid-template-columns: 1fr; } }
 .fb-edit-assignee > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .fb-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
@@ -1215,20 +1222,15 @@ export async function mount(root, ctx) {
         } catch (error) {
           preview = null;
         }
-        if (preview?.available && preview.recipients > 0) {
-          if (preview.sendAllowed === false) {
-            toast('今日发送通知次数已达上限，本次将不发送邮件通知', 'info');
-            notify = false;
-          } else {
-            const choice = await askNotify(
-              mode === 'edit' ? '发送分类变更通知' : '发送邮件通知',
-              mode === 'edit'
-                ? `修改分类后可能向新增的默认处理人发送邮件通知（最多 ${preview.recipients} 人），是否发送？`
-                : `提交后将向 ${preview.recipients} 位处理人发送邮件通知，是否发送？`,
-            );
-            if (choice === 'cancel') return;
-            notify = choice === 'send';
-          }
+        if (preview?.available) {
+          const choice = await askNotify(
+            mode === 'edit' ? '发送分类变更通知' : '发送反馈通知',
+            mode === 'edit'
+              ? '修改分类后可能会通知新增的默认处理人，是否发送机器人通知？'
+              : '提交后将向已订阅反馈通知的机器人渠道发送通知，是否发送？',
+          );
+          if (choice === 'cancel') return;
+          notify = choice === 'send';
         }
       }
       const payload = {
@@ -1872,13 +1874,13 @@ export async function mount(root, ctx) {
         return;
       }
       let notify = false;
-      if ((status === 'resolved' || status === 'rejected') && item.authorNotify) {
+      if (status === 'resolved' || status === 'rejected') {
         const quota = await api.get(`${BASE}/notify-send-quota`).catch(() => null);
         if (quota && quota.allowed === false) {
-          toast('今日发送通知次数已达上限，本次将不发送邮件通知', 'info');
+          toast('反馈通知当前未启用，本次将不发送通知', 'info');
         } else {
           const label = STATUS_LABELS[status] || status;
-          const choice = await askNotify('发送结论通知', `状态将变更为「${label}」，是否向提交人发送邮件通知？`);
+          const choice = await askNotify('发送结论通知', `状态将变更为「${label}」，是否发送反馈结论通知？`);
           if (choice === 'cancel') return;
           notify = choice === 'send';
         }
@@ -1918,12 +1920,12 @@ export async function mount(root, ctx) {
           if (added.length || removed.length) {
             const quota = await api.get(`${BASE}/notify-send-quota`).catch(() => null);
             if (quota && quota.allowed === false) {
-              toast('今日发送通知次数已达上限，本次将不发送邮件通知', 'info');
+              toast('反馈通知当前未启用，本次将不发送通知', 'info');
             } else {
               const parts = [];
               if (added.length) parts.push(`新增 ${added.length} 人`);
               if (removed.length) parts.push(`移除 ${removed.length} 人`);
-              const choice = await askNotify('处理人变动通知', `处理人将发生变动（${parts.join('、')}），是否发送邮件通知相关成员？`);
+              const choice = await askNotify('处理人变动通知', `处理人将发生变动（${parts.join('、')}），是否发送反馈通知？`);
               if (choice === 'cancel') return;
               notify = choice === 'send';
             }
@@ -2220,81 +2222,45 @@ export async function mount(root, ctx) {
 
   function paintNotificationAdmin() {
     const data = notificationData || {};
-    const initialAssignees = Array.isArray(data.defaultAssignees) ? data.defaultAssignees : [];
+    const events = Array.isArray(data.events) ? data.events : [];
     view.innerHTML = `
       <div class="fb-panel">
         <div class="fb-panel-head">
           <div>
-            <h2>邮件通知</h2>
-            <p>新反馈、处理人变动以及给出结论时会发送邮件提醒。发送前会先询问操作人是否发送；正文为纯文本模板，换行会保留。</p>
+            <h2>反馈通知</h2>
+            <p>反馈通知通过平台「通知管理 → 机器人通知」统一发送。启用后，在平台通知管理中为机器人渠道订阅下面的反馈事件即可收到消息，消息模板也在平台通知管理中维护。</p>
           </div>
+          <a class="btn btn-ghost btn-sm" href="${esc(data.platformPath || '#/admin/notifications?tab=bots')}">前往平台机器人通知</a>
         </div>
-        ${data.capabilityEnabled === false ? '<div class="fb-notice">平台已在「系统 → 通知管理 → 业务通知」中停用问题反馈插件的通知能力；启用后邮件提醒与测试发送才会生效。</div>' : ''}
-        ${data.mailEnabled ? '' : '<div class="fb-notice">宿主邮件服务未启用或 SMTP 配置不完整，保存设置后也不会实际发信。</div>'}
+        ${data.capabilityEnabled === false ? '<div class="fb-notice">平台已在「系统 → 通知管理 → 业务通知」中停用问题反馈插件的通知能力；启用后反馈通知与测试发送才会生效。</div>' : ''}
         <div class="fb-form">
           <div class="fb-field is-wide">
-            <span>邮件提醒</span>
-            <label class="fb-check-row"><input type="checkbox" data-notify-enabled ${data.enabled ? 'checked' : ''}><strong>启用邮件提醒</strong></label>
-            <small>关闭后所有事件都不再发送邮件。</small>
+            <span>通知开关</span>
+            <label class="fb-check-row"><input type="checkbox" data-notify-enabled ${data.enabled ? 'checked' : ''}><strong>启用反馈通知</strong></label>
+            <small>关闭后提交反馈、处理人变动与结论事件都不会发送机器人通知。</small>
           </div>
-          <label class="fb-field">
-            <span>单日接收上限（按收件邮箱）</span>
-            <input type="number" data-notify-receive-limit min="1" max="1000" value="${Number(data.receiveLimit) || 10}">
-            <small>同一邮箱每天最多收到的通知邮件数（1–1000）。</small>
-          </label>
-          <label class="fb-field">
-            <span>单日发送上限（按确认发送的用户）</span>
-            <input type="number" data-notify-send-limit min="1" max="1000" value="${Number(data.sendLimit) || 10}">
-            <small>同一用户每天最多确认发送通知的次数（1–1000）。</small>
-          </label>
-          <div class="fb-field is-wide"><span>默认处理人（可多选）</span>
-            <div class="fb-edit-assignee">
-              <span data-assignee-label></span>
-              <button type="button" class="btn btn-ghost btn-sm" data-assignee-pick>选择成员</button>
-              <button type="button" class="btn btn-ghost btn-sm" data-assignee-clear>清除</button>
+          <div class="fb-field is-wide"><span>已注册通知事件</span>
+            <div class="fb-event-list">
+              ${events.map((event) => `
+                <div class="fb-event-item">
+                  <div><strong>${esc(event.label)}</strong><code>${esc(event.key)}</code></div>
+                  <small>${esc(event.description)}</small>
+                </div>`).join('') || '<small>暂无已注册事件</small>'}
             </div>
-            <small>分类未配置默认处理人时通知这些成员来指派；都未设置时兜底发到管理员邮箱${data.adminEmail ? ` ${esc(data.adminEmail)}` : ''}。</small>
-          </div>
-          <label class="fb-field is-wide"><span>邮件主题模板</span>
-            <input data-notify-subject maxlength="240" value="${esc(data.subjectTemplate || '')}">
-          </label>
-          <div class="fb-field is-wide"><span>邮件正文模板</span>
-            <textarea data-notify-body maxlength="20000" style="min-height:220px">${esc(data.bodyTemplate || '')}</textarea>
-            <small>可用变量：{title} {id} {author} {category} {type} {severity} {status} {assignees} {url} {recipient} {message} {siteName}</small>
+            <small>在平台「通知管理 → 机器人通知」新建或编辑渠道时，在订阅事件中勾选对应事件；选择「全部事件」会自动接收后续新增事件。</small>
           </div>
         </div>
         <div class="fb-form-actions">
-          <button class="btn btn-ghost" data-notify-test>发送测试邮件</button>
+          <button class="btn btn-ghost" data-notify-test>发送测试通知</button>
           <button class="btn btn-primary" data-notify-save>保存设置</button>
         </div>
       </div>
     `;
-    const picker = bindAssigneePicker(view, initialAssignees);
     view.querySelector('[data-notify-save]')?.addEventListener('click', async () => {
-      const receiveInput = view.querySelector('[data-notify-receive-limit]');
-      const sendInput = view.querySelector('[data-notify-send-limit]');
-      const receiveLimit = Number(receiveInput?.value);
-      const sendLimit = Number(sendInput?.value);
-      if (!Number.isInteger(receiveLimit) || receiveLimit < 1 || receiveLimit > 1000) {
-        toast('单日接收上限需为 1–1000 的整数', 'error');
-        receiveInput?.focus();
-        return;
-      }
-      if (!Number.isInteger(sendLimit) || sendLimit < 1 || sendLimit > 1000) {
-        toast('单日发送上限需为 1–1000 的整数', 'error');
-        sendInput?.focus();
-        return;
-      }
-      const payload = {
-        enabled: Boolean(view.querySelector('[data-notify-enabled]')?.checked),
-        receiveLimit,
-        sendLimit,
-        defaultAssignees: picker.get(),
-        subjectTemplate: view.querySelector('[data-notify-subject]')?.value || '',
-        bodyTemplate: view.querySelector('[data-notify-body]')?.value || '',
-      };
       try {
-        const saved = await api.post(`${BASE}/admin/notifications`, payload);
+        const saved = await api.post(`${BASE}/admin/notifications`, {
+          enabled: Boolean(view.querySelector('[data-notify-enabled]')?.checked),
+        });
         notificationData = saved;
         toast('通知设置已保存', 'success');
         paintNotificationAdmin();
@@ -2305,9 +2271,9 @@ export async function mount(root, ctx) {
     view.querySelector('[data-notify-test]')?.addEventListener('click', async () => {
       try {
         await api.post(`${BASE}/admin/notifications/test`, {});
-        toast('测试邮件已发送，请检查管理员邮箱', 'success');
+        toast('测试通知已发送，请在平台通知管理中查看机器人渠道记录', 'success');
       } catch (error) {
-        toast(error.message || '测试邮件发送失败', 'error');
+        toast(error.message || '测试通知发送失败', 'error');
       }
     });
   }

@@ -1,8 +1,6 @@
 package cn.edu.swust.mc.skin.plugins.feedback;
 
 import cn.edu.swust.mc.skin.AuthUser;
-import cn.edu.swust.mc.skin.Config;
-import cn.edu.swust.mc.skin.MailService;
 import cn.edu.swust.mc.skin.Web;
 import cn.edu.swust.mc.skin.plugin.PluginContext;
 import cn.edu.swust.mc.skin.plugin.PluginRequest;
@@ -28,17 +26,8 @@ public final class FeedbackPlugin implements SkinPlugin {
     @Override
     public void activate(PluginContext ctx) throws Exception {
         FeedbackStore store = new FeedbackStore(ctx);
-        Config config = null;
-        MailService mail = null;
-        try {
-            config = new Config();
-            // 使用宿主共享的邮件服务，以便沿用后台「通知管理」中保存的 SMTP 配置。
-            mail = ctx.mailService();
-            if (mail == null) mail = new MailService(config);
-        } catch (Throwable e) {
-            ctx.warn("邮件服务初始化失败，通知功能将不可用：" + e.getMessage());
-        }
-        notifier = new FeedbackNotifier(store, ctx, config, mail);
+        notifier = new FeedbackNotifier(store, ctx);
+        notifier.registerEvents();
         service = new FeedbackService(store, notifier);
         ctx.info("数据目录：" + ctx.dataDir());
 
@@ -141,11 +130,6 @@ public final class FeedbackPlugin implements SkinPlugin {
         });
 
         ctx.info("问题反馈插件已就绪");
-    }
-
-    @Override
-    public void deactivate() {
-        if (notifier != null) notifier.shutdown();
     }
 
     private static AuthUser requireUser(PluginRequest request) {
