@@ -41,6 +41,9 @@ const STYLE = `
 .ld-home-preview-grid { position:relative; height:420px; border-radius:10px; overflow:hidden; background:repeating-linear-gradient(to bottom, rgba(44,76,102,.07) 0 1px, transparent 1px 100%), repeating-linear-gradient(to right, rgba(44,76,102,.06) 0 1px, transparent 1px 100%); background-size:100% 32px, 8.3333% 100%; }
 .ld-home-preview-card { position:absolute; border-radius:8px; padding:5px 6px; font-size:10px; line-height:1.25; overflow:hidden; border:1px solid rgba(44,76,102,.22); background:rgba(255,255,255,.88); color:var(--navy); }
 .ld-home-preview-card.hidden { display:none; }
+.ld-home-preview-card[data-card="launch"] { background:linear-gradient(135deg, rgba(44,76,102,.16), rgba(255,255,255,.95)); }
+.ld-home-preview-card[data-card="news"] { background:linear-gradient(135deg, rgba(255,246,224,.95), rgba(255,255,255,.9)); }
+.ld-home-preview-card[data-card="recent"] { background:rgba(240,246,255,.92); }
 @media (max-width:900px){ .ld-home-layout { grid-template-columns:1fr; } }
 @media (max-width:700px){ .ld-hero{padding:20px; align-items:flex-start; flex-direction:column;} .ld-hero h1{font-size:24px;} }
 </style>`;
@@ -51,6 +54,8 @@ const HOME_CARDS = [
   ['calendar', '日历'],
   ['announce', '公告'],
   ['clock', '时钟'],
+  ['pinned', '固定实例'],
+  ['news', 'Minecraft 新闻'],
   ['recent', '最近游玩'],
 ];
 
