@@ -23,6 +23,8 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -40,6 +42,8 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
     private static final String CHANNEL_STABLE = "stable";
     private static final String CHANNEL_BETA = "beta";
     private static final Set<String> CHANNELS = Set.of(CHANNEL_STABLE, CHANNEL_BETA);
+    private static final int RETAIN_STABLE = 2;
+    private static final int RETAIN_BETA = 5;
     private static final Set<String> KINDS = Set.of("app", "setup", "portable");
     private static final Pattern VERSION = Pattern.compile("^\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?$");
     private static final Pattern FILE_NAME = Pattern.compile("^[0-9A-Za-z._-]{1,160}\\.(?:zip|exe)$", Pattern.CASE_INSENSITIVE);
@@ -65,8 +69,11 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         context.registerAdminRoute("POST", "/admin/publish", this::publish);
         context.registerAdminRoute("POST", "/admin/rollback", this::rollback);
         context.registerAdminRoute("POST", "/admin/delete", this::delete);
+        pruneReleasesSafe();
         context.info("启动器更新插件已就绪");
     }
+
+    private record ReleaseEntry(Path dir, String version, String channel, String publishedAt) {}
 
     private Object manifest(PluginRequest request) throws Exception {
         String channel = channel(request.query("channel"));
@@ -86,6 +93,10 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         String publicKey = publicKeyPem();
         out.put("keyFingerprint", publicKey.isEmpty() ? "" : fingerprint(publicKey.getBytes(StandardCharsets.UTF_8)));
         out.put("channels", channels());
+        Map<String, Object> retention = new LinkedHashMap<>();
+        retention.put(CHANNEL_STABLE, RETAIN_STABLE);
+        retention.put(CHANNEL_BETA, RETAIN_BETA);
+        out.put("retention", retention);
         out.put("releases", releases());
         Map<String, Object> current = new LinkedHashMap<>();
         for (String channel : CHANNELS) {
@@ -205,6 +216,7 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         versionInfo.put("assets", assets);
         writeJson(releaseDir.resolve("release.json"), versionInfo);
         publishManifest(channel, versionInfo);
+        pruneReleasesSafe();
         context.info("已发布启动器版本 " + version + "（" + channel + "）");
         return versionInfo;
     }
@@ -218,7 +230,9 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         if (!Files.isRegularFile(release)) throw Web.notFound("版本不存在");
         Map<String, Object> info = Json.object(Files.readAllBytes(release));
         info.put("channel", channel);
+        writeJson(release, info);
         publishManifest(channel, info);
+        pruneReleasesSafe();
         context.info("已回滚启动器 " + channel + " 到 " + version);
         return info;
     }
@@ -237,6 +251,84 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         if (!Files.isDirectory(dir)) throw Web.notFound("版本不存在");
         deleteDirectory(dir);
         return Map.of("ok", true);
+    }
+
+    private void pruneReleasesSafe() {
+        try {
+            pruneReleases();
+        } catch (Exception e) {
+            if (context != null) context.warn("清理历史启动器版本失败：" + e.getMessage());
+        }
+    }
+
+    /** 稳定版保留最近 2 个，测试版保留最近 5 个；当前正在发布的版本始终保留。 */
+    private void pruneReleases() {
+        Path root = releasesDir();
+        if (!Files.isDirectory(root)) return;
+        Map<String, String> current = new HashMap<>();
+        for (String channel : CHANNELS) {
+            Map<String, Object> manifest = readManifest(channel);
+            if (manifest == null) continue;
+            String version = text(manifest.get("version"));
+            if (!version.isEmpty()) current.put(channel, version);
+        }
+        List<ReleaseEntry> entries = new ArrayList<>();
+        try (var dirs = Files.list(root)) {
+            for (Path dir : dirs.filter(Files::isDirectory).toList()) {
+                Path file = dir.resolve("release.json");
+                if (!Files.isRegularFile(file)) continue;
+                try {
+                    Map<String, Object> item = Json.object(Files.readAllBytes(file));
+                    String version = dir.getFileName().toString();
+                    String channel = text(item.get("channel")).toLowerCase(Locale.ROOT);
+                    if (!CHANNELS.contains(channel)) channel = version.contains("-") ? CHANNEL_BETA : CHANNEL_STABLE;
+                    entries.add(new ReleaseEntry(dir, version, channel, text(item.get("publishedAt"))));
+                } catch (Exception e) {
+                    context.warn("读取历史启动器版本失败：" + dir.getFileName() + "：" + e.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            context.warn("扫描历史启动器版本失败：" + e.getMessage());
+            return;
+        }
+        Set<Path> keep = new HashSet<>();
+        Set<String> currentVersions = new HashSet<>(current.values());
+        for (String channel : CHANNELS) {
+            List<ReleaseEntry> list = new ArrayList<>();
+            for (ReleaseEntry entry : entries) {
+                if (channel.equals(entry.channel())) list.add(entry);
+            }
+            list.sort((a, b) -> {
+                int cmp = b.publishedAt().compareTo(a.publishedAt());
+                return cmp != 0 ? cmp : b.version().compareTo(a.version());
+            });
+            int limit = CHANNEL_STABLE.equals(channel) ? RETAIN_STABLE : RETAIN_BETA;
+            int kept = 0;
+            String currentVersion = current.get(channel);
+            if (currentVersion != null) {
+                for (ReleaseEntry entry : list) {
+                    if (entry.version().equals(currentVersion) && keep.add(entry.dir())) kept++;
+                }
+            }
+            for (ReleaseEntry entry : list) {
+                if (kept >= limit) break;
+                if (keep.add(entry.dir())) kept++;
+            }
+        }
+        for (String version : currentVersions) {
+            for (ReleaseEntry entry : entries) {
+                if (entry.version().equals(version)) keep.add(entry.dir());
+            }
+        }
+        for (ReleaseEntry entry : entries) {
+            if (keep.contains(entry.dir())) continue;
+            try {
+                deleteDirectory(entry.dir());
+                context.info("已清理过期启动器版本 " + entry.version() + "（" + entry.channel() + "）");
+            } catch (Exception e) {
+                context.warn("清理启动器版本失败 " + entry.version() + "：" + e.getMessage());
+            }
+        }
     }
 
     private void publishManifest(String channel, Map<String, Object> info) throws Exception {
