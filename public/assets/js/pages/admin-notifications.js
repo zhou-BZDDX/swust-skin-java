@@ -885,15 +885,24 @@ export async function renderNotifications(main, ctx) {
                 </label>
                 <label class="field" data-manual-target>
                   <span>目标 OpenID <small class="notify-target-optional">手动填写</small></span>
-                  <input name="targetId" maxlength="200" value="${esc(
+                  <input name="targetId" maxlength="2000" value="${esc(
                     draft.targetId || ''
                   )}" placeholder="群聊或私聊目标的 OpenID" autocomplete="off" spellcheck="false" />
                 </label>
               </div>
-              <label class="field" data-target-picker="group">
-                <span>梦璃最近群聊会话（可选）</span>
-                <select name="mengliTarget"><option value="">正在读取梦璃最近群聊会话…</option></select>
-              </label>
+              <div class="field notify-group-field" data-target-picker="group">
+                <span>梦璃最近群聊会话 <small class="notify-target-optional">可多选，可选</small></span>
+                <div class="notify-bound-panel" data-group-panel>
+                  <div class="notify-bound-toolbar">
+                    <div class="notify-bound-actions">
+                      <button class="btn btn-ghost btn-sm" type="button" data-group-action="select-all">全选当前列表</button>
+                      <button class="btn btn-ghost btn-sm" type="button" data-group-action="clear">清空选择</button>
+                    </div>
+                    <span class="notify-bound-summary" data-group-summary></span>
+                  </div>
+                  <div class="notify-bound-list" data-group-list><div class="notify-bound-empty">正在读取梦璃最近群聊会话…</div></div>
+                </div>
+              </div>
               <div class="notify-bound-panel" data-target-picker="c2c">
                 <label class="notify-bound-all-row">
                   <input type="checkbox" name="boundAll" ${draft.targetAll ? 'checked' : ''} />
@@ -912,7 +921,7 @@ export async function renderNotifications(main, ctx) {
                 <div class="notify-bound-list" data-bound-list><div class="notify-bound-empty">正在读取已绑定用户…</div></div>
               </div>
             </div>
-            <small class="field-hint">私聊可从梦璃「绑定QQ」的已绑定用户列表多选或选择全部已绑定用户；仅建立私聊/好友关系的用户可接收主动私聊，按事件所需通知用户智能匹配；群聊通知若指定通知用户且该用户在当前群绑定了 QQ，会自动 @ 对应用户。当前统一使用 QQ 官方正式环境接口，沙箱环境已停用。</small>
+            <small class="field-hint">群聊可从最近群聊会话多选，也可在手动框填写多个群 OpenID（逗号、空格或换行分隔）；私聊可从梦璃「绑定QQ」的已绑定用户列表多选或选择全部已绑定用户，仅建立私聊/好友关系的用户可接收主动私聊并支持 <code>notifyUserIds</code> 智能匹配；群聊通知若指定通知用户且该用户在当前群绑定了 QQ，会自动 @ 对应用户。统一使用 QQ 官方正式环境接口，沙箱环境已停用。</small>
           </div>
         </div>
 
@@ -935,15 +944,21 @@ export async function renderNotifications(main, ctx) {
     bindEventPicker(picker);
     const targetTypeSelect = form.elements.targetType;
     const targetIdInput = form.elements.targetId;
-    const recentSelect = form.elements.mengliTarget;
     const boundAllInput = form.elements.boundAll;
-    const recentField = content.querySelector('[data-target-picker="group"]');
+    const groupField = content.querySelector('[data-target-picker="group"]');
     const boundField = content.querySelector('[data-target-picker="c2c"]');
-    const boundToolbar = content.querySelector('.notify-bound-toolbar');
+    const groupToolbar = content.querySelector('.notify-group-field .notify-bound-toolbar');
+    const groupList = content.querySelector('[data-group-list]');
+    const groupSummary = content.querySelector('[data-group-summary]');
+    const boundToolbar = content.querySelector('[data-target-picker="c2c"] .notify-bound-toolbar');
     const boundList = content.querySelector('[data-bound-list]');
     const boundSummary = content.querySelector('[data-bound-summary]');
+    let groupItemsData = [];
     let boundUsersData = [];
-    let autoFilledTarget = '';
+    const parseGroupIds = (raw) =>
+      [...new Set(String(raw || '').split(/[,，;；\s]+/).map((value) => value.trim()).filter(Boolean))];
+    const selectedGroupIds = () =>
+      groupList ? [...groupList.querySelectorAll('[data-group-target]:checked')].map((input) => input.value) : [];
     const selectedBoundIds = () =>
       boundList
         ? [...boundList.querySelectorAll('[data-bound-user]:checked:not(:disabled)')].map((input) => input.value)
@@ -954,14 +969,40 @@ export async function renderNotifications(main, ctx) {
       ).length;
     const syncTargetState = () => {
       const type = targetTypeSelect.value === 'c2c' ? 'c2c' : 'group';
-      if (recentField) recentField.hidden = type !== 'group';
+      if (groupField) groupField.hidden = type !== 'group';
       if (boundField) boundField.hidden = type !== 'c2c';
-      targetIdInput.placeholder = type === 'c2c' ? '私聊用户的 OpenID' : '群聊的 OpenID';
+      targetIdInput.placeholder =
+        type === 'c2c' ? '私聊用户的 OpenID' : '群聊 OpenID（多个可用逗号或换行分隔）';
       const boundBoxes = boundList ? [...boundList.querySelectorAll('[data-bound-user]')] : [];
       const allChecked = type === 'c2c' && Boolean(boundAllInput?.checked);
-      boundField?.classList.toggle('is-empty', boundUsersData.length === 0);
+      if (boundField) boundField.classList.toggle('is-empty', boundUsersData.length === 0);
       if (boundToolbar) boundToolbar.hidden = type === 'c2c' && boundUsersData.length === 0 && !allChecked;
-      if (type === 'c2c') {
+      if (type === 'group') {
+        if (boundAllInput) boundAllInput.checked = false;
+        boundBoxes.forEach((box) => {
+          box.disabled = false;
+          box.closest('.notify-bound-option')?.classList.remove('is-disabled');
+        });
+        targetIdInput.disabled = false;
+        const selected = selectedGroupIds();
+        const manual = parseGroupIds(targetIdInput.value);
+        targetIdInput.required = selected.length === 0 && manual.length === 0;
+        if (groupToolbar) groupToolbar.hidden = groupItemsData.length === 0;
+        if (groupSummary) {
+          if (!groupItemsData.length) {
+            groupSummary.textContent = '';
+          } else if (selected.length) {
+            groupSummary.textContent = `已选 ${selected.length} / ${groupItemsData.length} 个最近群${
+              manual.length ? `，另有 ${manual.length} 个手动 OpenID` : ''
+            }`;
+          } else {
+            groupSummary.textContent = manual.length
+              ? `已手动填写 ${manual.length} 个群 OpenID`
+              : '未选择最近群，可手动填写群 OpenID';
+          }
+        }
+        if (boundSummary) boundSummary.textContent = '';
+      } else {
         const privateCount = privateBoundCount();
         boundBoxes.forEach((box) => {
           const cantPrivate = box.dataset.canPrivate !== '1';
@@ -984,26 +1025,28 @@ export async function renderNotifications(main, ctx) {
             boundSummary.textContent = privateCount > 0 ? '未选择已绑定用户，可手动填写私聊 OpenID' : '';
           }
         }
-      } else {
-        if (boundAllInput) boundAllInput.checked = false;
-        boundBoxes.forEach((box) => {
-          box.disabled = false;
-          box.closest('.notify-bound-option')?.classList.remove('is-disabled');
-        });
-        targetIdInput.disabled = false;
-        targetIdInput.required = true;
-        if (boundSummary) boundSummary.textContent = '';
+        if (groupSummary) groupSummary.textContent = '';
       }
     };
-    targetTypeSelect.addEventListener('change', () => {
-      if (autoFilledTarget && targetIdInput.value.trim() === autoFilledTarget) {
-        targetIdInput.value = '';
-        autoFilledTarget = '';
-      }
-      syncTargetState();
-    });
+    targetTypeSelect.addEventListener('change', syncTargetState);
+    targetIdInput.addEventListener('input', syncTargetState);
     boundAllInput?.addEventListener('change', syncTargetState);
     boundList?.addEventListener('change', syncTargetState);
+    groupList?.addEventListener('change', syncTargetState);
+    content.querySelector('[data-group-action="select-all"]')?.addEventListener('click', () => {
+      if (!groupList) return;
+      groupList.querySelectorAll('[data-group-target]').forEach((box) => {
+        box.checked = true;
+      });
+      syncTargetState();
+    });
+    content.querySelector('[data-group-action="clear"]')?.addEventListener('click', () => {
+      groupList?.querySelectorAll('[data-group-target]').forEach((box) => {
+        box.checked = false;
+      });
+      targetIdInput.value = '';
+      syncTargetState();
+    });
     content.querySelector('[data-bound-action="select-all"]')?.addEventListener('click', () => {
       if (!boundList) return;
       if (boundAllInput) boundAllInput.checked = false;
@@ -1021,22 +1064,42 @@ export async function renderNotifications(main, ctx) {
     });
     syncTargetState();
     const loadMengliTargets = async () => {
-      if (!recentSelect || !boundList) return;
+      if (!groupList || !boundList) return;
       try {
         const data = await api.get('/admin/notifications/bots/mengli-targets');
-        const items = (Array.isArray(data.items) ? data.items : []).filter(
+        groupItemsData = (Array.isArray(data.items) ? data.items : []).filter(
           (item) => item && item.targetType !== 'c2c'
         );
-        recentSelect.dataset.targets = JSON.stringify(items);
-        recentSelect.innerHTML = items.length
-          ? `<option value="">手动填写 / 不选择</option>` +
-            items
-              .map(
-                (item, index) =>
-                  `<option value="${index}">${esc(item.label)} · ${Number(item.count) || 0} 条近期事件</option>`
-              )
+        const existingGroupIds =
+          draft.targetType === 'c2c'
+            ? []
+            : Array.isArray(draft.targetIds) && draft.targetIds.length
+              ? draft.targetIds.map(String)
+              : draft.targetId
+                ? [String(draft.targetId)]
+                : [];
+        const groupSelected = new Set(existingGroupIds);
+        groupList.innerHTML = groupItemsData.length
+          ? groupItemsData
+              .map((item) => {
+                const targetId = String(item.targetId || '').trim();
+                return `<label class="notify-bound-option">
+                  <input type="checkbox" data-group-target value="${esc(targetId)}" ${
+                    groupSelected.has(targetId) ? 'checked' : ''
+                  } />
+                  <span>
+                    <strong>${esc(item.label || targetId || '群聊会话')}</strong>
+                    <small>${Number(item.count) || 0} 条近期事件</small>
+                  </span>
+                </label>`;
+              })
               .join('')
-          : '<option value="">梦璃暂无最近群聊会话，请手动填写</option>';
+          : '<div class="notify-bound-empty">梦璃暂无最近群聊会话，可在上方手动填写群 OpenID（多个可用逗号或换行分隔）。</div>';
+        if (draft.targetType !== 'c2c') {
+          const known = new Set(groupItemsData.map((item) => String(item.targetId || '').trim()));
+          const unmatched = existingGroupIds.filter((id) => !known.has(id));
+          targetIdInput.value = unmatched.join(', ');
+        }
         boundUsersData = (Array.isArray(data.boundUsers) ? data.boundUsers : []).filter(
           (user) => user && String(user.siteUserId || '').trim()
         );
@@ -1065,15 +1128,11 @@ export async function renderNotifications(main, ctx) {
                 </label>`;
               })
               .join('')
-          : '<div class="notify-bound-empty">梦璃暂无已绑定用户，可在下方手动填写私聊目标 OpenID。</div>';
-        const currentTarget = targetIdInput.value.trim();
-        if (targetTypeSelect.value !== 'c2c' && currentTarget) {
-          const index = items.findIndex((item) => item.targetId === currentTarget);
-          if (index >= 0) recentSelect.value = String(index);
-        }
+          : '<div class="notify-bound-empty">梦璃暂无已绑定用户，可在上方手动填写私聊目标 OpenID。</div>';
       } catch (error) {
-        recentSelect.dataset.targets = '[]';
-        recentSelect.innerHTML = '<option value="">暂无法读取梦璃最近会话，请手动填写</option>';
+        groupItemsData = [];
+        groupList.dataset.items = '[]';
+        groupList.innerHTML = '<div class="notify-bound-empty">暂无法读取梦璃最近群聊会话，可在上方手动填写群 OpenID。</div>';
         boundUsersData = [];
         boundList.innerHTML = `<div class="notify-bound-empty">${esc(
           error.message || '读取梦璃已绑定用户失败'
@@ -1081,23 +1140,23 @@ export async function renderNotifications(main, ctx) {
       }
       syncTargetState();
     };
-    recentSelect?.addEventListener('change', () => {
-      if (!recentSelect.value) return;
-      const items = JSON.parse(recentSelect.dataset.targets || '[]');
-      const chosen = items[Number(recentSelect.value)];
-      if (!chosen) return;
-      targetTypeSelect.value = 'group';
-      autoFilledTarget = chosen.targetId || '';
-      targetIdInput.value = autoFilledTarget;
-      syncTargetState();
-    });
     loadMengliTargets();
 
     const collectPayload = () => {
       const targetType = targetTypeSelect.value === 'c2c' ? 'c2c' : 'group';
-      const targetAll = targetType === 'c2c' && Boolean(boundAllInput?.checked);
-      const targetIds = targetType === 'c2c' && !targetAll ? selectedBoundIds() : [];
-      const boundActive = targetType === 'c2c' && (targetAll || targetIds.length > 0);
+      let targetIds = [];
+      let targetId = '';
+      let targetAll = false;
+      if (targetType === 'group') {
+        const groupIds = [...new Set([...selectedGroupIds(), ...parseGroupIds(targetIdInput.value)])];
+        targetIds = groupIds;
+        targetId = groupIds.length === 1 ? groupIds[0] : '';
+      } else {
+        targetAll = Boolean(boundAllInput?.checked);
+        targetIds = targetAll ? [] : selectedBoundIds();
+        const boundActive = targetAll || targetIds.length > 0;
+        targetId = boundActive ? '' : targetIdInput.value.trim();
+      }
       return {
         name: form.elements.name.value.trim(),
         type: 'qqbot',
@@ -1105,7 +1164,7 @@ export async function renderNotifications(main, ctx) {
         remark: form.elements.remark.value.trim(),
         enabled: form.elements.enabled.checked,
         targetType,
-        targetId: boundActive ? '' : targetIdInput.value.trim(),
+        targetId,
         targetIds,
         targetAll,
       };

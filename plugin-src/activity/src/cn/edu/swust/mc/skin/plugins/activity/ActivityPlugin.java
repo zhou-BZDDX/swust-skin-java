@@ -29,6 +29,7 @@ public final class ActivityPlugin implements SkinPlugin {
         Path dataDir = ctx.dataDir();
         store = new ActivityStore(dataDir);
         service = new ActivityService(store, ctx);
+        ActivityNotifier.register(ctx);
         ctx.info("数据目录：" + dataDir);
 
         // ---------------- 活动广场（公开/登录） ----------------

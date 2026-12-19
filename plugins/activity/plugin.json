@@ -1,7 +1,7 @@
 {
   "id": "activity",
   "name": "社团活动",
-  "version": "1.3.10",
+  "version": "1.3.11",
   "description": "发布 Minecraft 社团活动，身份信息读取站点个人资料，按服务器在线时长校验参与资格，并导出活动证明。",
   "author": "星空社技术组",
   "mainClass": "cn.edu.swust.mc.skin.plugins.activity.ActivityPlugin",
@@ -20,5 +20,13 @@
       "path": "#/plugin/activity?tab=admin",
       "order": 50
     }
-  ]
+  ],
+  "notification": {
+    "title": "社团活动通知",
+    "description": "活动发布、活动证明信息核对与活动证明发放提醒",
+    "icon": "star",
+    "managerPath": "#/admin/notifications?tab=bots",
+    "enabledByDefault": true,
+    "order": 50
+  }
 }

@@ -45,6 +45,7 @@ final class ActivityService {
     private final PluginContext context;
     private final PlaytimeSource playtime;
     private final PlatformDirectory platformDirectory;
+    private final ActivityNotifier notifier;
     private volatile boolean linkageWarned;
 
     ActivityService(ActivityStore store, PluginContext context) {
@@ -52,6 +53,7 @@ final class ActivityService {
         this.context = context;
         this.playtime = new PlaytimeSource(store.dataDir());
         this.platformDirectory = new PlatformDirectory(store.dataDir());
+        this.notifier = new ActivityNotifier(context);
     }
 
     // ---------------------------------------------------------------- 活动
@@ -166,9 +168,13 @@ final class ActivityService {
         List<Map<String, Object>> activities = store.activities();
         Map<String, Object> activity = find(activities, id);
         if (activity == null) throw Web.notFound("活动不存在");
+        String previousStatus = str(activity.get("status"));
         activity.put("status", status);
         activity.put("updatedAt", Instant.now().toString());
         store.writeActivities(activities);
+        if (STATUS_OPEN.equals(status) && !STATUS_OPEN.equals(previousStatus)) {
+            notifier.onActivityPublished(activity);
+        }
         return publicRow(activity, null);
     }
 
@@ -355,6 +361,7 @@ final class ActivityService {
         int passed = 0;
         int failed = 0;
         int added = 0;
+        List<String> passedUserIds = new ArrayList<>();
         for (Map<String, Object> row : pending) {
             PlaytimeSource.Playtime value = candidates.getOrDefault(str(row.get("userId")),
                     PlaytimeSource.Playtime.zero());
@@ -363,6 +370,7 @@ final class ActivityService {
                 row.put("verifyNote", playtimePassNote(value, minPlaytimeMinutes));
                 row.put("verifiedAt", now);
                 row.put("verifiedBy", admin.username);
+                passedUserIds.add(str(row.get("userId")));
                 passed++;
             } else {
                 row.put("verifyNote", playtimeFailNote(value, minPlaytimeMinutes, requiredMillis));
@@ -394,10 +402,12 @@ final class ActivityService {
             row.put("playtimeActiveMillis", value.activeMillis());
             rows.add(row);
             existing.put(userId, row);
+            passedUserIds.add(userId);
             added++;
             passed++;
         }
         if (added > 0 || failed > 0 || passed > 0) store.writeParticipations(rows);
+        if (!passedUserIds.isEmpty()) notifier.onProofInfoCheck(activity, passedUserIds);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("checked", pending.size() + added);
         result.put("added", added);
@@ -440,21 +450,27 @@ final class ActivityService {
         if (!List.of(VERIFY_PENDING, VERIFY_PASSED, VERIFY_REJECTED).contains(verify)) {
             throw Web.badRequest("核验状态不合法");
         }
-        requireActivity(activityId);
+        Map<String, Object> activity = requireActivity(activityId);
         List<Map<String, Object>> rows = store.participations();
         List<Map<String, Object>> updated = new ArrayList<>();
+        List<String> passedUserIds = new ArrayList<>();
         String now = Instant.now().toString();
         for (String userId : userIds) {
             Map<String, Object> row = findParticipation(rows, activityId, userId);
             if (row == null || !"JOINED".equals(str(row.get("status")))) continue;
+            String previousVerify = str(row.get("verify"));
             row.put("verify", verify);
             row.put("verifyNote", optional(note, 200));
             row.put("verifiedAt", now);
             row.put("verifiedBy", admin.username);
             row.put("updatedAt", now);
+            if (VERIFY_PASSED.equals(verify) && !VERIFY_PASSED.equals(previousVerify)) {
+                passedUserIds.add(userId);
+            }
             updated.add(row);
         }
         store.writeParticipations(rows);
+        if (!passedUserIds.isEmpty()) notifier.onProofInfoCheck(activity, passedUserIds);
         return updated;
     }
 
@@ -1146,6 +1162,15 @@ final class ActivityService {
         record.put("uploadedAt", Instant.now().toString());
         store.saveStampedPdf(id, bytes);
         store.writeStamped(records);
+        List<String> notifyUserIds = new ArrayList<>();
+        if (record.get("participants") instanceof List<?> participants) {
+            for (Object item : participants) {
+                if (!(item instanceof Map<?, ?> participant)) continue;
+                String userId = str(participant.get("userId"));
+                if (!userId.isBlank() && !userId.startsWith("fixed:")) notifyUserIds.add(userId);
+            }
+        }
+        notifier.onProofIssued(record, notifyUserIds);
         return stampedSummary(record);
     }
 

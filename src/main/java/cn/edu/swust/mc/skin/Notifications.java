@@ -790,9 +790,6 @@ public final class Notifications {
             targetIds = parseTargetIds(existing.get("target_ids"));
             targetAll = Authz.bool(existing.get("target_all"));
         } else {
-            List<String> inputIds = body.containsKey("targetIds")
-                    ? normalizeTargetIds(body.get("targetIds"))
-                    : (has ? parseTargetIds(existing.get("target_ids")) : List.of());
             boolean inputAll = body.containsKey("targetAll")
                     ? Authz.bool(body.get("targetAll"))
                     : (has && Authz.bool(existing.get("target_all")));
@@ -800,28 +797,65 @@ public final class Notifications {
                     ? Authz.str(body.get("targetId")).trim()
                     : (has ? Authz.str(existing.get("target_id")).trim() : "");
             if ("group".equals(targetType)) {
-                if (rawTargetId.isEmpty()) throw Web.badRequest("请填写 QQ 机器人群聊目标 OpenID");
-                targetId = cleanQqTargetId(rawTargetId);
-                targetIds = List.of();
+                LinkedHashSet<String> groupIds = new LinkedHashSet<>();
+                if (body.containsKey("targetIds")) {
+                    groupIds.addAll(normalizeGroupTargetIds(body.get("targetIds")));
+                } else if (has) {
+                    groupIds.addAll(parseTargetIds(existing.get("target_ids")));
+                }
+                if (body.containsKey("targetId")) {
+                    groupIds.addAll(normalizeGroupTargetIds(body.get("targetId")));
+                } else if (!body.containsKey("targetIds") && has) {
+                    String existingTargetId = Authz.str(existing.get("target_id")).trim();
+                    if (!existingTargetId.isEmpty()) groupIds.addAll(normalizeGroupTargetIds(existingTargetId));
+                }
+                if (groupIds.isEmpty()) {
+                    throw Web.badRequest("请填写至少一个 QQ 机器人群聊目标 OpenID");
+                }
+                if (groupIds.size() > 50) {
+                    throw Web.badRequest("单个群聊通知渠道最多选择 50 个群");
+                }
+                targetIds = new ArrayList<>(groupIds);
+                targetId = targetIds.get(0);
                 targetAll = false;
-            } else if (inputAll) {
-                targetId = "";
-                targetIds = List.of();
-                targetAll = true;
-            } else if (!inputIds.isEmpty()) {
-                validateBoundTargetIds(inputIds);
-                targetId = "";
-                targetIds = inputIds;
-                targetAll = false;
+            } else if (body.containsKey("targetIds")) {
+                List<String> inputIds = normalizeTargetIds(body.get("targetIds"));
+                if (inputAll) {
+                    targetId = "";
+                    targetIds = List.of();
+                    targetAll = true;
+                } else if (!inputIds.isEmpty()) {
+                    validateBoundTargetIds(inputIds);
+                    targetId = "";
+                    targetIds = inputIds;
+                    targetAll = false;
+                } else {
+                    if (rawTargetId.isEmpty()) throw Web.badRequest("请选择已绑定用户或填写 QQ 机器人私聊目标 OpenID");
+                    targetId = cleanQqTargetId(rawTargetId);
+                    targetIds = List.of();
+                    targetAll = false;
+                }
             } else {
-                if (rawTargetId.isEmpty()) throw Web.badRequest("请选择已绑定用户或填写 QQ 机器人私聊目标 OpenID");
-                targetId = cleanQqTargetId(rawTargetId);
-                targetIds = List.of();
-                targetAll = false;
+                List<String> existingIds = has ? parseTargetIds(existing.get("target_ids")) : List.of();
+                if (inputAll) {
+                    targetId = "";
+                    targetIds = List.of();
+                    targetAll = true;
+                } else if (!existingIds.isEmpty()) {
+                    validateBoundTargetIds(existingIds);
+                    targetId = "";
+                    targetIds = existingIds;
+                    targetAll = false;
+                } else {
+                    if (rawTargetId.isEmpty()) throw Web.badRequest("请选择已绑定用户或填写 QQ 机器人私聊目标 OpenID");
+                    targetId = cleanQqTargetId(rawTargetId);
+                    targetIds = List.of();
+                    targetAll = false;
+                }
             }
         }
-        if ("group".equals(targetType) && targetId.isEmpty()) {
-            throw Web.badRequest("请填写 QQ 机器人群聊目标 OpenID");
+        if ("group".equals(targetType) && targetId.isEmpty() && targetIds.isEmpty()) {
+            throw Web.badRequest("请填写至少一个 QQ 机器人群聊目标 OpenID");
         }
         QqCredentials creds = resolveQqCredentials();
         if (creds.appId().isEmpty() || creds.appSecret().isEmpty()) {
@@ -837,8 +871,20 @@ public final class Notifications {
                                                                     List<String> targetIds, boolean targetAll) {
         List<BotTargetRecipient> recipients = new ArrayList<>();
         if ("group".equals(targetType)) {
-            String id = targetId == null ? "" : targetId.trim();
-            if (!id.isEmpty()) recipients.add(new BotTargetRecipient("", id));
+            LinkedHashSet<String> groupIds = new LinkedHashSet<>();
+            if (targetIds != null) {
+                for (String item : targetIds) {
+                    String id = item == null ? "" : item.trim();
+                    if (!id.isEmpty()) groupIds.add(id);
+                }
+            }
+            if (groupIds.isEmpty()) {
+                String id = targetId == null ? "" : targetId.trim();
+                if (!id.isEmpty()) groupIds.add(id);
+            }
+            for (String groupId : groupIds) {
+                recipients.add(new BotTargetRecipient("", groupId));
+            }
             return recipients;
         }
         if (!"c2c".equals(targetType)) return recipients;
@@ -944,13 +990,52 @@ public final class Notifications {
                 LinkedHashSet<String> set = new LinkedHashSet<>();
                 for (Object item : list) {
                     String id = Authz.str(item).trim();
-                    if (!id.isEmpty() && id.length() <= 100 && id.matches("^[A-Za-z0-9_-]+$")) set.add(id);
+                    if (id.length() >= 2 && id.length() <= 200 && validTargetIdToken(id)) set.add(id);
                 }
                 ids.addAll(set);
             }
         } catch (Exception ignored) {
         }
         return ids;
+    }
+
+    private static List<String> normalizeGroupTargetIds(Object raw) {
+        List<String> tokens = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) tokens.add(Authz.str(item));
+        } else if (raw != null) {
+            String text = Authz.str(raw).trim();
+            if (text.startsWith("[")) {
+                try {
+                    List<Object> parsed = Json.MAPPER.readValue(text, new TypeReference<List<Object>>() {
+                    });
+                    if (parsed != null) {
+                        for (Object item : parsed) tokens.add(Authz.str(item));
+                    }
+                } catch (Exception e) {
+                    throw Web.badRequest("群聊目标列表格式不正确");
+                }
+            } else {
+                for (String item : text.split("[,，;；\\s]+")) tokens.add(item);
+            }
+        }
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (String token : tokens) {
+            String id = token == null ? "" : token.trim();
+            if (id.isEmpty()) continue;
+            String cleaned = cleanQqTargetId(id);
+            if (!validTargetIdToken(cleaned)) {
+                throw Web.badRequest("QQ 机器人群聊目标 OpenID 格式不正确：" + id);
+            }
+            ids.add(cleaned);
+            if (ids.size() > 50) throw Web.badRequest("单个群聊通知渠道最多选择 50 个群");
+        }
+        return new ArrayList<>(ids);
+    }
+
+    private static boolean validTargetIdToken(String id) {
+        return id != null && id.length() >= 2 && id.length() <= 200
+                && !id.matches(".*[\\s/?#<>].*");
     }
 
     private void validateBoundTargetIds(List<String> targetIds) {
@@ -984,6 +1069,11 @@ public final class Notifications {
             if (targetIds != null && !targetIds.isEmpty()) {
                 return "QQ 私聊 · 已选 " + targetIds.size() + " 位绑定用户" + suffix;
             }
+        }
+        if ("group".equals(targetType)) {
+            int count = targetIds == null ? 0 : targetIds.size();
+            if (count == 0 && targetId != null && !targetId.isBlank()) count = 1;
+            if (count > 1) return "QQ 群聊 · 已选 " + count + " 个群" + suffix;
         }
         return maskQqTarget(appId, targetType, targetId);
     }
