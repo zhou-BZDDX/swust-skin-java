@@ -68,7 +68,7 @@ public final class LauncherDomainPlugin implements SkinPlugin {
     private static final Set<String> POLICIES = Set.of("required", "optional");
     private static final Set<Integer> MIN_JAVA_VALUES = Set.of(0, 8, 11, 16, 17, 21, 25, 26);
     private static final ConcurrentHashMap<String, Object> BLOB_LOCKS = new ConcurrentHashMap<>();
-    private static final List<String> HOME_CARD_IDS = List.of("launch", "status", "running", "servers", "calendar", "announce", "clock");
+    private static final List<String> HOME_CARD_IDS = List.of("launch", "servers", "calendar", "announce", "clock", "recent");
     private static final String EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(8))
@@ -429,14 +429,14 @@ public final class LauncherDomainPlugin implements SkinPlugin {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> defaultHomeLayout() {
+        // 与启动器站点型域首页默认布局保持一致：左列启动/时钟，中列服务器/公告，右列日历，底部最近游玩。
         Map<String, Object> cards = new LinkedHashMap<>();
-        cards.put("launch", homeCard(true, 1, 6, 1, 8));
-        cards.put("clock", homeCard(true, 7, 3, 1, 6));
+        cards.put("launch", homeCard(true, 1, 3, 1, 6));
+        cards.put("servers", homeCard(true, 4, 6, 1, 6));
         cards.put("calendar", homeCard(true, 10, 3, 1, 10));
-        cards.put("announce", homeCard(true, 7, 3, 7, 5));
-        cards.put("servers", homeCard(true, 1, 6, 9, 8));
-        cards.put("status", homeCard(true, 7, 3, 12, 7));
-        cards.put("running", homeCard(true, 1, 6, 17, 2));
+        cards.put("announce", homeCard(true, 4, 6, 7, 4));
+        cards.put("clock", homeCard(true, 1, 3, 7, 4));
+        cards.put("recent", homeCard(true, 1, 12, 11, 3));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("version", 1);
         out.put("columns", 12);

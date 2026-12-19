@@ -50,9 +50,8 @@ const HOME_CARDS = [
   ['servers', '服务器'],
   ['calendar', '日历'],
   ['announce', '公告'],
-  ['status', '运行环境'],
-  ['running', '运行状态'],
   ['clock', '时钟'],
+  ['recent', '最近游玩'],
 ];
 
 const TYPE_LABEL = {
@@ -257,7 +256,7 @@ export async function mount(root, ctx) {
               <button class="btn btn-primary btn-sm" data-home-save>${icon('check')}保存布局</button>
             </div>
           </div>
-          <p class="field-hint">按 12 列网格设置卡片位置和大小；保存后域内所有玩家统一使用该布局，启动器内不再允许拖动/缩放。</p>
+          <p class="field-hint">按 12 列网格设置卡片位置和大小，默认布局与启动器站点型域首页一致；保存后域内所有玩家统一使用该布局，启动器内不再允许拖动/缩放。</p>
           <div class="ld-home-layout">
             <div class="table-panel"><table class="data-table ld-home-table" data-table-key="ld-home-cards">
               <thead><tr><th>卡片</th><th>显示</th><th>起始列</th><th>宽度</th><th>起始行</th><th>高度</th></tr></thead>
@@ -461,7 +460,9 @@ export async function mount(root, ctx) {
         if (!c || !c.visible) continue;
         const el = document.createElement('div');
         el.className = 'ld-home-preview-card';
+        el.dataset.card = id;
         el.textContent = label;
+        el.title = `${label}：第 ${c.col} 列，宽 ${c.width} 列，第 ${c.row} 行，高 ${c.height} 行`;
         el.style.left = (((c.col - 1) / 12) * 100) + '%';
         el.style.width = ((c.width / 12) * 100) + '%';
         el.style.top = ((c.row - 1) * scale) + 'px';
