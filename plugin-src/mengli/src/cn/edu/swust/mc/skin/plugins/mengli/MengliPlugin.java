@@ -19,8 +19,10 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 梦璃专用面板插件：接收 QQ 桥接推送的日志/群友记忆，并提供后台只读页面。
@@ -122,27 +124,34 @@ public final class MengliPlugin implements SkinPlugin {
             ctx.setData("logs", existing);
             Object memory = body.get("memory");
             if (memory instanceof Map<?, ?> map) ctx.setData("memory", asMap(map));
+            Map<String, Object> bindings = asMapObject(ctx.getData("bindings"));
+            boolean bindingsChanged = false;
             if (body.get("bindings") instanceof Map<?, ?> incomingBindings && !incomingBindings.isEmpty()) {
-                Map<String, Object> bindings = asMapObject(ctx.getData("bindings"));
                 for (Map.Entry<?, ?> entry : incomingBindings.entrySet()) {
                     String key = entry.getKey() == null ? "" : String.valueOf(entry.getKey()).trim();
                     if (key.isEmpty() || key.length() > 240 || !(entry.getValue() instanceof Map<?, ?> rawBinding)) continue;
                     Map<String, Object> binding = asMap(rawBinding);
-                    String siteUserId = String.valueOf(binding.get("siteUserId") == null ? "" : binding.get("siteUserId")).trim();
-                    String userId = String.valueOf(binding.get("userId") == null ? "" : binding.get("userId")).trim();
+                    String siteUserId = text(binding.get("siteUserId"));
+                    String userId = text(binding.get("userId"));
                     if (siteUserId.isEmpty() || userId.isEmpty()) continue;
                     binding.put("bindingKey", key);
                     binding.put("siteUserId", siteUserId);
                     binding.put("userId", userId);
-                    if (String.valueOf(binding.get("boundAt") == null ? "" : binding.get("boundAt")).isBlank()) {
+                    normalizeBindingLocation(binding, key);
+                    if (text(binding.get("boundAt")).isEmpty()) {
                         binding.put("boundAt", Instant.now().toString());
                     }
                     bindings.put(key, binding);
+                    bindingsChanged = true;
                 }
-                while (bindings.size() > MAX_BINDINGS) {
-                    String first = bindings.keySet().iterator().next();
-                    bindings.remove(first);
-                }
+            }
+            int linked = reconcilePrivateBindings(bindings, incoming);
+            if (linked > 0) {
+                bindingsChanged = true;
+                ctx.info("根据梦璃私聊日志补充了 " + linked + " 条私聊绑定");
+            }
+            if (bindingsChanged) {
+                trimBindings(bindings);
                 ctx.setData("bindings", bindings);
             }
             mergeBlacklistEntries(body.get("blacklist"), "bot");
@@ -245,12 +254,10 @@ public final class MengliPlugin implements SkinPlugin {
             binding.put("userId", userId);
             binding.put("nickname", nickname);
             binding.put("boundAt", Instant.now().toString());
+            normalizeBindingLocation(binding, bindingKey);
             Map<String, Object> bindings = asMapObject(ctx.getData("bindings"));
             bindings.put(bindingKey, binding);
-            if (bindings.size() > MAX_BINDINGS) {
-                String first = bindings.keySet().iterator().next();
-                bindings.remove(first);
-            }
+            trimBindings(bindings);
             ctx.setData("bindings", bindings);
             String siteNickname = String.valueOf(map.get("siteNickname") == null ? "" : map.get("siteNickname")).trim();
             String siteUsername = String.valueOf(map.get("siteUsername") == null ? "" : map.get("siteUsername")).trim();
@@ -279,16 +286,120 @@ public final class MengliPlugin implements SkinPlugin {
         Map<String, Object> body = bodyWithToken(request);
         String bindingKey = String.valueOf(body.get("bindingKey") == null ? "" : body.get("bindingKey")).trim();
         if (bindingKey.isEmpty()) throw Web.badRequest("缺少绑定对象");
-        Map<String, Object> bindings = asMapObject(ctx.getData("bindings"));
-        Object raw = bindings.get(bindingKey);
-        if (raw instanceof Map<?, ?> map) {
-            Map<String, Object> result = asMap(map);
-            result.put("bound", true);
-            return result;
+        synchronized (lock) {
+            Map<String, Object> bindings = asMapObject(ctx.getData("bindings"));
+            Object raw = bindings.get(bindingKey);
+            if (raw instanceof Map<?, ?> map) {
+                Map<String, Object> result = asMap(map);
+                result.put("bound", true);
+                return result;
+            }
+            // 私聊查询支持按 QQ OpenID 复用已有群绑定，并补出 c2c 绑定记录，便于后续私聊推送。
+            if (bindingKey.startsWith("c2c:")) {
+                String openId = text(body.get("userId"));
+                if (openId.isEmpty()) openId = bindingPeerId(bindingKey);
+                if (validOpenId(openId)) {
+                    Map<String, Object> source = findBindingByUserId(bindings, openId);
+                    if (source != null) {
+                        Map<String, Object> alias = privateAlias(source, bindingKey, openId);
+                        bindings.put(bindingKey, alias);
+                        trimBindings(bindings);
+                        ctx.setData("bindings", bindings);
+                        Map<String, Object> result = new LinkedHashMap<>(alias);
+                        result.put("bound", true);
+                        return result;
+                    }
+                }
+            }
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("bound", false);
         return result;
+    }
+
+    private static String text(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private static String bindingKind(String bindingKey) {
+        if (bindingKey == null) return "";
+        String key = bindingKey.trim();
+        if (key.startsWith("c2c:")) return "c2c";
+        if (key.startsWith("group:")) return "group";
+        int colon = key.indexOf(':');
+        return colon > 0 ? key.substring(0, colon) : "";
+    }
+
+    private static String bindingPeerId(String bindingKey) {
+        if (bindingKey == null) return "";
+        String key = bindingKey.trim();
+        int first = key.indexOf(':');
+        if (first < 0 || first >= key.length() - 1) return "";
+        int last = key.lastIndexOf(':');
+        if (last <= first) return key.substring(first + 1).trim();
+        return key.substring(first + 1, last).trim();
+    }
+
+    private static void normalizeBindingLocation(Map<String, Object> binding, String bindingKey) {
+        if (text(binding.get("kind")).isEmpty()) binding.put("kind", bindingKind(bindingKey));
+        if (text(binding.get("peerId")).isEmpty()) binding.put("peerId", bindingPeerId(bindingKey));
+    }
+
+    private static boolean validOpenId(String openId) {
+        return openId != null && openId.length() >= 2 && openId.length() <= 200
+                && !openId.matches(".*[\\s/?#].*");
+    }
+
+    private static Map<String, Object> findBindingByUserId(Map<String, Object> bindings, String openId) {
+        for (Object value : bindings.values()) {
+            if (!(value instanceof Map<?, ?> map)) continue;
+            if (openId.equals(text(map.get("userId")))) return asMap(map);
+        }
+        return null;
+    }
+
+    private static Map<String, Object> privateAlias(Map<String, Object> source, String bindingKey, String openId) {
+        Map<String, Object> alias = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : source.entrySet()) alias.put(entry.getKey(), entry.getValue());
+        String now = Instant.now().toString();
+        alias.put("bindingKey", bindingKey);
+        alias.put("userId", openId);
+        alias.put("kind", "c2c");
+        alias.put("peerId", openId);
+        alias.put("autoLinked", true);
+        alias.put("linkedAt", now);
+        if (text(alias.get("boundAt")).isEmpty()) alias.put("boundAt", now);
+        return alias;
+    }
+
+    private static int reconcilePrivateBindings(Map<String, Object> bindings, List<Map<String, Object>> incomingLogs) {
+        if (bindings.isEmpty() || incomingLogs == null || incomingLogs.isEmpty()) return 0;
+        Set<String> openIds = new LinkedHashSet<>();
+        for (Map<String, Object> event : incomingLogs) {
+            String name = text(event.get("event"));
+            if (!name.isEmpty() && !"inbound".equals(name)) continue;
+            if (!"c2c".equals(text(event.get("kind")))) continue;
+            String openId = text(event.get("peerId"));
+            if (openId.isEmpty()) openId = text(event.get("userId"));
+            if (validOpenId(openId)) openIds.add(openId);
+        }
+        int added = 0;
+        for (String openId : openIds) {
+            String aliasKey = "c2c:" + openId + ":" + openId;
+            if (bindings.get(aliasKey) instanceof Map<?, ?>) continue;
+            Map<String, Object> source = findBindingByUserId(bindings, openId);
+            if (source == null) continue;
+            bindings.put(aliasKey, privateAlias(source, aliasKey, openId));
+            added++;
+        }
+        return added;
+    }
+
+    private static void trimBindings(Map<String, Object> bindings) {
+        while (bindings.size() > MAX_BINDINGS) {
+            String first = bindings.keySet().iterator().next();
+            bindings.remove(first);
+        }
     }
 
     private Map<String, Object> bodyWithToken(PluginRequest request) throws Exception {

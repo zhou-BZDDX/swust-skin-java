@@ -647,7 +647,8 @@ public final class Notifications {
                         if (userId.length() < 2 || userId.length() > 200 || userId.matches(".*[\\s/?#].*")) continue;
                         String boundAt = Authz.str(binding.get("boundAt")).trim();
                         long boundAtMillis = parseInstant(boundAt);
-                        boolean c2cBinding = bindingKey.startsWith("c2c:");
+                        boolean c2cBinding = bindingKey.startsWith("c2c:")
+                                || "c2c".equals(Authz.str(binding.get("kind")).trim());
                         String siteUserId = Authz.str(binding.get("siteUserId")).trim();
                         // 同一站点账号只保留一条：优先私聊绑定（userId 为 c2c user_openid），其次取最近绑定。
                         String dedupeKey = !siteUserId.isEmpty() ? "site:" + siteUserId : "user:" + userId;
@@ -776,16 +777,9 @@ public final class Notifications {
                 ? normalizeEvents(body.get("events"), fallbackEvents) : fallbackEvents;
         String remark = body.containsKey("remark") ? cleanRemark(body.get("remark"))
                 : (has ? Authz.str(existing.get("remark")) : "");
-        QqCredentials creds = resolveQqCredentials();
-        if (creds.appId().isEmpty() || creds.appSecret().isEmpty()) {
-            throw new Web.HttpError(409, "mengli_credentials_missing", creds.message());
-        }
         String targetType = body.containsKey("targetType") ? cleanQqTargetType(body.get("targetType"))
                 : (has ? Authz.str(existing.get("target_type")) : "");
         if (targetType.isEmpty()) throw Web.badRequest("请选择 QQ 机器人推送目标类型");
-        if ("c2c".equals(targetType)) {
-            throw new Web.HttpError(409, "private_target_disabled", "QQ 机器人私聊推送已临时停用，请选择群聊目标");
-        }
         boolean targetPatch = body.containsKey("targetId") || body.containsKey("targetIds")
                 || body.containsKey("targetAll") || body.containsKey("targetType");
         String targetId;
@@ -828,6 +822,10 @@ public final class Notifications {
         }
         if ("group".equals(targetType) && targetId.isEmpty()) {
             throw Web.badRequest("请填写 QQ 机器人群聊目标 OpenID");
+        }
+        QqCredentials creds = resolveQqCredentials();
+        if (creds.appId().isEmpty() || creds.appSecret().isEmpty()) {
+            throw new Web.HttpError(409, "mengli_credentials_missing", creds.message());
         }
         return new BotDraft(name, type, enabled, "", "", creds.appId(), creds.appSecret(), targetType, targetId,
                 targetIds, targetAll, events, remark);
@@ -1276,7 +1274,6 @@ public final class Notifications {
                     List<String> events = storedEvents(row.get("events"), List.of(WILDCARD));
                     if (!subscribed(events, key)) continue;
                     String targetType = Authz.str(row.get("target_type"));
-                    if ("c2c".equals(targetType)) continue;
                     List<BotTargetRecipient> recipients = resolveTargetRecipients(targetType,
                             Authz.str(row.get("target_id")), parseTargetIds(row.get("target_ids")),
                             Authz.bool(row.get("target_all")));
@@ -1441,6 +1438,13 @@ public final class Notifications {
             String customMarkdown = message.data == null ? ""
                     : Authz.str(message.data.get("markdown")).trim();
             String markdown = customMarkdown.isEmpty() ? toQqMarkdown(title, body) : customMarkdown;
+            if ("group".equals(channel.targetType)) {
+                String mentionLine = groupMentionLine(channel.targetId, requiredNotifyUserIds(message.data));
+                if (!mentionLine.isEmpty()) {
+                    markdown = mentionLine + "\n\n" + markdown;
+                    text = mentionLine + "\n" + text;
+                }
+            }
             List<String> chunks = splitQqMessage(markdown, 1400);
             List<String> textChunks = splitQqMessage(text, 1400);
             // QQ 官方沙箱 API 不开放群聊 / 私聊主动消息（返回 HTTP 400「沙箱环境不能访问此资源」），统一使用正式环境。
@@ -1480,6 +1484,57 @@ public final class Notifications {
             }
             return DeliveryResult.fail(error, elapsedMs(start));
         }
+    }
+
+    /** 群聊事件指定了通知用户时，按目标群内绑定的群成员 OpenID 生成 @ 文本。 */
+    private String groupMentionLine(String groupOpenId, Set<String> notifyUserIds) {
+        if (notifyUserIds == null || notifyUserIds.isEmpty()) return "";
+        String groupId = groupOpenId == null ? "" : groupOpenId.trim();
+        if (groupId.isEmpty()) return "";
+        List<String> mentionIds = new ArrayList<>();
+        try {
+            Map<String, Object> row = db.one(
+                    "SELECT value FROM plugin_data WHERE plugin_id = 'mengli' AND key = 'bindings'");
+            if (row == null) return "";
+            Map<String, Object> bindings = Json.MAPPER.readValue(Authz.str(row.get("value")),
+                    new TypeReference<Map<String, Object>>() {
+                    });
+            if (bindings == null) return "";
+            for (Map.Entry<String, Object> entry : bindings.entrySet()) {
+                if (!(entry.getValue() instanceof Map<?, ?> raw)) continue;
+                Map<String, Object> binding = mapOf(raw);
+                String bindingKey = Authz.str(binding.get("bindingKey")).trim();
+                if (bindingKey.isEmpty()) bindingKey = Authz.str(entry.getKey()).trim();
+                String kind = Authz.str(binding.get("kind")).trim();
+                String peerId = Authz.str(binding.get("peerId")).trim();
+                if (kind.isEmpty() || peerId.isEmpty()) {
+                    int first = bindingKey.indexOf(':');
+                    int last = bindingKey.lastIndexOf(':');
+                    if (kind.isEmpty() && first > 0) kind = bindingKey.substring(0, first);
+                    if (peerId.isEmpty() && first >= 0 && last > first) {
+                        peerId = bindingKey.substring(first + 1, last);
+                    }
+                }
+                if (!"group".equals(kind) || !groupId.equals(peerId)) continue;
+                String siteUserId = Authz.str(binding.get("siteUserId")).trim();
+                String userId = Authz.str(binding.get("userId")).trim();
+                if (siteUserId.isEmpty() || !notifyUserIds.contains(siteUserId)) continue;
+                if (userId.length() < 2 || userId.length() > 200 || userId.matches(".*[\\s<>/?#].*")) continue;
+                if (!mentionIds.contains(userId)) {
+                    mentionIds.add(userId);
+                    if (mentionIds.size() >= 10) break;
+                }
+            }
+        } catch (Exception e) {
+            Log.warn("生成群聊 @ 用户文本失败：" + e.getMessage());
+        }
+        if (mentionIds.isEmpty()) return "";
+        StringBuilder line = new StringBuilder();
+        for (String id : mentionIds) {
+            if (line.length() > 0) line.append(' ');
+            line.append("<@!").append(id).append('>');
+        }
+        return line.toString();
     }
 
     /** 把平台默认的纯文本通知转成 QQ 机器人可渲染的 Markdown。 */

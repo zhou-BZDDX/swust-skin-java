@@ -250,7 +250,7 @@ final class FeedbackService {
         changeStatus(doc, target, operator, note, now);
         persist(doc);
         if (notify && (RESOLVED.equals(target) || REJECTED.equals(target))) {
-            notifier.onConcluded(doc, target, operator.id);
+            notifier.onConcluded(doc, target, note, operator.id);
         }
         return view(doc, null, true);
     }

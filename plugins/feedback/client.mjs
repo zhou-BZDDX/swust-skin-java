@@ -2229,6 +2229,7 @@ export async function mount(root, ctx) {
           <div>
             <h2>反馈通知</h2>
             <p>反馈通知通过平台「通知管理 → 机器人通知」统一发送。启用后，在平台通知管理中为机器人渠道订阅下面的反馈事件即可收到消息，消息模板也在平台通知管理中维护。</p>
+            <p>通知正文以 Markdown 格式发送（标题、引用、加粗、列表与链接），QQ 机器人优先使用原生 Markdown，失败时自动回退为纯文本。</p>
           </div>
           <a class="btn btn-ghost btn-sm" href="${esc(data.platformPath || '#/admin/notifications?tab=bots')}">前往平台机器人通知</a>
         </div>
