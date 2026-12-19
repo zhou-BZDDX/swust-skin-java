@@ -40,6 +40,7 @@ public final class McNewsSettings {
     public static final String KEY_CACHE_SIZE = "cacheSize";
     public static final String KEY_CRAWL_LIMIT = "pollCrawlLimit";
     public static final String KEY_PUSH_ON_FIRST = "pushOnFirstPoll";
+    public static final String KEY_BOT_NOTIFICATION = "botNotificationEnabled";
     public static final String KEY_AI_ENABLED = "aiEnabled";
     public static final String KEY_AI_SUMMARY_ENABLED = "aiSummaryEnabled";
     public static final String KEY_AI_TRANSLATION_ENABLED = "aiTranslationEnabled";
@@ -86,6 +87,11 @@ public final class McNewsSettings {
 
     public boolean pushOnFirstPoll() {
         return McNewsStore.bool(doc(), KEY_PUSH_ON_FIRST, false);
+    }
+
+    /** 推送新闻时是否同时通过平台机器人通知发送；默认开启。 */
+    public boolean botNotificationEnabled() {
+        return McNewsStore.bool(doc(), KEY_BOT_NOTIFICATION, true);
     }
 
     public boolean aiEnabled() {
@@ -191,6 +197,7 @@ public final class McNewsSettings {
         view.put(KEY_CACHE_SIZE, cacheSize());
         view.put(KEY_CRAWL_LIMIT, pollCrawlLimit());
         view.put(KEY_PUSH_ON_FIRST, pushOnFirstPoll());
+        view.put(KEY_BOT_NOTIFICATION, botNotificationEnabled());
         view.put(KEY_AI_ENABLED, aiEnabled());
         view.put(KEY_AI_SUMMARY_ENABLED, aiSummaryEnabled());
         view.put(KEY_AI_TRANSLATION_ENABLED, aiTranslationEnabled());
@@ -215,9 +222,10 @@ public final class McNewsSettings {
      * 合并更新：null 字段保持不变；模板/提示词/地址传空字符串表示恢复内置默认或清空。
      */
     public void update(Boolean enabled, Integer pollIntervalMinutes, Integer cacheSize, Integer pollCrawlLimit,
-                       Boolean pushOnFirstPoll, Boolean aiEnabled, Boolean aiSummaryEnabled,
-                       Boolean aiTranslationEnabled, String aiBaseUrl, String aiApiKey, String aiModel,
-                       String aiSystemPrompt, String aiTranslationPrompt, String messageTemplate) {
+                       Boolean pushOnFirstPoll, Boolean botNotificationEnabled, Boolean aiEnabled,
+                       Boolean aiSummaryEnabled, Boolean aiTranslationEnabled, String aiBaseUrl,
+                       String aiApiKey, String aiModel, String aiSystemPrompt, String aiTranslationPrompt,
+                       String messageTemplate) {
         Map<String, Object> doc = new HashMap<>(doc());
         doc.remove("_id");
         doc.remove("pluginCode");
@@ -237,6 +245,9 @@ public final class McNewsSettings {
         }
         if (pushOnFirstPoll != null) {
             doc.put(KEY_PUSH_ON_FIRST, pushOnFirstPoll);
+        }
+        if (botNotificationEnabled != null) {
+            doc.put(KEY_BOT_NOTIFICATION, botNotificationEnabled);
         }
         if (aiEnabled != null) {
             doc.put(KEY_AI_ENABLED, aiEnabled);

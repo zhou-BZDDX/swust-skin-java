@@ -209,6 +209,12 @@ public final class NewsPipeline {
             results.add(push.sendToTarget(target, content, payload));
         }
         int okCount = (int) results.stream().filter(NewsPushLog.TargetResult::ok).count();
+        // 手动推送同样触发平台机器人通知（回调内部会检查设置与平台通知能力开关）。
+        try {
+            onNewArticle.accept(current);
+        }
+        catch (RuntimeException ignored) {
+        }
         long pushedAt = System.currentTimeMillis();
         saveLog(new NewsPushLog(logId(pushedAt), pushedAt, "push", item.id(), item.title(), item.url(),
                 item.sourceName(), results.size(), okCount, results));

@@ -188,6 +188,14 @@ public final class Notifications {
             item.put("source", "builtin");
             items.add(item);
         }
+        Map<String, String> pluginNames = new LinkedHashMap<>();
+        try {
+            for (Map<String, Object> row : db.query("SELECT id, name FROM plugins")) {
+                String id = Authz.str(row.get("id")).trim();
+                if (!id.isEmpty()) pluginNames.put(id, Authz.str(row.get("name")).trim());
+            }
+        } catch (Exception ignored) {
+        }
         List<PluginEvent> plugins = new ArrayList<>(pluginEvents.values());
         plugins.sort((a, b) -> a.key().compareTo(b.key()));
         for (PluginEvent event : plugins) {
@@ -196,6 +204,8 @@ public final class Notifications {
             item.put("label", event.label());
             item.put("description", event.description());
             item.put("pluginId", event.pluginId());
+            String pluginName = pluginNames.getOrDefault(event.pluginId(), "");
+            item.put("pluginName", pluginName.isEmpty() ? event.pluginId() : pluginName);
             item.put("source", "plugin");
             items.add(item);
         }
@@ -656,12 +666,21 @@ public final class Notifications {
                                 : (!siteUsername.isEmpty() ? siteUsername : "已绑定用户"));
                         String account = !siteUsername.isEmpty() && !siteUsername.equals(display)
                                 ? "（@" + siteUsername + "）" : "";
-                        String masked = maskQqTarget("", "c2c", userId);
-                        String maskedTarget = masked.startsWith("QQ 私聊 · ")
-                                ? masked.substring(("QQ 私聊 · ").length()) : masked;
+                        boolean canPrivate = c2cBinding;
+                        String maskedTarget = "";
+                        String label;
+                        if (canPrivate) {
+                            String masked = maskQqTarget("", "c2c", userId);
+                            maskedTarget = masked.startsWith("QQ 私聊 · ")
+                                    ? masked.substring(("QQ 私聊 · ").length()) : masked;
+                            label = display + account + " · 私聊 " + maskedTarget;
+                        } else {
+                            label = display + account + " · 仅群聊绑定";
+                        }
                         Map<String, Object> item = new LinkedHashMap<>();
-                        item.put("userId", userId);
-                        item.put("label", display + account + " · 私聊 " + maskedTarget);
+                        item.put("userId", canPrivate ? userId : "");
+                        item.put("canPrivate", canPrivate);
+                        item.put("label", label);
                         item.put("maskedTarget", maskedTarget);
                         item.put("siteUserId", siteUserId);
                         item.put("siteUsername", siteUsername);
@@ -764,6 +783,9 @@ public final class Notifications {
         String targetType = body.containsKey("targetType") ? cleanQqTargetType(body.get("targetType"))
                 : (has ? Authz.str(existing.get("target_type")) : "");
         if (targetType.isEmpty()) throw Web.badRequest("请选择 QQ 机器人推送目标类型");
+        if ("c2c".equals(targetType)) {
+            throw new Web.HttpError(409, "private_target_disabled", "QQ 机器人私聊推送已临时停用，请选择群聊目标");
+        }
         boolean targetPatch = body.containsKey("targetId") || body.containsKey("targetIds")
                 || body.containsKey("targetAll") || body.containsKey("targetType");
         String targetId;
@@ -831,6 +853,7 @@ public final class Notifications {
             }
             if (targetAll) {
                 for (Map<String, Object> user : bound) {
+                    if (!Boolean.TRUE.equals(user.get("canPrivate"))) continue;
                     String userId = Authz.str(user.get("userId")).trim();
                     if (!userId.isEmpty()) {
                         recipients.add(new BotTargetRecipient(Authz.str(user.get("siteUserId")).trim(), userId));
@@ -839,7 +862,7 @@ public final class Notifications {
             } else {
                 for (String siteUserId : targetIds) {
                     Map<String, Object> user = bySiteUser.get(siteUserId);
-                    if (user == null) continue;
+                    if (user == null || !Boolean.TRUE.equals(user.get("canPrivate"))) continue;
                     String userId = Authz.str(user.get("userId")).trim();
                     if (userId.isEmpty()) continue;
                     if (recipients.stream().noneMatch(r -> r.userId().equals(userId))) {
@@ -934,13 +957,22 @@ public final class Notifications {
 
     private void validateBoundTargetIds(List<String> targetIds) {
         LinkedHashSet<String> available = new LinkedHashSet<>();
+        LinkedHashSet<String> privateAvailable = new LinkedHashSet<>();
         for (Map<String, Object> user : boundUsers()) {
             String siteUserId = Authz.str(user.get("siteUserId")).trim();
-            if (!siteUserId.isEmpty()) available.add(siteUserId);
+            if (siteUserId.isEmpty()) continue;
+            available.add(siteUserId);
+            if (Boolean.TRUE.equals(user.get("canPrivate"))
+                    && !Authz.str(user.get("userId")).trim().isEmpty()) {
+                privateAvailable.add(siteUserId);
+            }
         }
         for (String id : targetIds) {
             if (!available.contains(id)) {
                 throw Web.badRequest("所选已绑定用户不存在或已解绑，请刷新已绑定用户列表后重试");
+            }
+            if (!privateAvailable.contains(id)) {
+                throw Web.badRequest("所选用户仅在群聊中绑定，尚未在 QQ 私聊中联系梦璃机器人（未建立好友/私聊关系），无法接收私聊主动消息");
             }
         }
     }
@@ -1244,6 +1276,7 @@ public final class Notifications {
                     List<String> events = storedEvents(row.get("events"), List.of(WILDCARD));
                     if (!subscribed(events, key)) continue;
                     String targetType = Authz.str(row.get("target_type"));
+                    if ("c2c".equals(targetType)) continue;
                     List<BotTargetRecipient> recipients = resolveTargetRecipients(targetType,
                             Authz.str(row.get("target_id")), parseTargetIds(row.get("target_ids")),
                             Authz.bool(row.get("target_all")));
@@ -1405,26 +1438,76 @@ public final class Notifications {
             String title = renderTitle(setting(KEY_TITLE_TEMPLATE, DEFAULT_TITLE_TEMPLATE), message, "");
             String body = renderTemplate(setting(KEY_BODY_TEMPLATE, DEFAULT_BODY_TEMPLATE), message, null).trim();
             String text = (title + "\n\n" + body).trim();
-            List<String> chunks = splitQqMessage(text, 1400);
+            String customMarkdown = message.data == null ? ""
+                    : Authz.str(message.data.get("markdown")).trim();
+            String markdown = customMarkdown.isEmpty() ? toQqMarkdown(title, body) : customMarkdown;
+            List<String> chunks = splitQqMessage(markdown, 1400);
+            List<String> textChunks = splitQqMessage(text, 1400);
             // QQ 官方沙箱 API 不开放群聊 / 私聊主动消息（返回 HTTP 400「沙箱环境不能访问此资源」），统一使用正式环境。
             String apiBase = config.qqBotApiBase;
             String segment = "c2c".equals(channel.targetType) ? "users" : "groups";
             String encodedTarget = URLEncoder.encode(channel.targetId, StandardCharsets.UTF_8).replace("+", "%20");
             String url = apiBase + "/v2/" + segment + "/" + encodedTarget + "/messages";
-            for (String chunk : chunks) {
-                Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("msg_type", 0);
-                payload.put("content", chunk);
-                payload.put("msg_seq", qqSequence.incrementAndGet());
-                qqApiPost(channel, url, payload);
+            for (int i = 0; i < chunks.size(); i++) {
+                String chunk = chunks.get(i);
+                Map<String, Object> markdownPayload = new LinkedHashMap<>();
+                markdownPayload.put("msg_type", 2);
+                markdownPayload.put("markdown", Map.of("content", chunk));
+                markdownPayload.put("msg_seq", qqSequence.incrementAndGet());
+                try {
+                    qqApiPost(channel, url, markdownPayload);
+                }
+                catch (Exception markdownError) {
+                    if (markdownError instanceof InterruptedException) {
+                        throw markdownError;
+                    }
+                    // 兼容不支持原生 Markdown 的机器人/通道：失败时回退为纯文本，避免通知丢失。
+                    Map<String, Object> textPayload = new LinkedHashMap<>();
+                    textPayload.put("msg_type", 0);
+                    textPayload.put("content", i < textChunks.size() ? textChunks.get(i) : chunk);
+                    textPayload.put("msg_seq", qqSequence.incrementAndGet());
+                    qqApiPost(channel, url, textPayload);
+                }
             }
             return DeliveryResult.ok(elapsedMs(start));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return DeliveryResult.fail("发送被中断", elapsedMs(start));
         } catch (Exception e) {
-            return DeliveryResult.fail(errorText(e), elapsedMs(start));
+            String error = errorText(e);
+            if (error.contains("无好友关系")) {
+                error = "目标用户与梦璃机器人没有 QQ 好友关系，无法发送私聊主动消息；请让用户先添加机器人好友并在 QQ 私聊中联系一次机器人后再试";
+            }
+            return DeliveryResult.fail(error, elapsedMs(start));
         }
+    }
+
+    /** 把平台默认的纯文本通知转成 QQ 机器人可渲染的 Markdown。 */
+    private static String toQqMarkdown(String title, String body) {
+        StringBuilder markdown = new StringBuilder();
+        if (title != null && !title.isBlank()) {
+            markdown.append("# ").append(title.trim()).append("\n\n");
+        }
+        String text = body == null ? "" : body.replace("\r\n", "\n");
+        for (String line : text.split("\n", -1)) {
+            String trimmed = line.strip();
+            if (trimmed.startsWith("• ")) {
+                markdown.append("- ").append(trimmed.substring(2)).append("\n");
+            }
+            else if (trimmed.startsWith("来源：")) {
+                markdown.append("> ").append(trimmed).append("\n");
+            }
+            else if (trimmed.startsWith("查看详情：")) {
+                markdown.append("[查看详情](").append(trimmed.substring(5).trim()).append(")\n");
+            }
+            else if (trimmed.startsWith("原文：")) {
+                markdown.append("[原文](").append(trimmed.substring(3).trim()).append(")\n");
+            }
+            else {
+                markdown.append(line).append("\n");
+            }
+        }
+        return markdown.toString().replaceAll("\n{3,}", "\n\n").trim();
     }
 
     private String qqAccessToken(BotChannel channel, boolean force) throws Exception {

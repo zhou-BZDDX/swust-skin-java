@@ -10318,6 +10318,126 @@ body.col-resizing * {
   background: var(--paper);
 }
 
+.notify-event-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notify-event-group {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.62);
+  overflow: hidden;
+}
+
+.notify-event-group-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  background: rgba(244, 246, 249, 0.68);
+  border-bottom: 1px solid var(--line);
+}
+
+.notify-event-group.is-collapsed .notify-event-group-head {
+  border-bottom: 0;
+}
+
+.notify-event-group-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.notify-event-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.notify-event-group-toggle:hover {
+  color: var(--navy);
+  border-color: var(--line-strong, var(--line));
+}
+
+.notify-event-group-toggle .icon {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.18s ease;
+}
+
+.notify-event-group:not(.is-collapsed) .notify-event-group-toggle .icon {
+  transform: rotate(90deg);
+}
+
+.notify-event-group-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.notify-event-group-check.is-disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+
+.notify-event-group-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  flex: 0 0 auto;
+  accent-color: var(--navy);
+}
+
+.notify-event-group-check > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.notify-event-group-check strong {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--navy);
+}
+
+.notify-event-group-check small {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.notify-event-group-state {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.notify-event-group .notify-event-grid {
+  padding: 8px;
+}
+
 .notify-event-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

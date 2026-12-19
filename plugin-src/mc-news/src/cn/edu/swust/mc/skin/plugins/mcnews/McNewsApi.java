@@ -257,6 +257,7 @@ public final class McNewsApi {
                 body.intOpt(McNewsSettings.KEY_CACHE_SIZE),
                 body.intOpt(McNewsSettings.KEY_CRAWL_LIMIT),
                 body.boolOpt(McNewsSettings.KEY_PUSH_ON_FIRST),
+                body.boolOpt(McNewsSettings.KEY_BOT_NOTIFICATION),
                 body.boolOpt(McNewsSettings.KEY_AI_ENABLED),
                 body.boolOpt(McNewsSettings.KEY_AI_SUMMARY_ENABLED),
                 body.boolOpt(McNewsSettings.KEY_AI_TRANSLATION_ENABLED),

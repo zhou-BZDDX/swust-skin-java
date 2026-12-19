@@ -143,13 +143,13 @@ sudo systemctl restart swust-skin
 管理后台「系统 → 通知管理」（`#/admin/notifications`）统一管理平台邮件服务、梦璃（QQ 机器人）通知、业务通知能力、消息模板与平台外发邮件记录：
 
 - **邮件服务**：维护 SMTP 服务器、端口、加密方式（SSL/TLS 直连或明文 SMTP）、用户名、密码 / 授权码、发件地址与发件人名称，并可启停「启用平台邮件服务」。该服务统一控制全部外发邮件，包括注册 / 找回密码 / 修改密码 / 更换邮箱验证码、插件通过 `ctx.sendMail` 发送的邮件，以及通知管理里的测试邮件；保存后立即覆盖 `.env` 的 `MAIL_*` 配置并生效，无需重启；未在后台保存的字段继续沿用环境变量。SMTP 密码只在服务端保存，接口不会回显；可勾选清除已保存密码。邮件服务页还提供三项每日发送限额（1–1000，均不含测试邮件）：**单用户单日发送上限**（按触发发送的用户 / 请求身份统计，验证码按用户或注册邮箱、插件按插件 ID 统计）、**单邮箱单日接收上限**（按收件邮箱统计）与**平台单日发送上限**（全平台合计）。超出限额时发送会失败并写入通知记录，页面显示今日平台已发送数量；测试邮件不计入限额。邮件服务页不再设置管理员接收邮箱或事件订阅。
-- **机器人通知**：仅支持「梦璃」（QQ 机器人），与「梦璃」插件联动：**仅当 `mengli` 插件启用并加载成功时**才在通知管理中显示「机器人通知」页签与统计卡片；梦璃停用后入口隐藏、渠道配置保留但暂停自动发送与测试（接口返回 409），重新启用后恢复。渠道仅保留 QQ 官方机器人类型，AppID / AppSecret 不会在通知管理中手动填写，也不会写入 `notification_bots` 渠道表；每次发送按固定优先级实时读取：① 梦璃桥接共用的 `qqbot.env`（可用 `QQBOT_ENV_FILE` 指定，默认检查 `~/.config/mengli/qqbot.env` 与 `/home/swustmc/.config/mengli/qqbot.env`，键名为 `QQBOT_APPID` / `QQBOT_SECRET`，兼容 `QQBOT_APP_ID` / `QQBOT_APP_SECRET`）；② 环境变量或 `.env`（`QQBOT_APPID` / `QQBOT_SECRET`，兼容 `QQBOT_APP_ID` / `QQBOT_APP_SECRET`）；③ 梦璃插件专用字段 `plugin_data(mengli, credentials)` 或 `plugin_data(mengli, settings).qqbot`（仅读取 `appId` / `appSecret`，不再递归扫描任意键）。上游凭据修改后下一次发送自动生效；全部来源缺失时接口返回 409，并说明已检查的来源和缺少的字段，页面同时展示凭据来源。可选择群聊（`group`）或私聊（`c2c`）并填写目标 OpenID；QQ 官方沙箱 API 不开放群聊 / 私聊主动消息（会返回 HTTP 400「沙箱环境不能访问此资源」），因此不再提供沙箱开关，统一使用正式环境 `https://api.bot.qq.com`（可通过 `QQBOT_API_BASE` 覆盖）。宿主按官方机器人接口先向 `https://bots.qq.com/app/getAppAccessToken` 换取并缓存 access token，再调用 `/v2/groups/{openid}/messages` 或 `/v2/users/{openid}/messages` 主动发送文本消息（超过 1400 字自动分段、401 时刷新一次 token）；推送目标统一在「推送目标」区域配置：群聊可从梦璃插件最近日志里的群聊会话选择并自动填入 OpenID；私聊可从梦璃插件「绑定QQ」中的已绑定用户列表多选或勾选「全部已绑定用户」（包括后续新绑定，同一站点账号去重并优先取私聊绑定，其次取最近绑定），也可手动填写 OpenID。私聊选择多个或全部已绑定用户时，若事件载荷提供 `notifyUserIds`（字符串或列表，表示需要通知的站点用户 ID），则只推送给命中的已绑定用户；事件未指定通知用户时广播给全部已选绑定用户；群聊目标与手动填写的 OpenID 不受该筛选影响。问题反馈事件已携带需通知用户：反馈新增处理人通知新增的处理人，反馈移除处理人通知被移除的处理人，反馈结论通知提交人。API 地址可通过 `QQBOT_API_BASE`、`QQBOT_TOKEN_URL` 覆盖。每个渠道可设置名称、目标、备注与订阅事件（默认「全部事件」，也可只订阅部分平台或插件事件）；渠道停用后保留配置，仍可手动发送测试。「新建通知渠道」弹窗内可直接发送测试消息，无需先保存。其他机器人类型（钉钉、飞书、企业微信、通用 Webhook）不再展示、创建或分发。
+- **机器人通知**：仅支持「梦璃」（QQ 机器人），与「梦璃」插件联动：**仅当 `mengli` 插件启用并加载成功时**才在通知管理中显示「机器人通知」页签与统计卡片；梦璃停用后入口隐藏、渠道配置保留但暂停自动发送与测试（接口返回 409），重新启用后恢复。渠道仅保留 QQ 官方机器人类型，AppID / AppSecret 不会在通知管理中手动填写，也不会写入 `notification_bots` 渠道表；每次发送按固定优先级实时读取：① 梦璃桥接共用的 `qqbot.env`（可用 `QQBOT_ENV_FILE` 指定，默认检查 `~/.config/mengli/qqbot.env` 与 `/home/swustmc/.config/mengli/qqbot.env`，键名为 `QQBOT_APPID` / `QQBOT_SECRET`，兼容 `QQBOT_APP_ID` / `QQBOT_APP_SECRET`）；② 环境变量或 `.env`（`QQBOT_APPID` / `QQBOT_SECRET`，兼容 `QQBOT_APP_ID` / `QQBOT_APP_SECRET`）；③ 梦璃插件专用字段 `plugin_data(mengli, credentials)` 或 `plugin_data(mengli, settings).qqbot`（仅读取 `appId` / `appSecret`，不再递归扫描任意键）。上游凭据修改后下一次发送自动生效；全部来源缺失时接口返回 409，并说明已检查的来源和缺少的字段，页面同时展示凭据来源。当前私聊相关配置已临时隐藏并停用，仅支持群聊（`group`）目标；QQ 官方沙箱 API 不开放群聊 / 私聊主动消息（会返回 HTTP 400「沙箱环境不能访问此资源」），因此不再提供沙箱开关，统一使用正式环境 `https://api.bot.qq.com`（可通过 `QQBOT_API_BASE` 覆盖）。宿主按官方机器人接口先向 `https://bots.qq.com/app/getAppAccessToken` 换取并缓存 access token，再调用 `/v2/groups/{openid}/messages` 主动发送 Markdown 消息（私聊 `/v2/users/...` 暂已停用）（原生 Markdown 发送失败时自动回退纯文本；超过 1400 字自动分段、401 时刷新一次 token）；推送目标统一在「推送目标」区域配置：当前仅支持群聊目标，可从梦璃最近日志里的群聊会话选择并自动填入 OpenID，也可手动填写群聊 OpenID；原私聊渠道不再分发事件，编辑时需改为群聊或删除。私聊相关配置及已绑定用户选择已临时隐藏停用，后端也会拒绝创建/修改私聊目标并跳过旧私聊渠道的事件投递；后续恢复时再启用多选、全部已绑定用户与 `notifyUserIds` 智能匹配（问题反馈事件已携带所需通知用户）。API 地址可通过 `QQBOT_API_BASE`、`QQBOT_TOKEN_URL` 覆盖。每个渠道可设置名称、目标、备注与订阅事件（默认「全部事件」，也可只订阅部分平台或插件事件）；渠道停用后保留配置，仍可手动发送测试。「新建通知渠道」弹窗内可直接发送测试消息，无需先保存。其他机器人类型（钉钉、飞书、企业微信、通用 Webhook）不再展示、创建或分发。
 - **业务通知**：插件在 `plugin.json` 中声明 `notification` 通知能力后会自动注册到该页签，页面按清单展示插件信息（名称、版本、能力名称 / 描述、作者、插件 ID）、当前是否启用通知能力，并提供「前往通知管理」跳转按钮。该页只维护插件通知能力的统一总开关，不直接编辑各插件的详细通知配置；关闭后插件自动提醒与测试发送均停用。插件未启用或未加载成功时仍会显示卡片，但禁止切换并提示前往插件管理；插件被移除或删除通知能力声明后，重新扫描插件会自动从列表消失。内置「问题反馈」与「故障邮件通知」插件已按此约定适配，原有通知管理入口继续保留。
 - **消息模板**：标题模板和正文模板用于梦璃（QQ 机器人）通知消息，留空保存会恢复默认模板。支持 `{siteName}`、`{title}`、`{content}`、`{event}`、`{eventLabel}`、`{time}`、`{url}` 以及事件字段 `{username}`、`{nickname}`、`{email}`、`{textureName}`、`{textureType}`、`{playerName}` 等变量；模板页提供实时预览和点击插入变量。
-- **事件分发与插件通知事件**：平台内置事件包括 `user.registered`（新用户注册）、`user.password_reset`（密码重置）、`user.email.changed`（邮箱变更）、`texture.uploaded`（新材质上传）、`player.created`（新角色创建）。事件由宿主事件总线分发到所有启用的梦璃（QQ 机器人）渠道，通知任务在后台线程执行，不阻塞注册、上传等主流程。插件可通过 `PluginContext.registerNotificationEvent(event, label, description)` 注册自己的通知事件（例如 `feedback.created`），再通过 `PluginContext.emitNotification(event, title, content)` 或 `emitNotification(event, payload)` 触发；`payload` 支持 `title`、`content`、`message`、`url`、`notifyUserIds`（需通知的站点用户 ID 列表，用于私聊绑定用户目标的路由匹配）及自定义模板变量。插件注册的事件会出现在「机器人通知 → 已接入通知事件」中，可在通知渠道的订阅事件里勾选（选择「全部事件」会连同后续新增事件一起接收），插件停用或卸载后自动移除；已注册事件不能覆盖平台内置事件或 `mail.*` 事件。当前已接入的插件事件：
+- **事件分发与插件通知事件**：平台内置事件包括 `user.registered`（新用户注册）、`user.password_reset`（密码重置）、`user.email.changed`（邮箱变更）、`texture.uploaded`（新材质上传）、`player.created`（新角色创建）。事件由宿主事件总线分发到所有启用的梦璃（QQ 机器人）渠道，通知任务在后台线程执行，不阻塞注册、上传等主流程。插件可通过 `PluginContext.registerNotificationEvent(event, label, description)` 注册自己的通知事件（例如 `feedback.created`），再通过 `PluginContext.emitNotification(event, title, content)` 或 `emitNotification(event, payload)` 触发；`payload` 支持 `title`、`content`、`message`、`url`、`notifyUserIds`（需通知的站点用户 ID 列表，用于私聊绑定用户目标的路由匹配）及自定义模板变量。插件注册的事件会出现在「机器人通知 → 已接入通知事件」中，可在通知渠道的订阅事件里勾选（选择「全部事件」会连同后续新增事件一起接收；订阅事件选择器按平台内置与各插件分组展示，分组支持折叠且默认折叠，支持按插件全选并显示已选数量；插件停用或卸载后自动移除）；已注册事件不能覆盖平台内置事件或 `mail.*` 事件。当前已接入的插件事件：
   - **皮肤站接入（梦璃插件）**：`mengli.bind`（皮肤站账号绑定），QQ 用户通过梦璃完成皮肤站账号绑定时触发。
   - **MC 服务器实时播报（minecraft-server 插件）**：`minecraft.server.online`、`minecraft.server.offline`、`minecraft.player.join`、`minecraft.player.leave`，根据 MC 服务器心跳上报实时播报服务器上线 / 离线与玩家进入 / 离开。
-  - **MC 新闻推送（mc-news 插件）**：`mc-news.published`，轮询发现并自动推送新文章时触发（首次建立基线或仅爬取不推送时不触发）。
+  - **MC 新闻推送（mc-news 插件）**：`mc-news.published`，轮询发现并自动推送新文章时触发（首次建立基线或仅爬取不推送时不触发）；在插件设置中开启「推送时使用机器人通知」后，自动推送和动态页手动推送都会触发，且受平台「业务通知 → MC 新闻推送通知」总开关控制。
   - **问题反馈（feedback 插件）**：`feedback.created`（新反馈提交）、`feedback.assignee.added`（新增处理人）、`feedback.assignee.removed`（移除处理人）、`feedback.concluded`（状态变更为已解决或不予处理）。
 - **通知记录**：只展示平台对外发送邮件的记录，包括注册 / 找回密码 / 修改密码 / 更换邮箱验证码邮件、插件通过 `ctx.sendMail` 发送的邮件与通知管理测试邮件；记录类型、邮件主题（`mail.verify.register`、`mail.verify.reset`、`mail.verify.change_password`、`mail.verify.change_email`、`mail.test`、`mail.send`）、发送说明、收件人（脱敏）、发送结果、耗时与错误信息，不记录验证码明文。支持按仅失败与关键词筛选、分页查看详情和清空记录，最多保留最近 1000 条平台外发邮件记录。管理员订阅事件的历史投递与机器人发送记录不再显示在该页。
 - **权限**：`system:notification:view`、`system:notification:edit`、`system:notification:test`。升级后自动授予内置管理员角色并添加「系统 → 通知管理」菜单；可在角色管理中按需分配给其他角色。测试发送权限与编辑权限独立，可只授予值班管理员测试权限。
@@ -166,7 +166,7 @@ PUT    /api/admin/notifications/templates
 POST   /api/admin/notifications/bots
 PUT    /api/admin/notifications/bots/:id
 DELETE /api/admin/notifications/bots/:id
-GET    /api/admin/notifications/bots/mengli-targets   梦璃最近群聊/私聊会话与已绑定用户（仅梦璃启用时可用）
+GET    /api/admin/notifications/bots/mengli-targets   梦璃最近群聊会话（仅梦璃启用时可用；已绑定用户数据保留供后续恢复私聊）
 POST   /api/admin/notifications/bots/test
 POST   /api/admin/notifications/bots/:id/test
 GET    /api/admin/notifications/logs
@@ -340,6 +340,38 @@ plugin-src/mc-wiki/build.sh      # Windows: plugin-src\mc-wiki\build.bat
 ```
 
 产物为 `plugins/mc-wiki/`（可直接运行）和 `plugin-src/mc-wiki/mc-wiki.jar`（可在插件管理页上传安装）。源码位于 `plugin-src/mc-wiki/`。
+
+## MC 新闻推送
+
+`plugins/mc-news/` 移植自 YuDream 的 MC 新闻推送插件。入口为 `#/plugin/mc-news`，管理员入口为 `#/plugin/mc-news?tab=admin`。
+
+- **新闻源**：内置 minecraft.net 官网新闻与两条 feedback.minecraft.net（Zendesk）版本文章源，可增删改、启停。关键词规则按格编辑，支持「收录 / 排除」「标题或摘要 / 标题 / 摘要 / 链接」以及「包含这几个字 / 通配符 / 正则」三种匹配方式，保存时拼成原插件的 `text / glob / re` 紧凑语法。每格规则还可以设置**归类名称**和**自动推送**开关：命中的新闻会带上归类标签；取消自动推送后只抓取并展示，不进入自动轮询推送队列（仍可手动推送）。新闻源配置持久化在插件数据目录，重载插件不会把关键词重置为内置默认值。
+- **轮询与去重**：按设置间隔抓取全部启用源，按原始 id、规范化标题、规范化链接三重指纹去重；首次运行默认只建立基线，避免装好即推送。推送失败的条目进入未送达队列，后续轮询自动补推。动态卡片只展示文字摘要，图片和视频在独立正文页加载。动态列表支持按新闻源归类筛选（所有人可用）；按具体新闻源筛选仅管理员可见。页面使用单个「立即轮询」按钮，旁边的「抓取后推送」勾选框独立控制本轮是否推送；取消勾选时只更新新闻列表。删除动态默认写入忽略名单：该新闻不再推送，但新闻源仍然包含它时会随下一次轮询回填首页并标记为「已忽略」。删除时可勾选「标记为未推送」，该条会加入未送达队列，下一次轮询作为补推条目自动推送，即使当前关键词规则设为仅爬取。轮询与缓存设置中的「每轮爬取条数」按动态去重后的新条目计数，超出部分不登记去重记忆，留到下一轮继续处理；该数值同时作为每轮 AI 处理条数上限。
+- **正文与 AI 回退**：轮询先落库标题并立即显示，再用 4 个并发任务抓取正文、异步推送；不推送的轮询也会在后台预抓正文（条数由「每轮爬取条数」控制），状态显示「后台抓取正文」，抓到的正文逐条回写缓存。列表接口使用 15 秒超时、正文使用 20 秒超时，单个慢源不会无限阻塞整轮。正文完整爬取，不再按字数截断；以 Markdown 保存，保留原文的一至四级标题、加粗、列表、段落、图片与视频，并自动截掉「分享这个故事 / Share this story」及之后的页面尾部。正文格式升级后会自动清理旧缓存，打开正文时按新格式重新抓取，确保图片与视频不会沿用旧正文。点击动态卡片进入独立正文页，图片与视频统一经服务端媒体代理加载并缓存到插件数据目录，访问者网络无法直连官网图床时也能正常显示；直链视频使用原生播放器，YouTube / Vimeo 等嵌入视频使用受限 iframe，并垫一张代理封面；一级标题及其内容始终展开，二级标题拆成圆角折叠卡片，首个区块默认展开。卡片下方「摘要」按钮打开 AI 摘要弹窗，管理员可在弹窗内「重新生成摘要」，不受轮询配额限制；「原文」直接跳转原链接。Webhook 载荷除完整 Markdown 正文外，还会额外提供 `images` 与 `videos` 数组，方便不支持 Markdown 的接收端使用。推送前会抓取文章正文并交给 AI 摘要（完整正文，不再截取），AI 未配置、调用失败或本轮配额用尽时直接使用完整正文 Markdown（`{{body}}` 依次回退 AI 摘要 → 正文原文 → 官方摘要）。轮询状态会显示「抓取新闻列表 / 抓取正文 / 推送」阶段。对于仅爬取、已忽略或其他不再自动推送的新闻，只要本地没有 AI 摘要，后台预抓时也会补生成摘要。
+- **推送目标**：支持通用 HTTP Webhook 与平台机器人通知。管理员维护全局 Webhook，登录用户可在「我的 Webhook」维护个人目标（每人最多 5 个）；同一地址的多个目标会自动合并为一次投递。手动推送已推送过或已删除/忽略的新闻时只给出提示，不会禁止推送；忽略状态只约束后续自动推送。插件清单声明了平台通知能力 `MC 新闻推送通知`，注册事件 `mc-news.published`；在「推送设置」勾选「推送时使用机器人通知」（默认开启）后，自动轮询推送和动态页手动推送都会通过平台「通知管理 → 机器人通知」中已启用并订阅该事件的渠道发送；关闭平台「业务通知 → MC 新闻推送通知」总开关也会停止发送。
+- **本地测试 Webhook**：插件会自动创建一个「本地测试 Webhook」目标，地址为 `http://127.0.0.1:<PORT>/api/plugins/mc-news/dev/webhook`。推送到该地址时直接写入插件内接收器（避免同进程 HTTP 回环），可在「推送目标 → 查看接收记录」中查看最近 50 条推送内容。
+- **AI 能力**：可选接入任意 OpenAI 兼容的 `/chat/completions` 接口，AI 摘要与正文翻译共用同一套接口、Key、模型和提示词。总开关「启用 AI 能力」下方可分别开启「启用摘要能力」和「使用翻译能力」；关闭摘要后不再生成或手动重生成摘要，关闭翻译后正文页不显示翻译入口、轮询也不再预翻译。管理端「推送设置 → AI 能力」可分别编辑摘要提示词与翻译提示词，留空恢复内置默认；「测试连接」按钮位于板块右上角，可用当前表单值直接验证地址、Key 与模型是否可用。使用 OpenCode Go 时填写 `https://opencode.ai/inference/go/openai/v1`，插件会自动附加 `x-opencode-session`；未配置、超时或失败时摘要回退正文原文、翻译提示失败。
+- **AI 翻译**：启用 AI 后，正文页提供「原文 / 全文翻译 / 逐段翻译 / 双文对比」四种模式。后端只生成一份逐段译文，全文翻译由同一份逐段译文拼接，媒体块沿用原文位置（图片/视频不会集中到文首或丢失），双文对比也复用同一份结果，不会为三种模式重复调用 AI；对比视图中的纯媒体块跨两栏平铺展示。正文抓取完成时就会在后台异步启动翻译，AI 调用最多 4 路并发；正文页请求翻译时接口按已完成段落逐步返回，前端先显示已有译文并持续补齐，不必等整篇译完。译文按文章与正文内容哈希持久化到 `mc_news_translations.json`，重新打开正文或重载插件后直接读取，正文更新后才重新生成。翻译失败时自动切回原文，只在右下角提示错误。翻译时显示「中文翻译由AI提供，不保证准确率，相关译名请以官方为准」。
+- **消息模板**：支持 `{{title}}`、`{{body}}`、`{{aiSummary}}`、`{{content}}`、`{{url}}` 等占位符，可在后台预览。
+
+数据位置与接口：
+
+```text
+data/plugin-data/mc-news/     settings/sources/targets/seen/logs/translations 等 JSON 文档
+data/plugin-data/mc-news/media/  正文图片/视频代理缓存
+GET  /api/plugins/mc-news/news                 新闻动态（分页、来源、关键词）
+GET  /api/plugins/mc-news/media?url=…           正文媒体代理（服务端下载并缓存）
+GET  /api/plugins/mc-news/me/webhooks          个人 Webhook（需登录）
+GET  /api/plugins/mc-news/admin/*              管理接口（仅管理员）
+```
+
+重新构建插件：
+
+```bash
+plugin-src/mc-news/build.sh      # Windows: plugin-src\mc-news\build.bat
+```
+
+产物为 `plugins/mc-news/`（可直接运行）和 `plugin-src/mc-news/mc-news.jar`（可在插件管理页上传安装）。源码位于 `plugin-src/mc-news/`。
 
 ## 社团活动
 

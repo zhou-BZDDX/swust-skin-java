@@ -6,7 +6,12 @@ import cn.edu.swust.mc.skin.plugin.SkinPlugin;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -18,13 +23,15 @@ import java.util.concurrent.TimeUnit;
  * MC 新闻推送：轮询 Minecraft 官网新闻与反馈隧道版本文章，与已见缓存对比，
  * 新内容经可选的 OpenAI 兼容 AI 整合后推送到 Webhook。
  *
- * <p>宿主没有机器人消息通道，因此原插件的群聊/私信推送在本平台统一改为 Webhook 投递；
+ * <p>新闻推送到 Webhook，并可同时通过平台「通知管理 → 机器人通知」发送；
  * AI 能力改为在设置中填写 OpenAI 兼容接口。其余轮询、去重、模板、日志与手动推送行为保持一致。
  */
 public final class McNewsPlugin implements SkinPlugin {
     private static final long TICK_SECONDS = 60;
     /** 正文格式版本：2 起正文包含图片/视频且不再截断；3 起视频按播放器渲染。升级后清理旧正文按需重抓。 */
     private static final int CONTENT_FORMAT_VERSION = 3;
+    private static final DateTimeFormatter NOTIFY_TIME =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
 
     private ScheduledExecutorService scheduler;
     private ExecutorService manualPollExecutor;
@@ -45,7 +52,7 @@ public final class McNewsPlugin implements SkinPlugin {
             }
         }
         ctx.registerNotificationEvent("mc-news.published", "MC 新闻推送",
-                "MC 新闻推送发现并自动推送新文章时触发");
+                "MC 新闻推送自动或手动推送文章时触发");
         NewsSourceService sources = new NewsSourceService(store);
         NewsTargetService targets = new NewsTargetService(store);
         NewsTemplateService templates = new NewsTemplateService();
@@ -66,7 +73,12 @@ public final class McNewsPlugin implements SkinPlugin {
                 translationExecutor);
         NewsPipeline pipeline = new NewsPipeline(store, settings, sources, targets,
                 fetch, templates, ai, translation, push, contentExecutor,
-                article -> emitNewsNotification(ctx, article));
+                article -> {
+                    if (!settings.botNotificationEnabled() || !ctx.notificationCapabilityEnabled()) {
+                        return;
+                    }
+                    emitNewsNotification(ctx, article);
+                });
         NewsMediaService media = new NewsMediaService(ctx.dataDir(), mediaExecutor);
 
         sources.seedBuiltinsIfEmpty();
@@ -138,9 +150,32 @@ public final class McNewsPlugin implements SkinPlugin {
             if (content.length() > 0) content.append("\n\n");
             content.append("原文：").append(article.url().trim());
         }
+        List<String> meta = new ArrayList<>();
+        if (article.sourceName() != null && !article.sourceName().isBlank()) {
+            meta.add(article.sourceName().trim());
+        }
+        if (article.category() != null && !article.category().isBlank()) {
+            meta.add(article.category().trim());
+        }
+        long publishedAt = article.publishedAt() > 0 ? article.publishedAt() : article.discoveredAt();
+        if (publishedAt > 0) {
+            meta.add(NOTIFY_TIME.format(Instant.ofEpochMilli(publishedAt)));
+        }
+        StringBuilder markdown = new StringBuilder();
+        markdown.append("# ").append(title).append("\n\n");
+        if (!meta.isEmpty()) {
+            markdown.append("> ").append(String.join(" · ", meta)).append("\n\n");
+        }
+        if (!summary.isBlank()) {
+            markdown.append(summary.replaceAll("(?m)^\\s*•\\s*", "- ")).append("\n\n");
+        }
+        if (article.url() != null && !article.url().isBlank()) {
+            markdown.append("[点击查看原文](").append(article.url().trim()).append(")");
+        }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("title", title);
         payload.put("content", content.toString());
+        payload.put("markdown", markdown.toString().trim());
         payload.put("url", article.url() == null ? "" : article.url());
         payload.put("articleId", article.id() == null ? "" : article.id());
         payload.put("sourceId", article.sourceId() == null ? "" : article.sourceId());

@@ -2027,7 +2027,9 @@ export async function mount(root, ctx) {
           <div class="mcnews-inline">
             <label class="mcnews-check"><input type="checkbox" data-field="enabled" ${settings.enabled !== false ? 'checked' : ''}> 启用定时轮询</label>
             <label class="mcnews-check"><input type="checkbox" data-field="pushOnFirstPoll" ${settings.pushOnFirstPoll ? 'checked' : ''}> 首次轮询也推送</label>
+            <label class="mcnews-check"><input type="checkbox" data-field="botNotificationEnabled" ${settings.botNotificationEnabled !== false ? 'checked' : ''}> 推送时使用机器人通知</label>
           </div>
+          <span class="mcnews-form-hint">机器人通知使用平台「通知管理 → 机器人通知」中已启用并订阅「MC 新闻推送通知」的渠道；自动轮询与动态页手动推送都会触发。</span>
           <div class="mcnews-form-grid is-3">
             <div class="mcnews-form-row">
               <label>轮询间隔（分钟）</label>
@@ -2172,6 +2174,7 @@ export async function mount(root, ctx) {
         pollIntervalMinutes: Number(field('pollIntervalMinutes').value),
         cacheSize: Number(field('cacheSize').value),
         pollCrawlLimit: Number(field('pollCrawlLimit').value),
+        botNotificationEnabled: field('botNotificationEnabled').checked,
         aiEnabled: field('aiEnabled').checked,
         aiSummaryEnabled: field('aiSummaryEnabled').checked,
         aiTranslationEnabled: field('aiTranslationEnabled').checked,
