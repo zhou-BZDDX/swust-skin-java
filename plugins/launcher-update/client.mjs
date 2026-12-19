@@ -64,6 +64,7 @@ export async function mount(root, ctx) {
     const stable = current.stable;
     const beta = current.beta;
     const releases = (data && data.releases) || [];
+    const retention = (data && data.retention) || { stable: 2, beta: 5 };
     const fingerprint = (data && data.keyFingerprint) || '';
     const latest = stable || beta;
     root.innerHTML = `${STYLE}
@@ -130,7 +131,7 @@ export async function mount(root, ctx) {
           </section>
           <section class="lu-card">
             <h2>历史版本</h2>
-            <p>保留发布记录，可回滚；回滚不会删除文件。</p>
+            <p>自动保留最近 ${Number(retention.stable) || 2} 个稳定版与 ${Number(retention.beta) || 5} 个测试版，当前版本始终保留；可回滚，回滚不会删除文件。</p>
             <div class="lu-list">
               ${releases.length ? releases.map((item) => `
                 <div class="lu-release">
