@@ -29,6 +29,15 @@ function passwordField(name, label, autocomplete) {
   `;
 }
 
+function consentField(checked) {
+  return `
+    <label class="auth-consent">
+      <input type="checkbox" name="agree" ${checked ? 'checked' : ''} />
+      <span>我已阅读并同意 <a href="#/terms" target="_blank" rel="noopener">《使用条款》</a>、<a href="#/privacy" target="_blank" rel="noopener">《隐私声明》</a> 与 <a href="#/content-policy" target="_blank" rel="noopener">《内容规范》</a></span>
+    </label>
+  `;
+}
+
 export async function render(root, ctx) {
   const next = safeNext(ctx.query.next);
   if (ctx.user) {
@@ -77,6 +86,32 @@ export async function render(root, ctx) {
 
   const formHost = root.querySelector('[data-auth-form]');
   const tabButtons = [...root.querySelectorAll('[data-tab]')];
+  let consentChecked = false;
+
+  function bindConsent(form) {
+    const box = form?.elements?.agree;
+    if (!box) return;
+    box.addEventListener('change', () => {
+      consentChecked = Boolean(box.checked);
+      if (box.checked) {
+        box.removeAttribute('aria-invalid');
+        const errorBox = formHost.querySelector('[data-form-error]');
+        if (errorBox) errorBox.hidden = true;
+      }
+    });
+  }
+
+  function requireConsent(form) {
+    const box = form?.elements?.agree;
+    if (box && !box.checked) {
+      box.setAttribute('aria-invalid', 'true');
+      showError('请先阅读并同意《使用条款》《隐私声明》与《内容规范》');
+      box.focus();
+      return false;
+    }
+    if (box) box.removeAttribute('aria-invalid');
+    return true;
+  }
 
   function renderLoginForm() {
     clearCodeTimer();
@@ -99,12 +134,15 @@ export async function render(root, ctx) {
           </div>
         </label>
         <p class="auth-switch auth-forgot-link"><button class="link-button" type="button" data-tab-link="forgot">忘记密码？</button></p>
+        ${consentField(consentChecked)}
         <div class="form-error" data-form-error hidden></div>
         <button class="btn btn-primary btn-block btn-lg" type="submit">${icon('sparkles')}登录星空社</button>
       </form>
       <p class="auth-switch">还没有账号？<button class="link-button" data-tab-link="register">注册一个</button></p>
     `;
-    formHost.querySelector('form').addEventListener('submit', handleLogin);
+    const form = formHost.querySelector('form');
+    bindConsent(form);
+    form.addEventListener('submit', handleLogin);
   }
 
   function renderRegisterForm() {
@@ -158,12 +196,14 @@ export async function render(root, ctx) {
           <input type="password" name="confirm" autocomplete="new-password" required minlength="6" placeholder="再次输入密码" />
         </label>
         <p class="field-hint">用户名为 3–16 位字母、数字或下划线；密码至少 6 位，且包含大小写字母、数字中的至少两类。</p>
+        ${consentField(consentChecked)}
         <div class="form-error" data-form-error hidden></div>
         <button class="btn btn-primary btn-block btn-lg" type="submit">${icon('star')}创建账号</button>
       </form>
       <p class="auth-switch">已经是社员？<button class="link-button" data-tab-link="login">直接登录</button></p>
     `;
     const form = formHost.querySelector('form');
+    bindConsent(form);
     form.addEventListener('submit', handleRegister);
     const sendButton = form.querySelector('[data-send-code]');
     sendButton?.addEventListener('click', () => sendCode(form, sendButton));
@@ -348,6 +388,7 @@ export async function render(root, ctx) {
     const email = form.elements.email.value.trim().toLowerCase();
     const errorBox = formHost.querySelector('[data-form-error]');
     errorBox.hidden = true;
+    if (!requireConsent(form)) return;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
       showError('请先输入有效的邮箱地址');
       form.elements.email.focus();
@@ -394,6 +435,7 @@ export async function render(root, ctx) {
     const form = event.currentTarget;
     const errorBox = formHost.querySelector('[data-form-error]');
     errorBox.hidden = true;
+    if (!requireConsent(form)) return;
     const identifier = form.elements.identifier.value.trim();
     const password = form.elements.password.value;
     if (!identifier || !password) {
@@ -438,6 +480,7 @@ export async function render(root, ctx) {
     const form = event.currentTarget;
     const errorBox = formHost.querySelector('[data-form-error]');
     errorBox.hidden = true;
+    if (!requireConsent(form)) return;
     const username = form.elements.username.value.trim();
     const nickname = form.elements.nickname?.value.trim() || '';
     const email = form.elements.email.value.trim();

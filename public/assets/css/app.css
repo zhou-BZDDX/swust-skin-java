@@ -3226,6 +3226,44 @@ body.is-auth .site-main {
   margin-top: 4px;
 }
 
+.auth-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: -2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.75;
+  cursor: pointer;
+  user-select: none;
+}
+
+.auth-consent input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--navy);
+  cursor: pointer;
+}
+
+.auth-consent input[type="checkbox"][aria-invalid="true"] {
+  outline: 2px solid rgba(180, 75, 75, 0.55);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.auth-consent a {
+  color: var(--navy);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.auth-consent a:hover {
+  color: var(--gold-deep);
+}
+
 .auth-switch {
   margin-top: 20px;
   text-align: center;
