@@ -140,6 +140,7 @@ function domainInviteHtml(domain) {
         </div>
         <div class="domain-invite-actions">
           <a class="btn btn-primary" href="${ui.escapeHtml(addUrl)}">${icon('external')}添加到启动器</a>
+          <a class="btn btn-hero-ghost" href="/launcher.html" title="查看并下载星启启动器">${icon('download')}下载启动器</a>
           <button class="btn btn-hero-ghost" type="button" data-action="copy-domain-invite">${icon('copy')}复制邀请</button>
         </div>
         <p class="domain-invite-hint">也可以把上方邀请拖进启动器，或粘贴到「添加域」。</p>
