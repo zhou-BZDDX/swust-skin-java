@@ -33,7 +33,7 @@ function consentField(checked) {
   return `
     <label class="auth-consent">
       <input type="checkbox" name="agree" ${checked ? 'checked' : ''} />
-      <span>我已阅读并同意 <a href="#/terms" target="_blank" rel="noopener">《使用条款》</a>、<a href="#/privacy" target="_blank" rel="noopener">《隐私声明》</a> 与 <a href="#/content-policy" target="_blank" rel="noopener">《内容规范》</a></span>
+      <span>我已阅读并同意<a href="#/terms" target="_blank" rel="noopener">《使用条款》</a>、<a href="#/privacy" target="_blank" rel="noopener">《隐私声明》</a>与<a href="#/content-policy" target="_blank" rel="noopener">《内容规范》</a></span>
     </label>
   `;
 }

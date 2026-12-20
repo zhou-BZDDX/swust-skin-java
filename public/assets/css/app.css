@@ -5931,11 +5931,25 @@ body.is-auth .site-main {
 .legal-content ol {
   margin: 0 0 14px;
   padding-left: 22px;
-  color: var(--muted);
+  color: var(--text);
+}
+
+.legal-content ul {
+  list-style: disc;
+}
+
+.legal-content ol {
+  list-style: decimal;
 }
 
 .legal-content li {
   margin: 6px 0;
+  padding-left: 2px;
+}
+
+.legal-content li::marker {
+  color: var(--gold-deep);
+  font-weight: 700;
 }
 
 .legal-content strong {
