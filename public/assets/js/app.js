@@ -970,6 +970,32 @@ async function bootstrap() {
   }
 }
 
+function initBackToTop() {
+  const button = document.getElementById('back-to-top');
+  if (!button) return;
+  let queued = false;
+  const update = () => {
+    const top = window.scrollY || document.documentElement.scrollTop || 0;
+    button.classList.toggle('is-visible', top > 320);
+  };
+  const requestUpdate = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      update();
+    });
+  };
+  window.addEventListener('scroll', requestUpdate, { passive: true });
+  window.addEventListener('resize', requestUpdate, { passive: true });
+  window.addEventListener('hashchange', requestUpdate);
+  button.addEventListener('click', () => {
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  });
+  update();
+}
+
 initCustomSelects();
 initTableResize();
+initBackToTop();
 bootstrap();
