@@ -15,6 +15,7 @@ import { render as renderUpload } from './pages/upload.js';
 import { render as renderProfile } from './pages/profile.js';
 import { render as renderAdmin } from './pages/admin.js';
 import { render as renderPlugin } from './pages/plugin.js';
+import { renderLegal } from './pages/legal.js';
 
 const state = {
   user: null,
@@ -614,6 +615,12 @@ function renderFooter() {
         ${serverPlugin ? `<a href="#/plugin/${encodeURIComponent(serverPlugin.id)}">${ui.escapeHtml(serverPlugin.nav.title || '服务器')}</a>` : ''}
         ${state.user?.isAdmin ? '<a href="#/admin">管理后台</a>' : ''}
       </div>
+      <nav class="footer-links footer-legal-links" aria-label="条款与隐私">
+        <span class="footer-links-title">条款与合规</span>
+        <a href="#/terms">使用条款</a>
+        <a href="#/privacy">隐私声明</a>
+        <a href="#/content-policy">内容规范</a>
+      </nav>
       <div class="footer-meta">
         <span>联机认证</span>
         <code>${ui.escapeHtml(yggdrasil)}</code>
@@ -796,6 +803,9 @@ async function handleRoute() {
   if (path === '/') render = renderHome;
   else if (path === '/login') render = renderLogin;
   else if (path === '/launcher-login') render = renderLauncherLogin;
+  else if (path === '/terms') render = (root, routeCtx) => renderLegal(root, routeCtx, 'terms');
+  else if (path === '/privacy') render = (root, routeCtx) => renderLegal(root, routeCtx, 'privacy');
+  else if (path === '/content-policy') render = (root, routeCtx) => renderLegal(root, routeCtx, 'content-policy');
   else if (path === '/library') render = renderLibrary;
   else if (path === '/players') render = renderPlayers;
   else if (path === '/closet') render = renderCloset;

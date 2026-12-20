@@ -24,7 +24,11 @@
     .notes { margin-top:26px; padding-top:20px; border-top:1px solid var(--line); white-space:pre-wrap; color:var(--muted); font-size:13px; line-height:1.85; }
     .empty { color:var(--muted); }
     .error { color:#b44b4b; }
-    footer { max-width:960px; margin:0 auto; padding:0 22px 40px; color:var(--muted); font-size:11px; }
+    footer { max-width:960px; margin:0 auto; padding:0 22px 40px; color:var(--muted); font-size:11px; line-height:1.9; }
+    footer a { color:var(--muted); text-decoration:underline; text-underline-offset:2px; }
+    footer a:hover { color:var(--navy); }
+    footer .footer-legal { display:inline-flex; flex-wrap:wrap; gap:4px 10px; }
+    footer .footer-legal a { text-decoration:none; }
   </style>
 </head>
 <body>
@@ -41,7 +45,7 @@
       <div id="actions" class="actions"></div>
       <div id="notes" class="notes"></div>
     </section>
-    <footer>© 西南科技大学 Minecraft 星空社 · 仅从本站下载启动器，避免使用来源不明的安装包。</footer>
+    <footer>© 西南科技大学 Minecraft 星空社 · 仅从本站下载启动器，避免使用来源不明的安装包。<span class="footer-legal"> <a href="/#/terms">使用条款</a> · <a href="/#/privacy">隐私声明</a> · <a href="/#/content-policy">内容规范</a></span></footer>
   </main>
   <script src="/assets/js/launcher-download.js" defer></script>
 </body>
