@@ -14,10 +14,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
@@ -33,6 +36,59 @@ public final class Plugins {
     private final Config config;
     private final Map<String, Record> records = new LinkedHashMap<>();
     private final List<Map<String, Object>> scanErrors = new ArrayList<>();
+
+    /**
+     * 插件类加载器：插件实现类优先从插件目录加载，避免核心 JAR 中内置的同名插件类
+     * 覆盖管理员新上传的版本（否则重启或重载后会退回本地旧版本）。
+     * 宿主 API（cn.edu.swust.mc.skin.plugin.*）和其他宿主类仍由父加载器提供。
+     */
+    private static final class PluginClassLoader extends URLClassLoader {
+        PluginClassLoader(URL[] urls, ClassLoader parent) {
+            super(urls, parent);
+        }
+
+        private static boolean parentFirst(String name) {
+            if (name.startsWith("java.") || name.startsWith("javax.") || name.startsWith("jdk.")
+                    || name.startsWith("sun.") || name.startsWith("com.sun.")) {
+                return true;
+            }
+            return name.startsWith("cn.edu.swust.mc.skin.")
+                    && !name.startsWith("cn.edu.swust.mc.skin.plugins.");
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> type = findLoadedClass(name);
+                if (type == null) {
+                    if (parentFirst(name)) {
+                        type = super.loadClass(name, false);
+                    } else {
+                        try {
+                            type = findClass(name);
+                        } catch (ClassNotFoundException e) {
+                            type = super.loadClass(name, false);
+                        }
+                    }
+                }
+                if (resolve) resolveClass(type);
+                return type;
+            }
+        }
+
+        @Override
+        public URL getResource(String name) {
+            URL local = findResource(name);
+            return local != null ? local : super.getResource(name);
+        }
+
+        @Override
+        public Enumeration<URL> getResources(String name) throws IOException {
+            LinkedHashSet<URL> urls = new LinkedHashSet<>(Collections.list(findResources(name)));
+            urls.addAll(Collections.list(super.getResources(name)));
+            return Collections.enumeration(urls);
+        }
+    }
 
     private static final class PluginRoute {
         String method;
@@ -89,6 +145,8 @@ public final class Plugins {
         dirs.sort(Comparator.comparing(path -> path.getFileName().toString()));
 
         for (Path dir : dirs) {
+            String dirId = dir.getFileName().toString().toLowerCase(Locale.ROOT);
+            if (!config.pluginsOnly.isEmpty() && !config.pluginsOnly.contains(dirId)) continue;
             Path manifestFile = dir.resolve("plugin.json");
             if (!Files.isRegularFile(manifestFile)) continue;
             Map<String, Object> manifest;
@@ -176,12 +234,12 @@ public final class Plugins {
         if (!record.enabled) throw Web.forbidden("插件未启用");
         record.error = null;
         String mainClass = string(record.manifest.get("mainClass"));
-        if (mainClass.isEmpty()) {
+        if (mainClass.isEmpty() || config.pluginsServerDisabled.contains(id.toLowerCase(Locale.ROOT))) {
             record.loaded = true;
             return record;
         }
         try {
-            URLClassLoader loader = new URLClassLoader(new URL[]{record.dir.toUri().toURL()},
+            URLClassLoader loader = new PluginClassLoader(new URL[]{record.dir.toUri().toURL()},
                     Plugins.class.getClassLoader());
             Class<?> type = Class.forName(mainClass, true, loader);
             if (!SkinPlugin.class.isAssignableFrom(type)) {

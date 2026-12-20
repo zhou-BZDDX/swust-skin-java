@@ -6,7 +6,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public final class Config {
     public final Path root;
@@ -17,6 +20,10 @@ public final class Config {
     public final Path dataDir;
     public final Path publicDir;
     public final Path pluginsDir;
+    /** 仅扫描指定插件目录（逗号分隔，按插件目录名匹配）；为空时扫描全部。 */
+    public final Set<String> pluginsOnly;
+    /** 扫描并展示这些插件（含前端资源），但不在当前服务中加载其 Java 主类。 */
+    public final Set<String> pluginsServerDisabled;
     public final String sessionCookie = "swust_session";
     public final int sessionDays = 14;
     public final boolean trustProxy;
@@ -64,6 +71,8 @@ public final class Config {
         this.dataDir = root.resolve(env("DATA_DIR", "data")).normalize();
         this.publicDir = root.resolve("public").normalize();
         this.pluginsDir = root.resolve(env("PLUGINS_DIR", "plugins")).normalize();
+        this.pluginsOnly = csvSet(env("PLUGINS_ONLY", ""));
+        this.pluginsServerDisabled = csvSet(env("PLUGINS_SERVER_DISABLED", ""));
         this.trustProxy = "1".equals(env("TRUST_PROXY", "0"));
         this.seedDemo = !"0".equals(env("SEED_DEMO", "1"));
         this.adminUsername = env("ADMIN_USERNAME", "admin").trim();
@@ -157,6 +166,15 @@ public final class Config {
         String value = System.getenv(key);
         if (value != null) return value;
         return DOT_ENV.getOrDefault(key, fallback);
+    }
+
+    private static Set<String> csvSet(String value) {
+        Set<String> out = new LinkedHashSet<>();
+        for (String part : String.valueOf(value == null ? "" : value).split(",")) {
+            String id = part.trim().toLowerCase(Locale.ROOT);
+            if (!id.isEmpty()) out.add(id);
+        }
+        return out;
     }
 
     private static String firstNonBlank(String... values) {

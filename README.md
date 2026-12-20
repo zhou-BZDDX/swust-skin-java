@@ -185,6 +185,8 @@ DELETE /api/admin/notifications/logs
 | `BASE_URL` | `http://localhost:<PORT>` | 对外访问地址，**Yggdrasil 材质 URL 与签名域名依赖它** |
 | `DATA_DIR` | `./data` | SQLite、材质文件、RSA 密钥目录 |
 | `PLUGINS_DIR` | `./plugins` | 插件目录 |
+| `PLUGINS_ONLY` | 空 | 仅扫描并加载指定目录名的插件（逗号分隔）；供独立面板等服务共享插件目录时使用 |
+| `PLUGINS_SERVER_DISABLED` | 空 | 仍扫描提供前端资源，但不在当前服务加载其 Java 主类（逗号分隔） |
 | `ADMIN_USERNAME` | `admin` | 首次启动创建的管理员用户名 |
 | `ADMIN_EMAIL` | `admin@example.com` | 首次启动创建的管理员邮箱 |
 | `ADMIN_PASSWORD` | `swustmc2026` | 首次启动创建的管理员密码 |
