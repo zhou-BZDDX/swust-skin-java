@@ -96,6 +96,8 @@ public final class LauncherDomainPlugin implements SkinPlugin {
         context.registerRoute("GET", "/curseforge", this::curseforgeRelay);
         context.registerRoute("GET", "/pack", this::publicPack);
         context.registerRoute("GET", "/blob", this::publicBlob);
+        context.registerRoute("GET", "/publish/pack/versions", this::publishPackVersions);
+        context.registerRoute("POST", "/publish/pack/withdraw", this::publishPackWithdraw);
         context.registerRoute("POST", "/admin/pack/prepare", this::adminPreparePack);
         context.registerRoute("PUT", "/admin/pack/blob", this::adminUploadBlob);
         context.registerRoute("POST", "/admin/pack/commit", this::adminCommitPack);
@@ -1212,6 +1214,63 @@ public final class LauncherDomainPlugin implements SkinPlugin {
                 FROM pack_versions WHERE pack_id = ? ORDER BY version_no DESC
                 """, id);
         return Map.of("versions", rows);
+    }
+
+    /** 启动器发布令牌鉴权：读取某个整合包的已发布版本列表。 */
+    private Map<String, Object> publishPackVersions(PluginRequest request) throws SQLException {
+        requirePublishToken(request);
+        String packId = text(request.query("id"), 80);
+        if (packId.isEmpty()) throw Web.badRequest("缺少整合包 ID");
+        Map<String, Object> pack = one("SELECT * FROM packs WHERE id = ?", packId);
+        if (pack == null) throw Web.notFound("整合包不存在");
+        int latest = Authz.num(pack.get("latest_version"));
+        List<Map<String, Object>> rows = all("""
+                SELECT version_no, file_count, total_size, notes, created_at, created_by
+                FROM pack_versions WHERE pack_id = ? ORDER BY version_no DESC
+                """, packId);
+        List<Map<String, Object>> versions = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            int version = Authz.num(row.get("version_no"));
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("version", version);
+            item.put("fileCount", Authz.num(row.get("file_count")));
+            item.put("totalSize", longValue(row.get("total_size")));
+            item.put("notes", Authz.str(row.get("notes")));
+            item.put("createdAt", Authz.str(row.get("created_at")));
+            item.put("createdBy", Authz.str(row.get("created_by")));
+            item.put("latest", version == latest);
+            versions.add(item);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("packId", packId);
+        out.put("latestVersion", latest);
+        out.put("versions", versions);
+        return out;
+    }
+
+    /** 启动器发布令牌鉴权：撤回某个已发布版本；若撤回最新版本则立即更新 latest_version。 */
+    private synchronized Object publishPackWithdraw(PluginRequest request) throws Exception {
+        requirePublishToken(request);
+        Map<String, Object> body = request.json();
+        String packId = text(body.get("packId"), 80);
+        int version = (int) longValue(body.getOrDefault("version", 0));
+        if (packId.isEmpty()) throw Web.badRequest("缺少整合包 ID");
+        if (version <= 0) throw Web.badRequest("版本号不合法");
+        Map<String, Object> pack = one("SELECT * FROM packs WHERE id = ?", packId);
+        if (pack == null) throw Web.notFound("整合包不存在");
+        if (one("SELECT version_no FROM pack_versions WHERE pack_id = ? AND version_no = ?", packId, version) == null) {
+            throw Web.notFound("版本不存在");
+        }
+        String now = Security.isoNow();
+        update("DELETE FROM pack_versions WHERE pack_id = ? AND version_no = ?", packId, version);
+        Map<String, Object> maxRow = one(
+                "SELECT MAX(version_no) AS max_version FROM pack_versions WHERE pack_id = ?", packId);
+        int latest = maxRow == null ? 0 : Authz.num(maxRow.get("max_version"));
+        update("UPDATE packs SET latest_version = ?, updated_at = ? WHERE id = ?", latest, now, packId);
+        Map<String, Object> out = new LinkedHashMap<>(adminPackRow(packId));
+        out.put("withdrawnVersion", version);
+        out.put("latestVersion", latest);
+        return out;
     }
 
     private Map<String, Object> adminUpdatePack(PluginRequest request) throws Exception {
