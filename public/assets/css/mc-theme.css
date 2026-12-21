@@ -227,10 +227,9 @@ body:not(.is-admin) .hero::before {
   top: 0;
   z-index: 1;
   border-radius: 0;
-  background: url("/assets/brand/mc-hero.png") center bottom / cover no-repeat;
+  background: url("/assets/brand/mc-hero.png") center center / cover no-repeat;
   opacity: 1;
   pointer-events: none;
-  image-rendering: pixelated;
 }
 
 body:not(.is-admin) .hero::after {
@@ -934,10 +933,9 @@ body:not(.is-admin) .auth-visual {
   border-right: 4px solid #22321a;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(24, 38, 17, 0.14)),
-    url("/assets/brand/mc-hero.png") center bottom / cover no-repeat,
+    url("/assets/brand/mc-hero.png") center center / cover no-repeat,
     linear-gradient(180deg, #7bb7e6 0%, #bfe2f5 62%, #c8e7f7 100%);
   color: #1d2c16;
-  image-rendering: pixelated;
 }
 
 body:not(.is-admin) .auth-visual::before {
@@ -1209,12 +1207,11 @@ body:not(.is-admin) .form-error {
   overflow: hidden;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(24, 38, 17, 0.1)),
-    url("/assets/brand/mc-hero.png") center bottom / cover no-repeat,
+    url("/assets/brand/mc-hero.png") center center / cover no-repeat,
     linear-gradient(180deg, #77b5e6 0%, #a9d6f2 58%, #c8e7f8 100%);
   color: #1b2a14;
   font-family: "Minecraft AE", "Microsoft YaHei", sans-serif;
   font-synthesis: none;
-  image-rendering: pixelated;
 }
 
 .boot-screen .boot-badge {
