@@ -30,6 +30,11 @@ body:not(.is-admin) {
 
 /* ---------- Shared MC-inspired controls ---------- */
 
+body:not(.is-admin) .avatar,
+body:not(.is-admin) .launcher-auth-avatar {
+  border-radius: 2px;
+}
+
 body:not(.is-admin) .btn,
 body:not(.is-admin) .btn {
   border: 2px solid #1e2a16;
