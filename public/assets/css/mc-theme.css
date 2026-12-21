@@ -403,29 +403,6 @@ body:not(.is-admin) .hero-auth-hint {
 }
 
 /* Hotbar-style stats */
-body:not(.is-admin) .hero-scroll-cue {
-  padding: 7px 14px;
-  border: 2px solid #26351d;
-  border-radius: 2px;
-  background: rgba(251, 247, 233, 0.92);
-  color: #2b3d21;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-shadow: none;
-  box-shadow: 3px 3px 0 rgba(27, 41, 19, 0.28);
-}
-
-body:not(.is-admin) .hero-scroll-cue:hover,
-body:not(.is-admin) .hero-scroll-cue:focus-visible {
-  color: #1f2e18;
-  background: #fff8e4;
-  outline: none;
-}
-
-body:not(.is-admin) .hero-scroll-arrow {
-  color: #4f7d2c;
-}
-
 body:not(.is-admin) .hero-stats {
   margin-bottom: 24px;
   padding: 6px;
