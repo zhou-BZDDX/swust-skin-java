@@ -440,6 +440,10 @@ export async function render(root, ctx) {
         </div>
       </div>
       <div class="hero-stats">
+        <button class="hero-scroll-cue" type="button" data-hero-scroll aria-label="向下继续探索">
+          <span>向下继续探索</span>
+          <span class="hero-scroll-arrow">${icon('chevron')}</span>
+        </button>
         <div class="hero-stat"><strong>${number(stats.users)}</strong><span>注册社员</span></div>
         <div class="hero-stat"><strong>${number(stats.players)}</strong><span>角色档案</span></div>
         <div class="hero-stat"><strong>${number(stats.textures)}</strong><span>公开材质</span></div>
@@ -522,6 +526,16 @@ export async function render(root, ctx) {
   });
   if (signedIn) bindAuthDrag(root, yggdrasilUrl);
   bindDomainInvite(root);
+  root.querySelector('[data-hero-scroll]')?.addEventListener('click', () => {
+    const target = root.querySelector('.domain-invite-section') || root.querySelector('.section');
+    if (!target) return;
+    const header = document.getElementById('site-header');
+    const top = target.getBoundingClientRect().top + window.scrollY - (header?.offsetHeight || 0) - 12;
+    window.scrollTo({
+      top: Math.max(0, top),
+      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+  });
   const stopCarousel = mountCarousel(root, homeBannerUrls);
 
   const heroSection = root.querySelector('.hero');
