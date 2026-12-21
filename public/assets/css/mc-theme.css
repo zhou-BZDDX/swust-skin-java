@@ -1615,7 +1615,9 @@ body:not(.is-admin) #site-header .dropdown-panel button:not(.menu-danger):hover 
 }
 
 body:not(.is-admin) #site-header .dropdown-panel a .icon,
-body:not(.is-admin) #site-header .dropdown-panel button:not(.menu-danger) .icon {
+body:not(.is-admin) #site-header .dropdown-panel a .nav-icon,
+body:not(.is-admin) #site-header .dropdown-panel button:not(.menu-danger) .icon,
+body:not(.is-admin) #site-header .dropdown-panel button:not(.menu-danger) .nav-icon {
   color: #5f6e52;
 }
 
