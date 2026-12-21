@@ -993,12 +993,37 @@ async function reloadRoute() {
 async function bootstrap() {
   const boot = document.getElementById('boot');
   const app = document.getElementById('app');
+  const bootProgress = boot?.querySelector('.boot-progress');
+  let bootPercent = 8;
+  const updateBootProgress = (value) => {
+    bootPercent = Math.max(bootPercent, Math.min(100, Math.round(value)));
+    if (!bootProgress) return;
+    bootProgress.setAttribute('aria-valuenow', String(bootPercent));
+    const fill = bootProgress.querySelector('span');
+    if (fill) fill.style.width = `${bootPercent}%`;
+  };
+  updateBootProgress(10);
   try {
-    const [me, home, pluginData] = await Promise.all([
-      api.get('/auth/me').catch(() => ({ user: null })),
-      api.get('/home'),
-      api.get('/plugins').catch(() => ({ items: [] })),
-    ]);
+    const meRequest = api
+      .get('/auth/me')
+      .catch(() => ({ user: null }))
+      .then((data) => {
+        updateBootProgress(30);
+        return data;
+      });
+    const homeRequest = api.get('/home').then((data) => {
+      updateBootProgress(64);
+      return data;
+    });
+    const pluginsRequest = api
+      .get('/plugins')
+      .catch(() => ({ items: [] }))
+      .then((data) => {
+        updateBootProgress(80);
+        return data;
+      });
+    const [me, home, pluginData] = await Promise.all([meRequest, homeRequest, pluginsRequest]);
+    updateBootProgress(88);
     state.user = me.user;
     state.csrfToken = me.csrfToken;
     state.counts = me.counts || null;
@@ -1009,6 +1034,7 @@ async function bootstrap() {
     state.plugins = pluginData.items;
     applyUserTheme(getStoredTheme());
     if (state.user?.isAdmin) await refreshAdminMenus();
+    updateBootProgress(96);
 
     document.title = `${state.settings.site_name} · 皮肤站`;
     renderHeader();
@@ -1017,6 +1043,7 @@ async function bootstrap() {
     app.hidden = false;
     // 显示应用外壳后重新渲染一次顶部导航，确保导航宽度按真实布局计算而不是 0。
     renderHeader();
+    updateBootProgress(100);
     boot?.classList.add('is-done');
     setTimeout(() => boot?.remove(), 320);
     if (state.user?.mustChangePassword) {
