@@ -24,7 +24,6 @@ const state = {
   settings: {
     site_name: '西南科技大学 Minecraft 星空社',
     site_short_name: '星空社',
-    site_theme: 'gray',
     tagline: '在方块宇宙里，留下你的名字',
     announcement: '',
     footer_text: '西南科技大学 Minecraft 星空社 · 由社团技术组维护',
@@ -224,6 +223,16 @@ function setUserMenuOpen(open) {
   const toggle = headerEl.querySelector('[data-action="toggle-user-menu"]');
   const panel = headerEl.querySelector('[data-user-panel]');
   menu?.classList.toggle('is-open', open);
+  toggle?.setAttribute('aria-expanded', String(open));
+  panel?.classList.toggle('is-open', open);
+  panel?.setAttribute('aria-hidden', String(!open));
+}
+
+function setThemeMenuOpen(open) {
+  const wrap = headerEl.querySelector('[data-theme-switcher]');
+  const toggle = headerEl.querySelector('[data-action="toggle-theme-menu"]');
+  const panel = headerEl.querySelector('[data-theme-panel]');
+  wrap?.classList.toggle('is-open', open);
   toggle?.setAttribute('aria-expanded', String(open));
   panel?.classList.toggle('is-open', open);
   panel?.setAttribute('aria-hidden', String(!open));
@@ -430,7 +439,7 @@ function renderHeader() {
           <div class="nav-more-panel dropdown-panel" data-nav-more-panel aria-hidden="true"></div>
         </div>
       </nav>
-      <div class="header-actions">${authArea}</div>
+      <div class="header-actions">${themeSwitcherHtml()}${authArea}</div>
     </div>
   `;
   updateHeaderActive();
@@ -524,10 +533,32 @@ function renderHeader() {
   headerEl.querySelector('[data-action="toggle-user-menu"]')?.addEventListener('click', (event) => {
     event.stopPropagation();
     const open = !userMenu?.classList.contains('is-open');
-    if (open) setNavMoreOpen(false);
+    if (open) {
+      setNavMoreOpen(false);
+      setThemeMenuOpen(false);
+    }
     setUserMenuOpen(open);
   });
   userPanel?.addEventListener('click', () => setUserMenuOpen(false));
+
+  const themeSwitcher = headerEl.querySelector('[data-theme-switcher]');
+  const themePanel = headerEl.querySelector('[data-theme-panel]');
+  headerEl.querySelector('[data-action="toggle-theme-menu"]')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const open = !themePanel?.classList.contains('is-open');
+    if (open) {
+      setUserMenuOpen(false);
+      setNavMoreOpen(false);
+      headerEl.querySelectorAll('.nav-entry.is-open').forEach((entry) => setNavEntryOpen(entry, false));
+    }
+    setThemeMenuOpen(open);
+  });
+  headerEl.querySelectorAll('[data-theme-choice]').forEach((button) => {
+    button.addEventListener('click', () => {
+      applyUserTheme(button.dataset.themeChoice, true);
+      setThemeMenuOpen(false);
+    });
+  });
 
   headerEl.querySelector('[data-action="logout"]')?.addEventListener('click', async () => {
     setUserMenuOpen(false);
@@ -547,6 +578,7 @@ function renderHeader() {
   }
   headerOutsideHandler = (event) => {
     if (userMenu && !userMenu.contains(event.target)) setUserMenuOpen(false);
+    if (themeSwitcher && !themeSwitcher.contains(event.target)) setThemeMenuOpen(false);
     headerEl.querySelectorAll('.nav-entry.is-open').forEach((entry) => {
       if (!entry.contains(event.target)) setNavEntryOpen(entry, false);
     });
@@ -681,11 +713,61 @@ async function refreshPlugins() {
   }
 }
 
-const SITE_THEMES = new Set(['gray', 'green', 'blue', 'red', 'purple']);
+const USER_THEME_KEY = 'swust.siteTheme';
+const DEFAULT_THEME = 'blue';
+const THEME_OPTIONS = [
+  { value: 'blue', label: '钻石蓝', hint: '清爽的钻石与冰蓝色调', bg: '#dce8f2', accent: '#3b739f' },
+  { value: 'gray', label: '官方界面灰', hint: 'Minecraft 原版 GUI 灰色调', bg: '#929292', accent: '#5a5a5a' },
+  { value: 'green', label: '草方块绿', hint: '草方块与羊皮纸的经典绿色', bg: '#e8eee0', accent: '#5c9134' },
+  { value: 'red', label: '红石红', hint: '红石与红砖的暖色调', bg: '#eee0d8', accent: '#9f3e2f' },
+  { value: 'purple', label: '紫水晶紫', hint: '紫水晶与下界传送门的紫色', bg: '#e8e1f0', accent: '#6e4a98' },
+];
 
-function applySiteTheme(settings) {
-  const requested = String(settings?.site_theme || '').toLowerCase();
-  document.body.dataset.theme = SITE_THEMES.has(requested) ? requested : 'gray';
+function getStoredTheme() {
+  try {
+    const saved = localStorage.getItem(USER_THEME_KEY);
+    return THEME_OPTIONS.some((option) => option.value === saved) ? saved : DEFAULT_THEME;
+  } catch {
+    return DEFAULT_THEME;
+  }
+}
+
+function applyUserTheme(theme, persist = false) {
+  const value = THEME_OPTIONS.some((option) => option.value === theme) ? theme : DEFAULT_THEME;
+  document.body.dataset.theme = value;
+  if (persist) {
+    try {
+      localStorage.setItem(USER_THEME_KEY, value);
+    } catch {
+      // 浏览器禁用本地存储时仅本次会话生效
+    }
+  }
+  document.querySelectorAll('[data-theme-choice]').forEach((button) => {
+    const active = button.dataset.themeChoice === value;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function themeSwitcherHtml() {
+  const current = getStoredTheme();
+  return `
+    <div class="theme-switcher" data-theme-switcher>
+      <button class="theme-toggle" type="button" data-action="toggle-theme-menu" aria-label="切换配色主题" aria-haspopup="true" aria-expanded="false" title="切换配色主题">
+        ${icon('palette')}<span class="theme-toggle-label">主题</span>
+      </button>
+      <div class="theme-panel dropdown-panel" data-theme-panel aria-hidden="true">
+        <p class="theme-panel-title">选择配色主题</p>
+        ${THEME_OPTIONS.map(
+          (option) => `
+          <button class="theme-choice${option.value === current ? ' is-active' : ''}" type="button" data-theme-choice="${option.value}" aria-pressed="${option.value === current}">
+            <span class="theme-swatch" style="--swatch-bg:${option.bg};--swatch-accent:${option.accent}"><i></i><i></i></span>
+            <span class="theme-choice-copy"><strong>${option.label}</strong><small>${option.hint}</small></span>
+          </button>`
+        ).join('')}
+      </div>
+    </div>
+  `;
 }
 
 async function refreshSite() {
@@ -694,7 +776,6 @@ async function refreshSite() {
     state.home = home;
     state.settings = home.settings;
     state.menus = Array.isArray(home.menus) ? home.menus : [];
-    applySiteTheme(state.settings);
     renderHeader();
     renderAnnouncement();
     renderFooter();
@@ -926,7 +1007,7 @@ async function bootstrap() {
     state.settings = home.settings;
     state.menus = Array.isArray(home.menus) ? home.menus : [];
     state.plugins = pluginData.items;
-    applySiteTheme(state.settings);
+    applyUserTheme(getStoredTheme());
     if (state.user?.isAdmin) await refreshAdminMenus();
 
     document.title = `${state.settings.site_name} · 皮肤站`;
@@ -1003,6 +1084,10 @@ function initBackToTop() {
   });
   update();
 }
+
+window.addEventListener('storage', (event) => {
+  if (event.key === USER_THEME_KEY) applyUserTheme(getStoredTheme());
+});
 
 initCustomSelects();
 initTableResize();

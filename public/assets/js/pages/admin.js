@@ -1292,16 +1292,6 @@ async function renderSettings(main, ctx) {
   const heroBackgroundOpacity = clampNumber(data.public?.homeHeroBackgroundOpacity, 65, 0, 100);
   const heroBackgroundBlur = clampNumber(data.public?.homeHeroBackgroundBlur, 0, 0, 30);
   const heroBackgroundOverlay = clampNumber(data.public?.homeHeroBackgroundOverlay, 55, 0, 100);
-  const themeOptions = [
-    { value: 'gray', label: '官方界面灰', hint: 'Minecraft 原版 GUI 灰色调（默认）', bg: '#bdbdbd', accent: '#5a5a5a' },
-    { value: 'green', label: '草方块绿', hint: '草方块与羊皮纸的经典绿色基调', bg: '#e8eee0', accent: '#5c9134' },
-    { value: 'blue', label: '钻石蓝', hint: '冰蓝与钻石色调的清爽风格', bg: '#dce8f2', accent: '#3b739f' },
-    { value: 'red', label: '红石红', hint: '红石与红砖色调的暖色风格', bg: '#eee0d8', accent: '#9f3e2f' },
-    { value: 'purple', label: '紫水晶紫', hint: '紫水晶与下界传送门色调', bg: '#e8e1f0', accent: '#6e4a98' },
-  ];
-  const currentTheme = ['gray', 'green', 'blue', 'red', 'purple'].includes(data.public?.site_theme)
-    ? data.public.site_theme
-    : 'gray';
 
   main.innerHTML = `
     <section class="admin-page-head">
@@ -1336,22 +1326,6 @@ async function renderSettings(main, ctx) {
           )}" placeholder="例如 川公网安备xxxxxxxx号" /></label>
         </div>
         <p class="field-hint">显示在页脚，留空则不显示；ICP 备案号会链接到工信部备案查询。</p>
-        <div class="panel-head sub"><div><p class="eyebrow">COLOR THEME</p><h3>首页配色主题</h3></div></div>
-        <div class="theme-picker" role="radiogroup" aria-label="首页配色主题">
-          ${themeOptions
-            .map(
-              (option) => `
-            <label class="theme-option">
-              <input type="radio" name="site_theme" value="${option.value}" ${currentTheme === option.value ? 'checked' : ''} />
-              <span class="theme-option-card">
-                <span class="theme-swatch" style="--swatch-bg:${option.bg};--swatch-accent:${option.accent}"><i></i><i></i></span>
-                <span class="theme-option-copy"><strong>${option.label}</strong><small>${option.hint}</small></span>
-              </span>
-            </label>`
-            )
-            .join('')}
-        </div>
-        <p class="field-hint">默认「官方界面灰」遵循 Minecraft 原版 GUI 灰色调；切换后所有非管理后台页面（包括插件页面）统一应用，文字对比度已适配。</p>
         <div class="panel-head sub"><div><p class="eyebrow">HERO IMAGE</p><h3>首页主图</h3></div></div>
         <div class="banner-manager">
           <div class="banner-list">
@@ -1590,7 +1564,6 @@ async function renderSettings(main, ctx) {
       await api.put('/admin/settings', {
         site_name: form.elements.site_name.value.trim(),
         site_short_name: form.elements.site_short_name.value.trim(),
-        site_theme: form.elements.site_theme.value || 'gray',
         tagline: form.elements.tagline.value.trim(),
         announcement: form.elements.announcement.value.trim(),
         footer_text: form.elements.footer_text.value.trim(),

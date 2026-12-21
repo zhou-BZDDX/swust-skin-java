@@ -14,7 +14,15 @@
     <link rel="stylesheet" href="/assets/css/app.css" />
     <link rel="stylesheet" href="/assets/css/mc-theme.css" />
   </head>
-  <body>
+  <body data-theme="blue">
+    <script>
+      try {
+        var savedTheme = localStorage.getItem('swust.siteTheme');
+        if (['blue', 'gray', 'green', 'red', 'purple'].indexOf(savedTheme) >= 0) {
+          document.body.dataset.theme = savedTheme;
+        }
+      } catch (e) {}
+    </script>
     <div id="route-progress" class="route-progress" hidden aria-hidden="true"><span></span></div>
     <div id="boot" class="boot-screen" role="status" aria-live="polite">
       <img src="/assets/brand/badge.png" alt="" class="boot-badge" />

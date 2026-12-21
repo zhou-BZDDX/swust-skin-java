@@ -511,10 +511,10 @@ body:not(.is-admin) .site-header .user-summary {
 
 body:not(.is-admin) .site-header .dropdown-panel,
 body:not(.is-admin) .site-header .dropdown-panel {
-  border-radius: 3px;
-  border: 3px solid #23321b;
-  background: #fbf6e6;
-  box-shadow: 5px 5px 0 rgba(18, 28, 13, 0.35);
+  border-radius: 2px;
+  border: 3px solid var(--mc-ink);
+  background: var(--mc-panel);
+  box-shadow: 5px 5px 0 var(--mc-shadow);
 }
 
 /* ---------- Hero ---------- */
@@ -2009,7 +2009,7 @@ body:not(.is-admin) .dropdown-panel {
 body:not(.is-admin) #site-header .dropdown-panel a,
 body:not(.is-admin) #site-header .dropdown-panel button:not(.menu-danger) {
   border-radius: 2px;
-  color: #2b3d21;
+  color: var(--mc-text);
 }
 
 body:not(.is-admin) #site-header .dropdown-panel a:hover,
@@ -3008,4 +3008,150 @@ body:not(.is-admin) .plugin-host .data-table tr:last-child td {
 
 body:not(.is-admin) .plugin-host :is(.acv-tabs, .fb-tabs, .mat-tabs, .mcw-tabs, .mcnews-tabs) {
   align-self: flex-start;
+}
+
+/* User-facing theme switcher */
+body:not(.is-admin) .theme-switcher {
+  position: relative;
+}
+
+body:not(.is-admin) .theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border: 2px solid var(--mc-header-surface);
+  border-radius: 2px;
+  background: var(--mc-header-surface);
+  color: var(--mc-on-dark);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.12), 0 3px 0 var(--mc-dark-deep);
+}
+
+body:not(.is-admin) .theme-toggle:hover {
+  border-color: var(--mc-primary);
+  background: var(--mc-header-bg);
+  color: #fff;
+}
+
+body:not(.is-admin) .theme-toggle .icon {
+  width: 16px;
+  height: 16px;
+}
+
+body:not(.is-admin) .theme-panel {
+  right: 0;
+  left: auto;
+  width: 248px;
+  padding: 8px;
+  transform-origin: top right;
+}
+
+body:not(.is-admin) .theme-panel-title {
+  margin: 4px 6px 8px;
+  color: var(--mc-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+body:not(.is-admin) #site-header .theme-panel .theme-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 2px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--mc-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+body:not(.is-admin) #site-header .theme-panel .theme-choice:hover {
+  border-color: var(--mc-border-pale);
+  background: var(--mc-hover-bg);
+  color: var(--mc-text-strong);
+}
+
+body:not(.is-admin) #site-header .theme-panel .theme-choice.is-active {
+  border-color: var(--mc-ink);
+  background: var(--mc-chip-bg);
+  box-shadow: inset 0 0 0 1px var(--mc-panel-hi);
+}
+
+body:not(.is-admin) .theme-swatch {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  width: 34px;
+  height: 28px;
+  flex: 0 0 auto;
+  padding: 4px;
+  border: 2px solid var(--mc-ink);
+  border-radius: 2px;
+  background: var(--swatch-bg);
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+body:not(.is-admin) .theme-swatch i {
+  display: block;
+  flex: 1;
+  height: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  border-radius: 1px;
+  background: var(--swatch-accent);
+}
+
+body:not(.is-admin) .theme-swatch i:last-child {
+  height: 16px;
+  background: #fff;
+  opacity: 0.92;
+}
+
+body:not(.is-admin) .theme-choice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+body:not(.is-admin) .theme-choice-copy strong {
+  color: var(--mc-text-strong);
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+body:not(.is-admin) .theme-choice-copy small {
+  color: var(--mc-muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+body:not(.is-admin) .theme-choice.is-active .theme-choice-copy strong::after {
+  content: " ✓";
+  color: var(--mc-primary-text);
+}
+
+body.is-admin .theme-switcher {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  body:not(.is-admin) .theme-toggle {
+    padding: 0 8px;
+  }
+  body:not(.is-admin) .theme-toggle-label {
+    display: none;
+  }
+  body:not(.is-admin) .theme-panel {
+    width: min(260px, calc(100vw - 24px));
+  }
 }
