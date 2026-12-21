@@ -25,6 +25,16 @@ const STYLE = `
 .lu-release { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 10px; border:1px solid var(--line); border-radius:10px; font-size:11px; }
 .lu-release strong { font-size:12px; color:var(--text); }
 .lu-release small { display:block; color:var(--muted-2); font-size:10px; }
+.lu-logs { display:flex; flex-direction:column; gap:8px; max-height:640px; overflow:auto; padding-right:4px; }
+.lu-log { border:1px solid var(--line); border-radius:10px; background:var(--paper); }
+.lu-log summary { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; cursor:pointer; list-style:none; font-size:11px; }
+.lu-log summary::-webkit-details-marker { display:none; }
+.lu-log summary::before { content:'▸'; color:var(--muted); font-size:10px; }
+.lu-log[open] summary::before { content:'▾'; }
+.lu-log strong { font-size:12px; color:var(--text); }
+.lu-log-meta { color:var(--muted-2); font-size:10.5px; }
+.lu-log-tag { margin-left:auto; font-size:10px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:1px 7px; background:#fff; }
+.lu-log-body { padding:0 12px 12px 27px; color:var(--muted); font-size:11px; line-height:1.75; white-space:pre-wrap; word-break:break-word; }
 .lu-url { font-family:var(--font-mono); font-size:10.5px; color:var(--navy); word-break:break-all; }
 .lu-key { margin-top:8px; padding:10px; border-radius:9px; background:var(--paper); border:1px solid var(--line); font-size:10.5px; color:var(--muted); }
 .lu-key code { color:var(--navy); }
@@ -42,6 +52,15 @@ function formatBytes(bytes) {
   if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`;
   if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB`;
   return `${(value / 1024 ** 3).toFixed(2)} GB`;
+}
+
+function formatTime(value) {
+  const date = new Date(String(value || ''));
+  if (Number.isNaN(date.getTime())) return String(value || '');
+  return date.toLocaleString('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  });
 }
 
 function toast(ctx, message, type = 'success') {
@@ -64,7 +83,8 @@ export async function mount(root, ctx) {
     const stable = current.stable;
     const beta = current.beta;
     const releases = (data && data.releases) || [];
-    const retention = (data && data.retention) || { stable: 2, beta: 5 };
+    const logs = (data && data.logs) || [];
+    const retention = (data && data.retention) || { stable: 5, beta: 20 };
     const fingerprint = (data && data.keyFingerprint) || '';
     const latest = stable || beta;
     root.innerHTML = `${STYLE}
@@ -131,7 +151,7 @@ export async function mount(root, ctx) {
           </section>
           <section class="lu-card">
             <h2>历史版本</h2>
-            <p>自动保留最近 ${Number(retention.stable) || 2} 个稳定版与 ${Number(retention.beta) || 5} 个测试版，当前版本始终保留；可回滚，回滚不会删除文件。</p>
+            <p>自动保留最近 ${Number(retention.stable) || 5} 个稳定版与 ${Number(retention.beta) || 20} 个测试版的安装包，当前版本始终保留；超出留存范围仅清理安装包文件，更新日志永久保留。</p>
             <div class="lu-list">
               ${releases.length ? releases.map((item) => `
                 <div class="lu-release">
@@ -145,6 +165,23 @@ export async function mount(root, ctx) {
             </div>
           </section>
         </div>
+
+        <section class="lu-card">
+          <h2>更新日志</h2>
+          <p>保留全部历史版本的更新说明（共 ${logs.length} 个版本），安装包文件清理后仍可在此查看。</p>
+          <div class="lu-logs">
+            ${logs.length ? logs.map((item) => `
+              <details class="lu-log">
+                <summary>
+                  <strong>v${escapeHtml(item.version || '')}</strong>
+                  <span class="lu-log-meta">${escapeHtml(item.channel || '')} · ${escapeHtml(formatTime(item.publishedAt))}</span>
+                  ${item.available === false ? '<span class="lu-log-tag">仅保留日志</span>' : ''}
+                </summary>
+                <div class="lu-log-body">${escapeHtml(item.notes || '无更新说明')}</div>
+              </details>
+            `).join('') : '<div class="lu-empty">暂无更新日志</div>'}
+          </div>
+        </section>
       </section>
     `;
     bind();
@@ -178,10 +215,10 @@ export async function mount(root, ctx) {
       button.addEventListener('click', async () => {
         const version = button.dataset.delete;
         if (!version) return;
-        if (!window.confirm(`删除版本 ${version} 的文件？`)) return;
+        if (!window.confirm(`删除版本 ${version} 的安装包文件？（更新日志会保留）`)) return;
         try {
           await api.post('/plugins/launcher-update/admin/delete', { version });
-          toast(ctx, '已删除');
+          toast(ctx, '已删除安装包文件');
           await load();
         } catch (e) { toast(ctx, e.message, 'error'); }
       });

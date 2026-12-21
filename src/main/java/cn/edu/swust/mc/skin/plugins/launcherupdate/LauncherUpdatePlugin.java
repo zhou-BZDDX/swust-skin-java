@@ -42,8 +42,8 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
     private static final String CHANNEL_STABLE = "stable";
     private static final String CHANNEL_BETA = "beta";
     private static final Set<String> CHANNELS = Set.of(CHANNEL_STABLE, CHANNEL_BETA);
-    private static final int RETAIN_STABLE = 2;
-    private static final int RETAIN_BETA = 5;
+    private static final int RETAIN_STABLE = 5;
+    private static final int RETAIN_BETA = 20;
     private static final Set<String> KINDS = Set.of("app", "setup", "portable");
     private static final Pattern VERSION = Pattern.compile("^\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?$");
     private static final Pattern FILE_NAME = Pattern.compile("^[0-9A-Za-z._-]{1,160}\\.(?:zip|exe)$", Pattern.CASE_INSENSITIVE);
@@ -61,14 +61,17 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         Files.createDirectories(root.resolve("releases"));
         Files.createDirectories(root.resolve("manifests"));
         Files.createDirectories(root.resolve("signing"));
+        Files.createDirectories(root.resolve("history"));
         makePublicDir(root);
         makePublicDir(root.resolve("releases"));
+        makePublicDir(root.resolve("history"));
         context.registerRoute("GET", "/manifest", this::manifest);
         context.registerAdminRoute("GET", "/admin/overview", this::overview);
         context.registerAdminRoute("PUT", "/admin/upload", this::upload);
         context.registerAdminRoute("POST", "/admin/publish", this::publish);
         context.registerAdminRoute("POST", "/admin/rollback", this::rollback);
         context.registerAdminRoute("POST", "/admin/delete", this::delete);
+        migrateHistorySafe();
         pruneReleasesSafe();
         context.info("启动器更新插件已就绪");
     }
@@ -98,6 +101,7 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         retention.put(CHANNEL_BETA, RETAIN_BETA);
         out.put("retention", retention);
         out.put("releases", releases());
+        out.put("logs", historyLogs());
         Map<String, Object> current = new LinkedHashMap<>();
         for (String channel : CHANNELS) {
             Map<String, Object> payload = readManifest(channel);
@@ -215,6 +219,7 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         versionInfo.put("publishedAt", payload.get("publishedAt"));
         versionInfo.put("assets", assets);
         writeJson(releaseDir.resolve("release.json"), versionInfo);
+        saveHistory(versionInfo, true);
         publishManifest(channel, versionInfo);
         pruneReleasesSafe();
         context.info("已发布启动器版本 " + version + "（" + channel + "）");
@@ -231,6 +236,7 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         Map<String, Object> info = Json.object(Files.readAllBytes(release));
         info.put("channel", channel);
         writeJson(release, info);
+        saveHistory(info, true);
         publishManifest(channel, info);
         pruneReleasesSafe();
         context.info("已回滚启动器 " + channel + " 到 " + version);
@@ -249,6 +255,7 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         }
         Path dir = releasesDir().resolve(version);
         if (!Files.isDirectory(dir)) throw Web.notFound("版本不存在");
+        rememberReleaseLog(dir);
         deleteDirectory(dir);
         return Map.of("ok", true);
     }
@@ -261,7 +268,7 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         }
     }
 
-    /** 稳定版保留最近 2 个，测试版保留最近 5 个；当前正在发布的版本始终保留。 */
+    /** 稳定版保留最近 5 个，测试版保留最近 20 个；当前正在发布的版本始终保留。更新日志永久保留。 */
     private void pruneReleases() {
         Path root = releasesDir();
         if (!Files.isDirectory(root)) return;
@@ -323,6 +330,7 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         for (ReleaseEntry entry : entries) {
             if (keep.contains(entry.dir())) continue;
             try {
+                rememberReleaseLog(entry.dir());
                 deleteDirectory(entry.dir());
                 context.info("已清理过期启动器版本 " + entry.version() + "（" + entry.channel() + "）");
             } catch (Exception e) {
@@ -369,6 +377,169 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
         out.sort((a, b) -> String.valueOf(b.get("publishedAt")).compareTo(String.valueOf(a.get("publishedAt"))));
         if (out.size() > 50) return new ArrayList<>(out.subList(0, 50));
         return out;
+    }
+
+    /** 所有历史版本的更新日志永久保存在 history 目录，不随安装包清理而删除。 */
+    private List<Map<String, Object>> historyLogs() {
+        Set<String> active = activeReleaseVersions();
+        List<Map<String, Object>> out = new ArrayList<>();
+        try (var files = Files.list(historyDir())) {
+            files.filter(Files::isRegularFile)
+                    .filter((path) -> path.getFileName().toString().endsWith(".json"))
+                    .forEach((path) -> {
+                        try {
+                            Map<String, Object> item = new LinkedHashMap<>(Json.object(Files.readAllBytes(path)));
+                            String version = text(item.get("version"));
+                            if (version.isEmpty()) version = path.getFileName().toString().replaceFirst("\\.json$", "");
+                            item.put("version", version);
+                            item.put("available", active.contains(version));
+                            out.add(item);
+                        } catch (Exception ignored) {
+                        }
+                    });
+        } catch (Exception ignored) {
+        }
+        out.sort((a, b) -> {
+            int cmp = String.valueOf(b.get("publishedAt")).compareTo(String.valueOf(a.get("publishedAt")));
+            return cmp != 0 ? cmp : String.valueOf(b.get("version")).compareTo(String.valueOf(a.get("version")));
+        });
+        return out;
+    }
+
+    private Set<String> activeReleaseVersions() {
+        Set<String> out = new HashSet<>();
+        try (var dirs = Files.list(releasesDir())) {
+            dirs.filter(Files::isDirectory).forEach((dir) -> {
+                if (Files.isRegularFile(dir.resolve("release.json"))) {
+                    out.add(dir.getFileName().toString());
+                }
+            });
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private Map<String, Object> readHistory(String version) {
+        try {
+            Path file = historyDir().resolve(version + ".json");
+            if (!Files.isRegularFile(file)) return null;
+            return Json.object(Files.readAllBytes(file));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void saveHistory(Map<String, Object> info, boolean overwrite) throws IOException {
+        String version = text(info.get("version"));
+        if (!VERSION.matcher(version).matches()) return;
+        Map<String, Object> existing = readHistory(version);
+        if (!overwrite && existing != null && !text(existing.get("notes")).isEmpty()) return;
+        Map<String, Object> record = historyRecord(info, existing);
+        writeJson(historyDir().resolve(version + ".json"), record);
+    }
+
+    private Map<String, Object> historyRecord(Map<String, Object> info, Map<String, Object> existing) {
+        String version = text(info.get("version"));
+        String notes = text(info.get("notes"));
+        if (notes.isEmpty() && existing != null) notes = text(existing.get("notes"));
+        if (notes.length() > 8000) notes = notes.substring(0, 8000);
+        String rawChannel = text(info.get("channel")).toLowerCase(Locale.ROOT);
+        String channel = CHANNELS.contains(rawChannel)
+                ? rawChannel : (version.contains("-") ? CHANNEL_BETA : CHANNEL_STABLE);
+        String publishedAt = text(info.get("publishedAt"));
+        if (publishedAt.isEmpty() && existing != null) publishedAt = text(existing.get("publishedAt"));
+        if (publishedAt.isEmpty()) publishedAt = Instant.now().toString();
+        Map<String, Object> record = new LinkedHashMap<>();
+        record.put("schema", 1);
+        record.put("version", version);
+        record.put("channel", channel);
+        record.put("notes", notes);
+        record.put("publishedAt", publishedAt);
+        record.put("mandatory", Authz.bool(info.get("mandatory")));
+        record.put("minVersion", text(info.get("minVersion")));
+        return record;
+    }
+
+    private void migrateHistorySafe() {
+        try {
+            Files.createDirectories(historyDir());
+            try (var dirs = Files.list(releasesDir())) {
+                for (Path dir : dirs.filter(Files::isDirectory).toList()) rememberReleaseLog(dir);
+            }
+            for (String channel : CHANNELS) {
+                Map<String, Object> manifest = readManifest(channel);
+                if (manifest != null) saveHistory(manifest, false);
+            }
+            migrateLegacyLogs();
+        } catch (Exception e) {
+            if (context != null) context.warn("回填启动器更新日志失败：" + e.getMessage());
+        }
+    }
+
+    private void rememberReleaseLog(Path dir) {
+        try {
+            Path file = dir.resolve("release.json");
+            if (!Files.isRegularFile(file)) return;
+            saveHistory(Json.object(Files.readAllBytes(file)), false);
+        } catch (Exception e) {
+            if (context != null) context.warn("保留启动器更新日志失败：" + dir.getFileName() + "：" + e.getMessage());
+        }
+    }
+
+    /** 从插件旧备份与归档中恢复历史上已清理安装包的版本日志。 */
+    private void migrateLegacyLogs() {
+        Set<String> existing = new HashSet<>();
+        try (var files = Files.list(historyDir())) {
+            files.filter(Files::isRegularFile)
+                    .filter((path) -> path.getFileName().toString().endsWith(".json"))
+                    .forEach((path) -> {
+                        try {
+                            Map<String, Object> item = Json.object(Files.readAllBytes(path));
+                            String version = text(item.get("version"));
+                            if (!version.isEmpty() && !text(item.get("notes")).isEmpty()) existing.add(version);
+                        } catch (Exception ignored) {
+                        }
+                    });
+        } catch (Exception ignored) {
+        }
+        Map<String, Map<String, Object>> candidates = new LinkedHashMap<>();
+        List<Path> roots = List.of(context.dataDir().resolve("backups"),
+                context.dataDir().resolve("archive"), manifestsDir());
+        for (Path root : roots) {
+            if (!Files.isDirectory(root)) continue;
+            try (var walk = Files.walk(root, 6)) {
+                for (Path file : walk.filter(Files::isRegularFile)
+                        .filter((path) -> path.getFileName().toString().endsWith(".json")).toList()) {
+                    try {
+                        if (Files.size(file) > 1024L * 1024L) continue;
+                        Map<String, Object> item = Json.object(Files.readAllBytes(file));
+                        String version = text(item.get("version"));
+                        if (!VERSION.matcher(version).matches() || existing.contains(version)) continue;
+                        if (!item.containsKey("notes") || text(item.get("notes")).isEmpty()) continue;
+                        Map<String, Object> candidate = historyRecord(item, null);
+                        Map<String, Object> previous = candidates.get(version);
+                        if (previous == null || preferHistory(candidate, previous)) {
+                            candidates.put(version, candidate);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        for (Map.Entry<String, Map<String, Object>> entry : candidates.entrySet()) {
+            try {
+                writeJson(historyDir().resolve(entry.getKey() + ".json"), entry.getValue());
+            } catch (Exception e) {
+                if (context != null) context.warn("写入历史更新日志失败：" + entry.getKey() + "：" + e.getMessage());
+            }
+        }
+    }
+
+    private boolean preferHistory(Map<String, Object> candidate, Map<String, Object> previous) {
+        int byNotes = Integer.compare(text(candidate.get("notes")).length(), text(previous.get("notes")).length());
+        if (byNotes != 0) return byNotes > 0;
+        return text(candidate.get("publishedAt")).compareTo(text(previous.get("publishedAt"))) > 0;
     }
 
     private String sign(byte[] payload) throws Exception {
@@ -461,6 +632,10 @@ public final class LauncherUpdatePlugin implements SkinPlugin {
 
     private Path manifestsDir() {
         return context.dataDir().resolve("manifests");
+    }
+
+    private Path historyDir() {
+        return context.dataDir().resolve("history");
     }
 
     private Path signingDir() {
