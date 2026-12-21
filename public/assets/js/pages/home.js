@@ -31,11 +31,10 @@ function homeTimelineHtml(events) {
     <section class="section home-timeline-section">
       <div class="section-head">
         <div>
-          <p class="eyebrow">CHRONICLE · 社团大事记</p>
-          <h2>一起走过的节点</h2>
-          <p>招新、换届、比赛和那些值得记住的瞬间，都被留在这里。</p>
+          <h2>社团大事记</h2>
+          <p>记录社团活动、比赛与重要时刻。</p>
         </div>
-        <a class="text-link" href="#/plugin/timeline">查看完整大事记 ${icon('arrow')}</a>
+        <a class="text-link" href="#/plugin/timeline">查看全部 ${icon('arrow')}</a>
       </div>
       <div class="home-timeline-grid">
         ${events
@@ -76,8 +75,7 @@ function authCard(url) {
   return `
     <div class="hero-auth-card" data-auth-drag draggable="true" title="拖到 PCL2 / HMCL 窗口">
       <div class="hero-auth-top">
-        <span class="live-dot"></span>
-        <span>authlib-injector endpoint</span>
+        <span>认证服务器地址</span>
         <button class="icon-btn" type="button" data-action="copy-yggdrasil" aria-label="复制认证地址">${icon(
           'copy'
         )}</button>
@@ -85,7 +83,7 @@ function authCard(url) {
       <code class="hero-auth-url">${ui.escapeHtml(url)}</code>
       <div class="hero-auth-hint">
         ${icon('external')}
-        <span>按住此卡片拖到 PCL2 / HMCL 窗口，自动添加皮肤站登录</span>
+        <span>拖到 PCL2 / HMCL 窗口即可添加</span>
       </div>
     </div>
   `;
@@ -121,7 +119,6 @@ function domainInviteHtml(domain) {
     <section class="section domain-invite-section" data-domain-invite>
       <div class="section-head">
         <div>
-          <p class="eyebrow">LAUNCHER DOMAIN</p>
           <h2>把社团域带进启动器</h2>
           <p>添加后，服务器、公告、资源和账号由社团域统一管理。</p>
         </div>
@@ -354,7 +351,7 @@ export async function render(root, ctx) {
   root.innerHTML = `
     <div class="page-loading">
       ${ui.spinner()}
-      <p>正在展开星图…</p>
+      <p>正在加载首页…</p>
     </div>
   `;
 
@@ -375,7 +372,7 @@ export async function render(root, ctx) {
       root.innerHTML = `
         <section class="page-error">
           <span class="empty-icon">${icon('moon')}</span>
-          <h1>星图暂时无法展开</h1>
+          <h1>首页加载失败</h1>
           <p>${ui.escapeHtml(error.message)}</p>
           <button class="btn btn-primary" data-action="retry">重新加载</button>
         </section>
@@ -387,9 +384,9 @@ export async function render(root, ctx) {
 
   const { stats, recent, settings } = home;
   const tagline = String(settings.tagline || '').trim();
-  const taglineLead = tagline
+  const heroLead = tagline
     ? `${ui.escapeHtml(tagline)}${/[。！？.!?]$/.test(tagline) ? '' : '。'}`
-    : '';
+    : '上传皮肤与披风，在游戏中展示你的专属外观。';
   const signedIn = Boolean(ctx.user);
   const primaryHref = signedIn ? '#/players' : '#/login';
   const primaryLabel = signedIn ? '进入我的角色' : '登录';
@@ -426,17 +423,11 @@ export async function render(root, ctx) {
             )}" alt="" /></div>`
           : ''
       }
-      <div class="hero-stars" aria-hidden="true"></div>
-      <div class="hero-orbit" aria-hidden="true"><span></span><span></span><span></span></div>
       <div class="hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow hero-eyebrow">
-            <span class="eyebrow-dot"></span>
-            SWUST · MINECRAFT 星空社
-          </p>
-          <h1>在方块宇宙里<br /><em>留下你的名字</em></h1>
+          <h1>在方块世界里<br /><em>留下你的名字</em></h1>
           <p class="hero-lead">
-            ${taglineLead}上传皮肤与披风，让每一次登录都带着星空的颜色。
+            ${heroLead}
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary btn-lg" href="${primaryHref}">${icon(primaryIcon)}${primaryLabel}</a>
@@ -449,10 +440,6 @@ export async function render(root, ctx) {
         </div>
       </div>
       <div class="hero-stats">
-        <button class="hero-scroll-cue" type="button" data-hero-scroll aria-label="向下继续探索">
-          <span>向下继续探索</span>
-          <span class="hero-scroll-arrow">${icon('chevron')}</span>
-        </button>
         <div class="hero-stat"><strong>${number(stats.users)}</strong><span>注册社员</span></div>
         <div class="hero-stat"><strong>${number(stats.players)}</strong><span>角色档案</span></div>
         <div class="hero-stat"><strong>${number(stats.textures)}</strong><span>公开材质</span></div>
@@ -467,19 +454,18 @@ export async function render(root, ctx) {
     <section class="section">
       <div class="section-head">
         <div>
-          <p class="eyebrow">FRESH FROM THE CONSTELLATION</p>
-          <h2>新到星空</h2>
-          <p>社团成员刚刚上传的皮肤与披风。</p>
+          <h2>最新皮肤与披风</h2>
+          <p>社团成员最近上传的材质作品。</p>
         </div>
-        <a class="text-link" href="#/library">浏览全部 ${icon('arrow')}</a>
+        <a class="text-link" href="#/library">查看全部 ${icon('arrow')}</a>
       </div>
       ${
         recent.length
           ? `<div class="skin-grid home-skin-grid">${recent.map((item) => textureCardHtml(item)).join('')}</div>`
           : `<div class="empty-state">
               <span class="empty-icon">${icon('image')}</span>
-              <h3>皮肤库还在等第一张作品</h3>
-              <p>上传一张 64×64 的 PNG 皮肤，让星图亮起来。</p>
+              <h3>还没有上传材质</h3>
+              <p>上传一张 64×64 的 PNG 皮肤，展示你的专属外观。</p>
               <a class="btn btn-primary" href="#/upload">上传材质</a>
             </div>`
       }
@@ -487,16 +473,15 @@ export async function render(root, ctx) {
 
     <section class="section join-section${signedIn ? ' is-single' : ''}">
       <div class="join-copy">
-        <p class="eyebrow">JOIN THE CONSTELLATION</p>
         <h2>三步，把皮肤带进服务器</h2>
         <ol class="step-list">
           <li>
             <span class="step-number">01</span>
-            <div><strong>注册星空社账号</strong><p>使用邮箱或用户名登录，创建属于你的角色名。</p></div>
+            <div><strong>注册星空社账号</strong><p>使用邮箱或用户名登录，创建角色名。</p></div>
           </li>
           <li>
             <span class="step-number">02</span>
-            <div><strong>上传或收藏皮肤</strong><p>支持经典 / 纤细皮肤与披风，随时在衣柜里换装。</p></div>
+            <div><strong>上传或收藏皮肤</strong><p>支持经典 / 纤细皮肤与披风，可在衣柜中随时换装。</p></div>
           </li>
           <li>
             <span class="step-number">03</span>
@@ -517,8 +502,7 @@ export async function render(root, ctx) {
           ? ''
           : `<div class="code-card">
               <div class="code-card-head">
-                <span class="code-dots"><i></i><i></i><i></i></span>
-                <span>authlib-injector endpoint</span>
+                <span>认证服务器地址</span>
                 <button class="icon-btn" type="button" data-action="copy-yggdrasil" aria-label="复制认证地址">${icon(
                   'copy'
                 )}</button>
@@ -528,10 +512,6 @@ export async function render(root, ctx) {
                 HMCL：账户 → 添加认证服务器<br />
                 PCL2：设置 → 登录方式 → 第三方登录
               </p>
-              <div class="code-foot">
-                <span>${icon('shield')}材质属性使用 RSA-SHA256 签名</span>
-                <span>Yggdrasil API</span>
-              </div>
             </div>`
       }
     </section>
@@ -542,16 +522,6 @@ export async function render(root, ctx) {
   });
   if (signedIn) bindAuthDrag(root, yggdrasilUrl);
   bindDomainInvite(root);
-  root.querySelector('[data-hero-scroll]')?.addEventListener('click', () => {
-    const target = root.querySelector('.domain-invite-section') || root.querySelector('.section');
-    if (!target) return;
-    const header = document.getElementById('site-header');
-    const top = target.getBoundingClientRect().top + window.scrollY - (header?.offsetHeight || 0) - 12;
-    window.scrollTo({
-      top: Math.max(0, top),
-      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-    });
-  });
   const stopCarousel = mountCarousel(root, homeBannerUrls);
 
   const heroSection = root.querySelector('.hero');

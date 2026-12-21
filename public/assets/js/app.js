@@ -415,7 +415,6 @@ function renderHeader() {
         <img class="brand-badge" src="/assets/brand/badge.png" alt="" width="44" height="44" />
         <span class="brand-copy">
           <strong>${ui.escapeHtml(state.settings.site_short_name || '星空社')}</strong>
-          <small>SWUST MINECRAFT · SKIN</small>
         </span>
       </a>
       <button class="icon-btn mobile-toggle" data-action="toggle-nav" aria-label="展开导航" aria-expanded="false">

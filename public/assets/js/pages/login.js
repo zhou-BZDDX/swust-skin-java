@@ -57,15 +57,9 @@ export async function render(root, ctx) {
           <img src="/assets/brand/badge.png" alt="星空社徽章" class="auth-badge" />
         </div>
         <div class="auth-quote">
-          <p class="eyebrow">SWUST MINECRAFT</p>
           <h1>每一块方块<br />都能装下<span>一片星空</span></h1>
-          <p>登录星空社皮肤站，创建你的角色、上传专属外观，让离线服务器里的每一次相遇都有辨识度。</p>
+          <p>登录星空社皮肤站，管理你的角色、皮肤与披风。</p>
         </div>
-        <ul class="auth-points">
-          <li>${icon('check')}邮箱 / 用户名登录，无需第三方账号</li>
-          <li>${icon('check')}角色、衣柜与皮肤库数据互通</li>
-          <li>${icon('check')}authlib-injector 联机认证</li>
-        </ul>
         <a class="auth-back" href="#/">${icon('arrow')}先回首页看看</a>
       </div>
       <div class="auth-panel">
@@ -77,7 +71,7 @@ export async function render(root, ctx) {
           </div>
           <div class="auth-form" data-auth-form></div>
           <p class="auth-footnote">
-            社团成员使用注册时的用户名或邮箱登录。忘记密码可通过账号邮箱验证重置，每个账号每天只能申请一次。
+            使用注册时的用户名或邮箱登录；忘记密码可通过邮箱验证重置。
           </p>
         </div>
       </div>
@@ -117,7 +111,6 @@ export async function render(root, ctx) {
     clearCodeTimer();
     formHost.innerHTML = `
       <div class="auth-heading">
-        <p class="eyebrow">WELCOME BACK</p>
         <h2>回到星空</h2>
         <p>使用用户名或邮箱继续。</p>
       </div>
@@ -150,7 +143,6 @@ export async function render(root, ctx) {
     if (!registrationOpen) {
       formHost.innerHTML = `
         <div class="auth-heading">
-          <p class="eyebrow">REGISTRATION CLOSED</p>
           <h2>招新暂时告一段落</h2>
         </div>
         <div class="auth-closed">
@@ -163,9 +155,8 @@ export async function render(root, ctx) {
     }
     formHost.innerHTML = `
       <div class="auth-heading">
-        <p class="eyebrow">JOIN THE CLUB</p>
         <h2>加入星空社</h2>
-        <p>一个账号，连接你的所有角色与外观。</p>
+        <p>注册账号，创建角色并上传皮肤与披风。</p>
       </div>
       <form data-register-form novalidate>
         <div class="form-grid two">
@@ -227,9 +218,8 @@ export async function render(root, ctx) {
     clearCodeTimer();
     formHost.innerHTML = `
       <div class="auth-heading">
-        <p class="eyebrow">RESET PASSWORD</p>
         <h2>找回密码</h2>
-        <p>通过账号邮箱验证身份。每个账号每天只能申请一次。</p>
+        <p>通过账号邮箱验证身份，每个账号每天只能申请一次。</p>
       </div>
       <form data-forgot-form novalidate>
         <label class="field">
