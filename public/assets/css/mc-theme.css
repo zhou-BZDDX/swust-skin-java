@@ -601,6 +601,12 @@ body:not(.is-admin) .home-timeline-type {
   box-shadow: 2px 2px 0 rgba(20, 30, 14, 0.3);
 }
 
+body:not(.is-admin) .home-timeline-card[data-type] .home-timeline-type {
+  border-color: #1f2c17;
+  background: #f5ecd0;
+  color: #27371f;
+}
+
 body:not(.is-admin) .home-timeline-type .icon {
   color: #6d4b17;
 }
