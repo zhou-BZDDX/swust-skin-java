@@ -232,20 +232,6 @@ body:not(.is-admin) .hero::before {
   pointer-events: none;
 }
 
-body:not(.is-admin) .hero::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: linear-gradient(
-    90deg,
-    rgba(247, 245, 235, 0.82) 0%,
-    rgba(247, 245, 235, 0.62) 30%,
-    rgba(247, 245, 235, 0) 62%
-  );
-  pointer-events: none;
-}
-
 body:not(.is-admin) .hero > .hero-stars,
 body:not(.is-admin) .hero > .hero-orbit {
   display: none;
@@ -932,8 +918,16 @@ body:not(.is-admin) .footer-meta code {
 body:not(.is-admin) .footer-meta .btn,
 body:not(.is-admin) .footer-meta .btn {
   border-radius: 2px;
-  border-color: #3a4b2f;
-  color: #d5dfc8;
+  border-color: #1e2a16;
+  background: linear-gradient(180deg, #f6ebca 0%, #d9cfb2 100%);
+  color: #27361e;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+body:not(.is-admin) .footer-meta .btn:hover,
+body:not(.is-admin) .footer-meta .btn:hover {
+  background: linear-gradient(180deg, #fff8e4 0%, #e9dfc2 100%);
+  color: #1e2917;
 }
 
 body:not(.is-admin) .footer-copy,
@@ -1168,15 +1162,6 @@ body:not(.is-admin) .form-error {
 @media (max-width: 900px) {
   body:not(.is-admin) .hero::before {
     background-position: center bottom;
-  }
-  body:not(.is-admin) .hero::after {
-    background: linear-gradient(
-      180deg,
-      rgba(247, 245, 235, 0.84) 0%,
-      rgba(247, 245, 235, 0.66) 42%,
-      rgba(247, 245, 235, 0.16) 78%,
-      rgba(247, 245, 235, 0) 100%
-    );
   }
   body:not(.is-admin) .join-section {
     padding: 32px 24px;
@@ -1638,6 +1623,32 @@ body:not(.is-admin) .dropdown-panel {
   border: 3px solid #24331c;
   border-radius: 2px;
   background: #fbf7e9;
+}
+
+body:not(.is-admin) #site-header .dropdown-panel a,
+body:not(.is-admin) #site-header .dropdown-panel button:not(.menu-danger) {
+  border-radius: 2px;
+  color: #2b3d21;
+}
+
+body:not(.is-admin) #site-header .dropdown-panel a:hover,
+body:not(.is-admin) #site-header .dropdown-panel button:not(.menu-danger):hover {
+  background: #efe4c4;
+  color: #1f2e18;
+}
+
+body:not(.is-admin) #site-header .dropdown-panel a .icon,
+body:not(.is-admin) #site-header .dropdown-panel button:not(.menu-danger) .icon {
+  color: #5f6e52;
+}
+
+body:not(.is-admin) #site-header .dropdown-panel .nav-link.is-active {
+  background: #e9dfc2;
+  color: #24361a;
+}
+
+body:not(.is-admin) #site-header .nav-more-panel .nav-entry.has-children > .nav-parent {
+  color: #5f6e52;
 }
 
 body:not(.is-admin) .plugin-host {
