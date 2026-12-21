@@ -721,6 +721,7 @@ const THEME_OPTIONS = [
   { value: 'green', label: '草方块绿', hint: '草方块与羊皮纸的经典绿色', bg: '#e8eee0', accent: '#5c9134' },
   { value: 'red', label: '红石红', hint: '红石与红砖的暖色调', bg: '#eee0d8', accent: '#9f3e2f' },
   { value: 'purple', label: '紫水晶紫', hint: '紫水晶与下界传送门的紫色', bg: '#e8e1f0', accent: '#6e4a98' },
+  { value: 'orange', label: '橙黄色', hint: '秋日暖阳与南瓜色调', bg: '#f3e6cb', accent: '#b06216' },
 ];
 
 function getStoredTheme() {
