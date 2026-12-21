@@ -16,9 +16,10 @@
   </head>
   <body>
     <div id="route-progress" class="route-progress" hidden aria-hidden="true"><span></span></div>
-    <div id="boot" class="boot-screen">
+    <div id="boot" class="boot-screen" role="status" aria-live="polite">
       <img src="/assets/brand/badge.png" alt="" class="boot-badge" />
-      <p>星空社皮肤站正在点亮星图…</p>
+      <p>正在加载世界…</p>
+      <div class="boot-progress" aria-hidden="true"><span></span></div>
     </div>
     <div id="app" hidden>
       <header id="site-header" class="site-header"></header>

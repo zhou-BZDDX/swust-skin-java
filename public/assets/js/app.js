@@ -957,7 +957,7 @@ async function bootstrap() {
     if (boot) {
       boot.innerHTML = `
         <img src="/assets/brand/badge.png" alt="" class="boot-badge" />
-        <p>星图加载失败：${ui.escapeHtml(error.message || '服务暂时不可用')}</p>
+        <p>加载失败：${ui.escapeHtml(error.message || '服务暂时不可用')}</p>
         <details class="boot-error-detail">
           <summary>技术细节</summary>
           <pre>${ui.escapeHtml(error.stack || String(error))}</pre>
