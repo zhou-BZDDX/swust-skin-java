@@ -26,7 +26,6 @@ export async function render(root, ctx) {
   root.innerHTML = `
     <section class="page-head library-head">
       <div>
-        <p class="eyebrow">SKIN LIBRARY</p>
         <h1>皮肤库</h1>
         <p>浏览社团成员公开分享的皮肤与披风。点击卡片，在 3D 中旋转查看。</p>
       </div>

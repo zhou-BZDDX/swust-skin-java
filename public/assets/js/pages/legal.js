@@ -215,19 +215,16 @@ const CONTENT_POLICY_HTML = `
 const PAGES = {
   terms: {
     title: '使用条款',
-    eyebrow: 'LEGAL · TERMS OF SERVICE',
     lead: '本条款约定你访问和使用本站皮肤、角色、游戏认证、社团活动及启动器域等服务时的权利与义务。',
     html: TERMS_HTML,
   },
   privacy: {
     title: '隐私声明',
-    eyebrow: 'LEGAL · PRIVACY NOTICE',
     lead: '了解我们如何收集、使用、存储和保护你的个人信息，以及你如何行使查阅、更正、删除和注销等权利。',
     html: PRIVACY_HTML,
   },
   'content-policy': {
     title: '内容规范',
-    eyebrow: 'LEGAL · CONTENT POLICY',
     lead: '本站皮肤、披风及社区内容的发布规则、版权要求、审核标准与侵权投诉流程。',
     html: CONTENT_POLICY_HTML,
   },
@@ -254,7 +251,6 @@ export async function renderLegal(root, ctx, key) {
       </nav>
       <header class="legal-hero">
         <div>
-          <p class="eyebrow">${ui.escapeHtml(page.eyebrow)}</p>
           <h1>${ui.escapeHtml(page.title)}</h1>
           <p class="legal-lead">${ui.escapeHtml(page.lead)}</p>
         </div>

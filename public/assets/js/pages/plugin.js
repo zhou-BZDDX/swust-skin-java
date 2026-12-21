@@ -44,7 +44,7 @@ export async function render(root, ctx) {
     host.innerHTML = `
       <section class="plugin-info panel">
         <div class="panel-head">
-          <div><p class="eyebrow">PLUGIN</p><h2>${ui.escapeHtml(plugin.name)}</h2></div>
+          <div><h2>${ui.escapeHtml(plugin.name)}</h2></div>
           <span class="type-pill muted">无前端页面</span>
         </div>
         <p class="panel-lead">${ui.escapeHtml(plugin.description || '这个插件没有提供可访问的页面。')}</p>

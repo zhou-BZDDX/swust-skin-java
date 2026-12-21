@@ -18,7 +18,6 @@ export async function render(root, ctx) {
   root.innerHTML = `
     <section class="page-head">
       <div>
-        <p class="eyebrow">UPLOAD TEXTURE</p>
         <h1>上传材质</h1>
         <p>支持 8 位 PNG 皮肤与披风；皮肤最大 4 MB，披风最大 20 MB。上传后即可在 3D 中预览并装备给角色。</p>
       </div>
@@ -56,7 +55,6 @@ export async function render(root, ctx) {
       <aside class="upload-form-card">
         <form class="form-stack" data-upload-form>
           <div class="upload-form-head">
-            <p class="eyebrow">DETAILS</p>
             <h2>材质信息</h2>
           </div>
           <label class="field">

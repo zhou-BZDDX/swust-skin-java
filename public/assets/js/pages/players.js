@@ -74,7 +74,6 @@ export async function render(root, ctx) {
   root.innerHTML = `
     <section class="page-head">
       <div>
-        <p class="eyebrow">MY CHARACTERS</p>
         <h1>我的角色</h1>
         <p>角色名就是你在 Minecraft 服务器中的名字。一个账号可以拥有多个角色。</p>
       </div>
@@ -357,7 +356,6 @@ export async function render(root, ctx) {
               data-skin-type="skin"></canvas>
           </div>
           <div class="appearance-info">
-            <span class="eyebrow">SKIN</span>
             <h3>${ui.escapeHtml(skinTitle)}</h3>
             <p>${ui.escapeHtml(skinDescription)}</p>
             <div class="appearance-actions">
@@ -377,7 +375,6 @@ export async function render(root, ctx) {
             }
           </div>
           <div class="appearance-info">
-            <span class="eyebrow">CAPE</span>
             <h3>${current.cape ? ui.escapeHtml(current.cape.name) : '没有披风'}</h3>
             <p>${current.cape ? '已装备的披风会显示在角色背后。' : '为角色挑一件披风，让背影也有辨识度。'}</p>
             <div class="appearance-actions">

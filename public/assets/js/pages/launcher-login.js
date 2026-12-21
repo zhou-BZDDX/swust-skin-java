@@ -40,7 +40,6 @@ export async function render(root, ctx) {
     root.innerHTML = `
       <section class="launcher-auth-page">
         <div class="launcher-auth-card">
-          <span class="eyebrow">LAUNCHER BROWSER LOGIN</span>
           <h1>登录后授权启动器</h1>
           <p class="launcher-auth-lead">「${ui.escapeHtml(clientName)}」正在请求使用你的 ${ui.escapeHtml(siteName)} 账号登录。请先登录网页账号，授权过程不会再次输入密码。</p>
           <div class="launcher-auth-actions">
@@ -60,7 +59,6 @@ export async function render(root, ctx) {
   root.innerHTML = `
     <section class="launcher-auth-page">
       <div class="launcher-auth-card">
-        <span class="eyebrow">LAUNCHER BROWSER LOGIN</span>
         <h1>授权启动器登录</h1>
         <p class="launcher-auth-lead">你已经登录 ${ui.escapeHtml(siteName)}。确认后，「${ui.escapeHtml(clientName)}」将使用下面这个账号登录，并获得该账号的角色列表。</p>
         <div class="launcher-auth-user">

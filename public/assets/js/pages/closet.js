@@ -31,7 +31,6 @@ export async function render(root, ctx) {
   root.innerHTML = `
     <section class="page-head">
       <div>
-        <p class="eyebrow">MY CLOSET</p>
         <h1>我的衣柜</h1>
         <p>收藏的外观都在这里。给它们取个名字，随时装到角色身上。</p>
       </div>

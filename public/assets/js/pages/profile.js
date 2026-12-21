@@ -66,7 +66,6 @@ export async function render(root, ctx) {
       <div class="profile-identity">
         <span data-profile-avatar>${ui.avatarHtml(displayName, { size: 'xl', avatar: user.avatar })}</span>
         <div>
-          <p class="eyebrow">MEMBER PROFILE</p>
           <h1>${ui.escapeHtml(displayName)}</h1>
           <p class="profile-email">@${ui.escapeHtml(user.username)} · ${ui.escapeHtml(user.email)}</p>
           ${affiliation.length ? `<p class="profile-affiliation">${affiliation.map(ui.escapeHtml).join(' · ')}</p>` : ''}
@@ -98,7 +97,7 @@ export async function render(root, ctx) {
       <div class="profile-main">
         <div class="panel">
           <div class="panel-head">
-            <div><p class="eyebrow">MY UPLOADS</p><h2>我的材质</h2></div>
+            <div><h2>我的材质</h2></div>
             <a class="text-link" href="#/upload">上传新材质 ${icon('arrow')}</a>
           </div>
           ${
@@ -121,7 +120,7 @@ export async function render(root, ctx) {
 
         <div class="panel">
           <div class="panel-head">
-            <div><p class="eyebrow">CONNECT</p><h2>联机认证</h2></div>
+            <div><h2>联机认证</h2></div>
             <span class="type-pill muted">Yggdrasil</span>
           </div>
           <p class="panel-lead">在 HMCL / PCL2 的第三方登录设置中添加下面这个认证服务器，即可使用本站皮肤进入社团服务器。</p>
@@ -143,7 +142,7 @@ export async function render(root, ctx) {
             ? ''
             : `<div class="panel compact-panel">
           <div class="panel-head">
-            <div><p class="eyebrow">STUDENT PROFILE</p><h2>学籍信息</h2></div>
+            <div><h2>学籍信息</h2></div>
           </div>
           <dl class="profile-info-list">
             ${educationRows
@@ -163,7 +162,7 @@ export async function render(root, ctx) {
 
         <div class="panel">
           <div class="panel-head">
-            <div><p class="eyebrow">SECURITY</p><h2>修改密码</h2></div>
+            <div><h2>修改密码</h2></div>
           </div>
           <form class="form-stack" data-password-form>
             <label class="field">
@@ -186,7 +185,7 @@ export async function render(root, ctx) {
 
         <div class="panel compact-panel">
           <div class="panel-head">
-            <div><p class="eyebrow">SHORTCUTS</p><h2>快捷入口</h2></div>
+            <div><h2>快捷入口</h2></div>
           </div>
           <div class="shortcut-list">
             <a href="#/players">${icon('user')}管理我的角色${icon('chevron')}</a>
