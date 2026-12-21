@@ -6055,7 +6055,7 @@ body.is-auth .site-main {
   margin: 0 auto;
   padding: 52px 0 28px;
   display: grid;
-  grid-template-columns: 1.3fr 0.8fr 0.8fr 1.5fr;
+  grid-template-columns: minmax(350px, 1.5fr) minmax(80px, 0.65fr) minmax(80px, 0.72fr) minmax(337px, 1.45fr);
   gap: 32px;
 }
 
