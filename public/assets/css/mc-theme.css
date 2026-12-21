@@ -657,9 +657,11 @@ body:not(.is-admin) .skin-card:hover {
 body:not(.is-admin) .skin-card-preview,
 body:not(.is-admin) .skin-card-preview.is-cape {
   background:
+    url("/assets/brand/mc-grass-plane.png") center bottom / 100% 30% no-repeat,
     repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.08) 0 2px, transparent 2px 16px),
     repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.08) 0 2px, transparent 2px 16px),
     linear-gradient(180deg, #d8e7f2 0%, #c7dbe9 74%, #8cad76 74%, #6f915b 100%);
+  image-rendering: pixelated;
 }
 
 body:not(.is-admin) .skin-card-preview::after {
@@ -1432,9 +1434,11 @@ body:not(.is-admin) .player-card:hover {
 
 body:not(.is-admin) .player-preview {
   background:
+    url("/assets/brand/mc-grass-plane.png") center bottom / 100% 30% no-repeat,
     repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.08) 0 2px, transparent 2px 16px),
     repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.08) 0 2px, transparent 2px 16px),
     linear-gradient(180deg, #d8e7f2 0%, #c7dbe9 74%, #8cad76 74%, #6f915b 100%);
+  image-rendering: pixelated;
 }
 
 body:not(.is-admin) .player-model-badge {
