@@ -20,11 +20,11 @@ final class AssetIndexImporter {
 
     byte[] importZhLang(String indexUrl, JobService.Control control) {
         try {
-            JsonNode objects = mapper.readTree(mojang.download(indexUrl)).path("objects");
+            JsonNode objects = mapper.readTree(mojang.download(indexUrl, control)).path("objects");
             List<String> hashes = new ArrayList<>();
             objects.fields().forEachRemaining(entry -> {
                 String key = entry.getKey();
-                if (key.startsWith("minecraft/lang/zh_cn.")) {
+                if (key.toLowerCase(java.util.Locale.ROOT).startsWith("minecraft/lang/zh_cn.")) {
                     String hash = entry.getValue().path("hash").asText();
                     if (hash.matches("[a-f0-9]{40}")) hashes.add(hash);
                 }
@@ -35,8 +35,9 @@ final class AssetIndexImporter {
             }
             String hash = hashes.getFirst();
             control.log("INFO", "正在下载中文语言文件 " + hash);
-            return mojang.download(OBJECT_BASE + hash.substring(0, 2) + "/" + hash);
+            return mojang.download(OBJECT_BASE + hash.substring(0, 2) + "/" + hash, control);
         } catch (Exception ex) {
+            control.throwIfCancelled();
             control.log("WARN", "中文语言文件下载失败: " + ex.getClass().getSimpleName());
             return null;
         }

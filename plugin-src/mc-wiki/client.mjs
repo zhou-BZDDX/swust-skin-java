@@ -54,7 +54,7 @@ const STYLE = `
 .mcw-card-badge { position: absolute; top: 12px; right: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(44,76,102,.14); background: rgba(220,232,243,.55); color: var(--navy); font-size: 9.5px; letter-spacing: .04em; }
 .mcw-card-icon { margin-bottom: 4px; }
 .mcw-icon-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; }
-.mcw-icon-wrap img { max-width: 100%; max-height: 100%; image-rendering: pixelated; }
+.mcw-icon-wrap img { max-width: 100%; max-height: 100%; image-rendering: auto; }
 .mcw-icon-wrap.is-empty::after { content: attr(data-initial); display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 10px; background: linear-gradient(140deg, var(--ice-soft), #fff); color: var(--navy); font-family: var(--font-display); font-size: 20px; }
 .mcw-list { display: flex; flex-direction: column; gap: 12px; }
 .mcw-recipe-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
@@ -78,7 +78,7 @@ const STYLE = `
 .mcw-grid3 { display: grid; grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); gap: 4px; padding: 8px; border-radius: 12px; background: #fff; border: 1px solid var(--line-strong); }
 .mcw-cell { display: flex; align-items: center; justify-content: center; border-radius: 7px; background: var(--paper); border: 1px solid rgba(19,43,64,.09); position: relative; }
 .mcw-cell.is-empty { background: transparent; border: 1px dashed rgba(19,43,64,.2); }
-.mcw-cell img { max-width: 30px; max-height: 30px; image-rendering: pixelated; }
+.mcw-cell img { max-width: 30px; max-height: 30px; image-rendering: auto; }
 .mcw-cell .mcw-icon-wrap { width: 30px; height: 30px; }
 .mcw-cell .mcw-icon-wrap.is-empty::after { border-radius: 6px; font-size: 12px; background: transparent; }
 .mcw-arrow { font-size: 18px; color: var(--muted-2, var(--muted)); text-align: center; }
@@ -142,9 +142,11 @@ const STYLE = `
 .mcw-log .is-warn { color: #f0cf8a; }
 .mcw-log .is-error { color: #f1a3a3; }
 .mcw-jobs-list { display: flex; flex-direction: column; gap: 6px; }
-.mcw-job-layout { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 16px; align-items: start; }
-.mcw-joblist { min-height: 460px; }
-.mcw-jobs-list { max-height: 520px; overflow: auto; padding-right: 4px; }
+.mcw-job-layout { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 16px; align-items: stretch; height: min(72vh, 680px); min-height: 520px; }
+.mcw-joblist { display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden; }
+.mcw-joblist .mcw-panel-head { flex: 0 0 auto; }
+.mcw-jobs-list { flex: 1; min-height: 0; max-height: none; overflow: auto; padding-right: 4px; }
+.mcw-jobdetail { height: 100%; min-height: 0; overflow: hidden; }
 .mcw-job-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
 .mcw-job-item:hover { border-color: var(--line-strong); }
 .mcw-job-item.is-active { border-color: rgba(44, 76, 102, 0.4); background: rgba(220, 232, 243, 0.35); }
@@ -167,6 +169,9 @@ const STYLE = `
 .mcw-group-row td { background: rgba(244, 246, 249, 0.9); }
 .mcw-group-title { font-weight: 700; color: var(--navy); font-size: 12px; }
 .mcw-detail-name-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mcw-render-versions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.mcw-render-versions .chip { padding: 3px 8px; font-size: 10px; }
+.mcw-render-versions .chip:disabled { opacity: 0.45; cursor: not-allowed; }
 .mcw-cell.is-tag { border-color: rgba(44, 76, 102, 0.28); }
 .mcw-tag-mark { position: absolute; top: 2px; right: 3px; font-family: var(--font-mono); font-size: 8px; color: var(--navy); opacity: 0.7; }
 .mcw-hover-card.is-tag-card { display: block; width: min(360px, calc(100vw - 28px)); max-width: none; padding: 12px 14px; max-height: min(70vh, 380px); overflow-y: auto; pointer-events: auto; }
@@ -268,9 +273,10 @@ const STYLE = `
 .mcw-diff .is-new { color: var(--success); }
 .mcw-diff .is-old { color: var(--danger); }
 @media (max-width: 900px) {
-  .mcw-job-layout { grid-template-columns: 1fr; }
+  .mcw-job-layout { grid-template-columns: 1fr; height: auto; min-height: 0; }
+  .mcw-joblist { min-height: 0; height: auto; }
   .mcw-jobs-list { max-height: 260px; }
-  .mcw-jobdetail { min-height: 420px; }
+  .mcw-jobdetail { height: auto; min-height: 420px; }
   .mcw-jobdetail .mcw-log { min-height: 260px; }
 }
 @media (max-width: 720px) {
@@ -296,6 +302,7 @@ const STYLE = `
 .mcw-dialog-head h2 { font-family: var(--font-display); font-size: 24px; color: var(--navy); }
 .mcw-dialog-head small { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
 .mcw-dialog-body { padding: 20px 24px 26px; display: flex; flex-direction: column; gap: 18px; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+.mcw-modal-content { display: flex; flex-direction: column; gap: 18px; }
 .mcw-detail-hero { display: flex; gap: 18px; align-items: center; }
 .mcw-detail-hero .mcw-icon-wrap { width: 88px; height: 88px; }
 .mcw-detail-hero .mcw-icon-wrap.is-empty::after { font-size: 34px; border-radius: 16px; }
@@ -307,6 +314,9 @@ const STYLE = `
 .mcw-muted { color: var(--muted); font-size: 11.5px; }
 .mcw-tag { font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
 .mcw-detail-name-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mcw-render-versions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.mcw-render-versions .chip { padding: 3px 8px; font-size: 10px; }
+.mcw-render-versions .chip:disabled { opacity: 0.45; cursor: not-allowed; }
 .mcw-cell.is-tag { border-color: rgba(44, 76, 102, 0.28); }
 .mcw-tag-mark { position: absolute; top: 2px; right: 3px; font-family: var(--font-mono); font-size: 8px; color: var(--navy); opacity: 0.7; }
 .mcw-hover-card.is-tag-card { display: block; width: min(360px, calc(100vw - 28px)); max-width: none; padding: 12px 14px; max-height: min(70vh, 380px); overflow-y: auto; pointer-events: auto; }
@@ -467,13 +477,48 @@ const STYLE = `
   .mcw-toolbar .search-box { width: 100%; max-width: none; }
   .mcw-toolbar-right { width: 100%; }
 }
+/* Recipe & compare: follow the active platform theme colors */
+.mcw-recipe { background: var(--mc-panel); border: 3px solid var(--mc-ink); border-radius: 2px; color: var(--mc-text); box-shadow: 3px 3px 0 var(--mc-shadow); }
+.mcw-detail-recipes .mcw-recipe { box-shadow: 2px 2px 0 var(--mc-shadow-soft); }
+.mcw-recipe footer { border-top: 1px dashed var(--mc-border-pale); color: var(--mc-muted); }
+.mcw-grid3 { background: var(--mc-panel-2); border: 2px solid var(--mc-ink); border-radius: 2px; }
+.mcw-cell { background: var(--mc-panel-3); border: 1px solid var(--mc-border-pale); border-radius: 2px; }
+.mcw-cell.is-empty { background: transparent; border: 1px dashed var(--mc-border-soft); }
+.mcw-cell.is-tag { border-color: var(--mc-primary); }
+.mcw-tag-mark { color: var(--mc-primary-text, var(--mc-text-strong)); }
+.mcw-arrow { color: var(--mc-muted); }
+.mcw-result strong { color: var(--mc-text-strong); }
+.mcw-result small { color: var(--mc-muted); }
+.mcw-version-card { border: 2px solid var(--mc-border-soft); border-radius: 2px; background: var(--mc-panel); box-shadow: 3px 3px 0 var(--mc-shadow-soft); }
+.mcw-version-card span, .mcw-version-card small { color: var(--mc-muted); }
+.mcw-version-card strong { color: var(--mc-text-strong); }
+.mcw-version-card.is-target { border-color: var(--mc-ink); background: var(--mc-panel-2); box-shadow: inset 0 0 0 2px var(--mc-primary), 3px 3px 0 var(--mc-shadow-soft); }
+.mcw-compare-arrow { color: var(--mc-muted); }
+.mcw-compare-stats { border: 2px solid var(--mc-ink); border-radius: 2px; background: var(--mc-panel); box-shadow: 3px 3px 0 var(--mc-shadow-soft); }
+.mcw-compare-stat { border-color: var(--mc-border-pale); }
+.mcw-compare-stat span { color: var(--mc-muted); }
+.mcw-compare-stat strong { color: var(--mc-text-strong); }
+.mcw-compare-group { border: 2px solid var(--mc-border-soft); border-radius: 2px; background: var(--mc-panel-2); }
+.mcw-compare-group > span { color: var(--mc-muted); }
+.mcw-compare-group button.mcw-badge { background: var(--mc-panel-warm); border-color: transparent; }
+.mcw-compare-group button.mcw-badge.is-active { border-color: var(--mc-ink); background: var(--mc-hover-bg); box-shadow: inset 0 0 0 1px var(--mc-primary); }
+.mcw-diff-card { border: 2px solid var(--mc-ink); border-radius: 2px; background: var(--mc-panel); box-shadow: 3px 3px 0 var(--mc-shadow-soft); }
+.mcw-diff-card-head { border-bottom: 2px solid var(--mc-border-pale); background: var(--mc-panel-3); color: var(--mc-muted); }
+.mcw-diff-body { background: var(--mc-panel-2); }
+.mcw-diff-side { border-radius: 2px; border: 1px dashed var(--mc-border-soft); }
+.mcw-diff-side.is-present { background: var(--mc-panel); }
+.mcw-diff-side.is-target { border-color: var(--mc-ink); border-style: solid; background: var(--mc-hover-bg); }
+.mcw-diff-side-label { color: var(--mc-muted); }
+.mcw-diff-side-head strong { color: var(--mc-text-strong); }
+.mcw-diff-side small, .mcw-diff-side-empty { color: var(--mc-muted); }
+.mcw-diff b { color: var(--mc-text-strong); }
 `;
 
 export async function mount(root, ctx) {
-  const { api, user, toast, confirm, escapeHtml: esc, formatDate } = ctx;
+  const { api, user, toast, confirm, escapeHtml: esc, formatDate, ui } = ctx;
   const pluginId = ctx.plugin?.id || 'mc-wiki';
   const base = `/plugins/${pluginId}`;
-  const assetBase = `/plugin-assets/${pluginId}/`;
+  const assetBase = `/api/plugins/${pluginId}/`;
   const isAdmin = Boolean(user?.isAdmin);
 
   let disposed = false;
@@ -526,7 +571,7 @@ export async function mount(root, ctx) {
         <div>
           <p class="eyebrow">PLUGIN · MC WIKI</p>
           <h1>Minecraft 百科</h1>
-          <p class="plugin-lead">查阅已发布版本的物品、方块、生物与合成配方。数据由管理员从 Mojang 官方 JAR 导入。</p>
+          <p class="plugin-lead"></p>
         </div>
         <div class="plugin-head-actions">
           <div class="mcw-tabs" role="tablist">
@@ -876,7 +921,7 @@ export async function mount(root, ctx) {
         body.innerHTML = `
           <div class="mcw-empty">
             <h3>没有匹配的物品</h3>
-            <p>换个关键字或分类试试。数据来自 ${esc(version)} 的官方 JAR。</p>
+            <p>换个关键字或分类试试。</p>
           </div>`;
         return;
       }
@@ -945,7 +990,7 @@ export async function mount(root, ctx) {
     return `
       <div class="mcw-empty">
         <h3>百科还没有发布任何版本</h3>
-        <p>管理员需要先在版本管理中刷新 Mojang 版本清单、导入一个版本并发布，物品图鉴才会在这里出现。</p>
+        <p>请先在版本管理中导入并发布一个版本。</p>
         ${
           isAdmin
             ? '<div class="mcw-actions"><button class="btn btn-primary" data-go-admin>前往版本管理</button></div>'
@@ -959,56 +1004,50 @@ export async function mount(root, ctx) {
   }
 
   async function openItem(id) {
-    const overlay = document.createElement('div');
-    overlay.className = 'mcw-overlay';
-    overlay.innerHTML = `
-      <div class="mcw-dialog" role="dialog" aria-modal="true">
-        <div class="mcw-dialog-head">
-          <div><h2>物品详情</h2><small>${esc(id)}</small></div>
-          <button class="btn btn-ghost btn-sm" data-close>关闭</button>
-        </div>
-        <div class="mcw-dialog-body"><div class="plugin-loading">正在读取详情…</div></div>
-      </div>`;
-    document.body.append(overlay);
-    void overlay.offsetWidth;
-    overlay.classList.add('is-open');
-    const body = overlay.querySelector('.mcw-dialog-body');
-    let closing = false;
-    const close = () => {
-      if (closing) return;
-      closing = true;
-      document.removeEventListener('keydown', onKey);
-      overlay.classList.remove('is-open');
-      overlay.classList.add('is-closing');
-      setTimeout(() => overlay.remove(), 420);
-    };
-    const onKey = (event) => {
-      if (event.key === 'Escape') close();
-    };
-    document.addEventListener('keydown', onKey);
-    overlay.addEventListener('click', (event) => {
-      if (event.target === overlay || event.target.closest('[data-close]')) close();
+    const body = document.createElement('div');
+    body.className = 'mcw-modal-content';
+    body.innerHTML = '<div class="plugin-loading">正在读取详情…</div>';
+    const modal = ui.openModal({
+      title: '物品详情',
+      content: body,
+      size: 'md',
+      actions: [{ label: '关闭', className: 'btn-ghost' }],
     });
     try {
       const data = await api.get(`${base}/item`, { version, id });
-      if (!data) return close();
+      if (!data) return modal.close();
       const item = data.item;
+      const variants = data.renderVariants || [];
+      const variantHtml = variants.length
+        ? `<div class="mcw-render-versions">
+            <span class="mcw-muted">渲染资产版本</span>
+            ${variants
+              .map(
+                (variant) =>
+                  `<button class="chip ${variant.active ? 'is-active' : ''}" data-render-variant="${esc(
+                    variant.key
+                  )}" data-render-icon="${esc(variant.icon || '')}" ${
+                    variant.icon ? '' : 'disabled'
+                  } title="${esc(variant.gameVersion || variant.key)}${
+                    variant.icon ? '' : '：该版本资产中没有此物品图标'
+                  }">${esc(variant.gameVersion || variant.key)}</button>`
+              )
+              .join('')}
+          </div>`
+        : '';
       body.innerHTML = `
         <div class="mcw-detail-hero">
-          ${iconHtml(item)}
+          <span data-render-preview>${iconHtml(item)}</span>
           <div>
             <div class="mcw-detail-name-row">
               <h3>${esc(item.nameZh || item.nameEn || id)}</h3>
-              ${
-                item.icon
-                  ? `<a class="btn btn-ghost btn-sm" href="${assetBase}${esc(item.icon)}" download="${esc(
-                      item.namespacedId.replace(':', '_')
-                    )}.png">下载图标</a>`
-                  : ''
-              }
+              <a class="btn btn-ghost btn-sm" data-render-download href="${item.icon ? assetBase + esc(item.icon) : '#'}" ${
+                item.icon ? '' : 'hidden'
+              } download="${esc(item.namespacedId.replace(':', '_'))}.png">下载图标</a>
             </div>
             <p>${esc(item.nameEn || '')}</p>
             <p class="mcw-tag">${esc(item.namespacedId)} · ${esc(kindLabel(item.kind))}</p>
+            ${variantHtml}
           </div>
         </div>
         <div>
@@ -1030,6 +1069,22 @@ export async function mount(root, ctx) {
       `;
       bindIcons(body);
       bindRecipeHover(body);
+      const preview = body.querySelector('[data-render-preview]');
+      const download = body.querySelector('[data-render-download]');
+      body.querySelectorAll('[data-render-variant]').forEach((button) => {
+        button.addEventListener('click', () => {
+          if (button.disabled) return;
+          body.querySelectorAll('[data-render-variant]').forEach((itemButton) => {
+            itemButton.classList.toggle('is-active', itemButton === button);
+          });
+          const icon = button.dataset.renderIcon;
+          preview.innerHTML = iconHtml({ ...item, icon });
+          download.href = `${assetBase}${icon}`;
+          download.download = `${item.namespacedId.replace(':', '_')}_${button.dataset.renderVariant}.png`;
+          download.hidden = false;
+          bindIcons(preview);
+        });
+      });
     } catch (error) {
       body.innerHTML = `<div class="mcw-empty"><h3>详情读取失败</h3><p>${esc(error.message || '未知错误')}</p></div>`;
     }
@@ -1077,7 +1132,7 @@ export async function mount(root, ctx) {
       if (disposed || tab !== 'recipes') return;
       if (!data.records.length) {
         body.classList.remove('mcw-list-loading');
-        body.innerHTML = `<div class="mcw-empty"><h3>没有匹配的配方</h3><p>换个关键字试试，或确认该版本已导入配方数据。</p></div>`;
+        body.innerHTML = `<div class="mcw-empty"><h3>没有匹配的配方</h3><p>换个关键字试试。</p></div>`;
         return;
       }
       const totalPages = Math.max(1, Math.ceil(data.total / data.size));
@@ -1210,8 +1265,10 @@ export async function mount(root, ctx) {
         <div class="mcw-stat"><span>已发布</span><strong>${(data.publishedVersions || []).length}</strong><small>公开百科可见</small></div>
         <div class="mcw-stat"><span>渲染资产</span><strong>${renders.updated ? renders.items : '未更新'}</strong><small>${
       renders.updated
-        ? `物品图 ${renders.items} · 生物 ${renders.entitiesFlat + renders.entitiesIsometric}`
-        : '更新后图鉴显示 3D 图标'
+        ? `物品图 ${renders.items} · 生物 ${renders.entitiesFlat + renders.entitiesIsometric}${
+            renders.setCount > 1 ? ` · ${renders.setCount} 个资产版本` : ''
+          }`
+        : '使用官方客户端模型本地渲染'
     }</small></div>
       </div>
 
@@ -1219,19 +1276,19 @@ export async function mount(root, ctx) {
         <div class="mcw-panel-head">
           <div>
             <h2>百科版本</h2>
-            <p>导入会把该版本的物品、配方与方块状态写入本地；发布后前台可切换查看，已发布版本可设为默认展示。</p>
+            <p>发布后前台可查看，已发布版本可设为默认展示。</p>
           </div>
           <div class="mcw-row-actions">
             <button class="btn btn-ghost" data-admin-action="jobs">任务中心</button>
             <button class="btn btn-ghost" data-admin-action="refresh">刷新版本清单</button>
-            <button class="btn btn-primary" data-admin-action="renders">更新渲染资产</button>
+            <button class="btn btn-primary" data-admin-action="renders">重建全部版本图标</button>
           </div>
         </div>
         <div class="mcw-toolbar" style="margin-bottom:18px">
           <div class="filter-chips">
             <span class="mcw-muted">${
               renders.updated
-                ? `渲染源 ${esc(renders.commit || '—')}${renders.gameVersion ? ` · Minecraft ${esc(renders.gameVersion)}` : ''}`
+                ? `${renders.commit === 'local' ? '本地官方渲染' : `渲染源 ${esc(renders.commit || '—')}`}${renders.gameVersion ? ` · ${esc(renders.gameVersion)}` : ''}`
                 : '渲染资产尚未更新，图鉴会以首字母占位'
             }</span>
           </div>
@@ -1411,7 +1468,7 @@ export async function mount(root, ctx) {
         <div class="mcw-panel-head">
           <div>
             <h2>缺图物品</h2>
-            <p>渲染资产中缺少图标的物品、方块与生物。隐藏后不会出现在前台图鉴、标签悬浮和版本比对中；更新渲染资产后可在此恢复显示。</p>
+            <p>隐藏后不会出现在前台图鉴、标签悬浮和版本比对中；更新渲染资产后可在此恢复显示。</p>
           </div>
           <div class="mcw-row-actions">
             <button class="btn btn-ghost btn-sm" data-icon-bulk="hide-missing">隐藏全部缺图</button>
@@ -1699,6 +1756,9 @@ export async function mount(root, ctx) {
     const badges = [
       row.published ? '<span class="mcw-badge is-published">已发布</span>' : '',
       row.current ? '<span class="mcw-badge is-current">默认</span>' : '',
+      row.jar?.source === 'file'
+        ? '<span class="mcw-badge is-current">客户端 JAR</span>'
+        : '',
       !row.published && row.imported ? '<span class="mcw-badge is-imported">已导入</span>' : '',
       !row.imported ? '<span class="mcw-badge">未导入</span>' : '',
     ]
@@ -1708,6 +1768,9 @@ export async function mount(root, ctx) {
       row.imported
         ? `<button class="btn btn-ghost btn-sm" data-version-action="reimport" data-version="${esc(row.id)}">重新导入</button>`
         : `<button class="btn btn-primary btn-sm" data-version-action="import" data-version="${esc(row.id)}">导入</button>`,
+      row.imported
+        ? `<button class="btn btn-ghost btn-sm" data-version-action="rebuild-icons" data-version="${esc(row.id)}">重建图标</button>`
+        : '',
       row.imported
         ? row.published
           ? `<button class="btn btn-ghost btn-sm" data-version-action="unpublish" data-version="${esc(row.id)}">取消发布</button>${
@@ -1720,6 +1783,7 @@ export async function mount(root, ctx) {
       row.imported
         ? `<button class="btn btn-ghost btn-sm" data-version-action="delete" data-version="${esc(row.id)}">删除数据</button>`
         : '',
+      `<button class="btn btn-ghost btn-sm" data-version-action="upload" data-version="${esc(row.id)}">上传 JAR</button>`,
     ]
       .filter(Boolean)
       .join('');
@@ -1780,6 +1844,15 @@ export async function mount(root, ctx) {
         startJob(result.jobId);
         return;
       }
+      if (action === 'rebuild-icons') {
+        if (jobView.jobs.some((job) => !isTerminal(job.status))) {
+          toast('已有任务在执行，请到任务中心等待完成', 'error');
+          return;
+        }
+        const result = await api.post(`${base}/admin/renders/update`, { version: versionId });
+        startJob(result.jobId);
+        return;
+      }
       if (action === 'publish') {
         await api.post(`${base}/admin/publish`, { version: versionId });
         toast(`${versionId} 已发布`, 'success');
@@ -1799,6 +1872,34 @@ export async function mount(root, ctx) {
         toast(`${versionId} 已设为默认展示版本`, 'success');
         await loadMeta();
         await loadAdmin();
+        return;
+      }
+      if (action === 'upload') {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.jar,application/java-archive,application/zip';
+        input.addEventListener('change', async () => {
+          const file = input.files?.[0];
+          if (!file) return;
+          if (file.size > 512 * 1024 * 1024) {
+            toast('JAR 文件不能超过 512MB', 'error');
+            return;
+          }
+          try {
+            toast(`正在上传 ${file.name}…`);
+            const buffer = await file.arrayBuffer();
+            await api.upload(
+              `${base}/admin/jars/upload?version=${encodeURIComponent(versionId)}`,
+              buffer,
+              'application/java-archive'
+            );
+            toast(`${versionId} 的客户端 JAR 已上传`, 'success');
+            await loadAdmin();
+          } catch (error) {
+            toast(error.message || 'JAR 上传失败', 'error');
+          }
+        });
+        input.click();
         return;
       }
       if (action === 'delete') {
@@ -1836,7 +1937,7 @@ export async function mount(root, ctx) {
       view.innerHTML = `
         <div class="mcw-empty">
           <h3>至少需要两个已发布版本</h3>
-          <p>请先在「版本管理」中发布两个 Minecraft 版本，再回到这里进行物品与配方比对。</p>
+          <p>请先在「版本管理」中发布两个版本。</p>
         </div>`;
       return;
     }
@@ -2247,7 +2348,7 @@ export async function mount(root, ctx) {
           <div class="mcw-panel-head">
             <div>
               <h2>任务中心</h2>
-              <p>导入与渲染资产更新都在单线程队列中执行，可暂停、继续或取消。</p>
+              <p>任务可暂停、继续或取消。</p>
             </div>
             <div class="mcw-row-actions">
               <button class="btn btn-ghost btn-sm" data-jobs-refresh>刷新</button>
@@ -2274,7 +2375,11 @@ export async function mount(root, ctx) {
   }
 
   function jobLabel(version) {
-    return version === '__renders__' ? '渲染资产更新' : `导入 Minecraft ${version}`;
+    if (version === '__renders__') return '渲染资产更新';
+    if (typeof version === 'string' && version.startsWith('__renders__:')) {
+      return `重建 ${version.slice('__renders__:'.length)} 图标`;
+    }
+    return `导入 Minecraft ${version}`;
   }
 
   function statusBadgeClass(status) {
@@ -2302,7 +2407,7 @@ export async function mount(root, ctx) {
     const host = view.querySelector('[data-jobs-list]');
     if (!host) return;
     if (!jobView.jobs.length) {
-      host.innerHTML = '<p class="mcw-muted">还没有执行过任务。从版本管理里导入版本或更新渲染资产后，任务会显示在这里。</p>';
+      host.innerHTML = '<p class="mcw-muted">导入版本或更新渲染资产后，任务会显示在这里。</p>';
       return;
     }
     host.innerHTML = jobView.jobs
@@ -2359,10 +2464,15 @@ export async function mount(root, ctx) {
           ${
             terminal
               ? '<button class="btn btn-ghost btn-sm" data-job-action="delete">删除记录</button>'
-              : `<button class="btn btn-ghost btn-sm" data-job-action="${
-                  job.status === 'PAUSED' ? 'resume' : 'pause'
-                }">${job.status === 'PAUSED' ? '继续' : '暂停'}</button>
-                 <button class="btn btn-ghost btn-sm" data-job-action="cancel">取消</button>`
+              : job.status === 'CANCELLING'
+                ? '<button class="btn btn-ghost btn-sm" disabled>取消中…</button><button class="btn btn-ghost btn-sm" data-job-action="force">强制停止</button>'
+                : `<button class="btn btn-ghost btn-sm" data-job-action="${
+                    job.status === 'PAUSED' ? 'resume' : 'pause'
+                  }" ${job.status === 'PAUSING' ? 'disabled' : ''}>${
+                    job.status === 'PAUSED' ? '继续' : job.status === 'PAUSING' ? '暂停中…' : '暂停'
+                  }</button>
+                 <button class="btn btn-ghost btn-sm" data-job-action="cancel">取消</button>
+                 <button class="btn btn-ghost btn-sm" data-job-action="force">强制停止</button>`
           }
         </div>
       </div>
@@ -2397,7 +2507,16 @@ export async function mount(root, ctx) {
       if (action === 'pause') await api.post(`${base}/admin/job/pause`, { id: job.jobId });
       else if (action === 'resume') await api.post(`${base}/admin/job/resume`, { id: job.jobId });
       else if (action === 'cancel') await api.post(`${base}/admin/job/cancel`, { id: job.jobId });
-      else if (action === 'delete') {
+      else if (action === 'force') {
+        const ok = await confirm({
+          title: '强制停止任务',
+          message: '将立即中断当前下载或解析线程。已写入的部分数据会保留，但该版本可能需要重新导入。',
+          confirmText: '强制停止',
+          danger: true,
+        });
+        if (!ok) return;
+        await api.post(`${base}/admin/job/force-cancel`, { id: job.jobId });
+      } else if (action === 'delete') {
         const ok = await confirm({
           title: '删除任务记录',
           message: '只会删除任务记录与日志，不会影响已导入的版本数据。',

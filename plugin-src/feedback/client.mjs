@@ -322,12 +322,7 @@ const STYLE = `
 .fb-side .fb-form-actions { margin-top: 8px; }
 .fb-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .fb-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 11px; color: var(--navy); }
-.fb-overlay { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(9,21,34,.45); backdrop-filter: blur(3px); }
-.fb-dialog { width: min(720px, 100%); max-height: min(88vh, 900px); display: flex; flex-direction: column; border-radius: var(--radius-lg); background: #fff; box-shadow: var(--shadow-lg); overflow: hidden; }
-.fb-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 22px 12px; border-bottom: 1px solid var(--line); }
-.fb-dialog-head h2 { font-family: var(--font-display); font-size: 22px; color: var(--navy); }
-.fb-dialog-body { padding: 16px 22px 20px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
-.fb-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 22px 18px; border-top: 1px solid var(--line); }
+.fb-modal-content { display: flex; flex-direction: column; gap: 12px; }
 .fb-picker-tools { display: flex; gap: 8px; }
 .fb-picker-tools .search-box { flex: 1; }
 .fb-user-list { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 6px; }
@@ -359,7 +354,7 @@ const STYLE = `
 `;
 
 export async function mount(root, ctx) {
-  const { api, user, toast, confirm, escapeHtml: esc, icon, navigate } = ctx;
+  const { api, user, toast, confirm, escapeHtml: esc, icon, navigate, ui } = ctx;
   const isAdmin = Boolean(user?.isAdmin);
 
   let disposed = false;
@@ -389,7 +384,6 @@ export async function mount(root, ctx) {
         <div>
           <p class="eyebrow">PLUGIN · FEEDBACK</p>
           <h1>问题反馈</h1>
-          <p class="plugin-lead">提交缺陷、建议或使用咨询，跟进处理进度；管理员跨用户受理、回复与指派处理人。</p>
         </div>
         <div class="plugin-head-actions">
           <div class="fb-tabs" role="tablist">
@@ -521,7 +515,7 @@ export async function mount(root, ctx) {
     return `
       <div class="fb-empty">
         <h3>登录后提交反馈</h3>
-        <p>问题反馈需要登录账号，提交后可以在「我的反馈」中跟进处理进度。</p>
+        <p>登录后可提交与跟进反馈。</p>
         <button class="btn btn-primary" data-login>去登录</button>
       </div>`;
   }
@@ -893,7 +887,7 @@ export async function mount(root, ctx) {
         ${archiveHint}
       </div>
       <div class="fb-panel">
-        <div class="fb-panel-head"><div><h2>处理记录</h2><p>官方回复、你的补充说明与状态变更按时间合并展示。</p></div></div>
+        <div class="fb-panel-head"><div><h2>处理记录</h2></div></div>
         ${timelineHtml(item)}
         <div class="fb-field is-wide" style="margin-top:16px">
           <span>追加说明</span>
@@ -993,7 +987,6 @@ export async function mount(root, ctx) {
         <div class="fb-panel-head">
           <div>
             <h2>${editing ? '修改反馈' : '提交反馈'}</h2>
-            <p>${editing ? '仅未完结的反馈可以修改；修改不会改变当前处理进度。' : '描述你遇到的问题或想法，提交后可在「我的反馈」中跟进处理进度。'}</p>
           </div>
           <button class="btn btn-ghost btn-sm" data-back>返回我的反馈</button>
         </div>
@@ -1003,15 +996,13 @@ export async function mount(root, ctx) {
           </label>
           <label class="fb-field"><span>反馈类型</span>
             <select data-field="type">${optionHtml(TYPE_OPTIONS, draft.type)}</select>
-            <small>便于管理员按类型分派，后期可修正</small>
           </label>
           <label class="fb-field"><span>严重程度</span>
             <select data-field="severity">${optionHtml(SEVERITY_OPTIONS, draft.severity)}</select>
-            <small>影响使用的紧急程度，仅作受理参考</small>
           </label>
           <label class="fb-field"><span>反馈分类</span>
             <select data-field="categoryId"><option value="">未分类</option>${categoryOptions(draft.categories, draft.categoryId)}</select>
-            <small>${draft.categories.length ? '由管理员维护，便于快速分派' : '管理员尚未配置分类，可先留空'}</small>
+            <small>${draft.categories.length ? '' : '管理员尚未配置分类，可先留空'}</small>
           </label>
           <label class="fb-field is-wide"><span>问题描述</span>
             <textarea data-field="description" maxlength="${MAX_DESCRIPTION}" placeholder="请说明操作步骤、预期结果与实际结果；有报错信息或复现路径时一并附上。">${esc(draft.description)}</textarea>
@@ -1791,20 +1782,20 @@ export async function mount(root, ctx) {
             ${attachGallery(item.attachments, item.attachmentThumbs)}
           </div>
           <div class="fb-panel">
-            <div class="fb-panel-head"><div><h2>处理记录</h2><p>同一次操作的系统留痕与内容合并展示在同一时间线上。</p></div></div>
+            <div class="fb-panel-head"><div><h2>处理记录</h2></div></div>
             ${timelineHtml(item)}
           </div>
         </div>
         <div class="fb-side">
           <div class="fb-panel">
             <h3>官方回复</h3>
-            <p class="hint">提交人可见；会出现在提交人的详情页里。</p>
+            <p class="hint">提交人可见。</p>
             <textarea data-reply maxlength="${MAX_COMMENT}" placeholder="说明结论或下一步安排…"></textarea>
             <div class="fb-form-actions"><button class="btn btn-primary btn-sm" data-reply-send>发送回复</button></div>
           </div>
           <div class="fb-panel">
             <h3>内部备注</h3>
-            <p class="hint">仅管理员可见，不会发给提交人。</p>
+            <p class="hint">仅管理员可见。</p>
             <textarea data-note maxlength="${MAX_COMMENT}" placeholder="记录排查过程、临时结论或需要同事知悉的信息…"></textarea>
             <div class="fb-form-actions"><button class="btn btn-ghost btn-sm" data-note-send>记录备注</button></div>
           </div>
@@ -1950,7 +1941,7 @@ export async function mount(root, ctx) {
         <div class="fb-panel-head">
           <div>
             <h2>全部分类</h2>
-            <p>分类会出现在用户提交表单中供用户选择；停用或删除后不再可选，历史反馈仍保留原分类名称。</p>
+            <p>停用或删除后不再可选。</p>
           </div>
           <button class="btn btn-primary btn-sm" data-category-create>${icon('plus')} 新增分类</button>
         </div>
@@ -1968,7 +1959,7 @@ export async function mount(root, ctx) {
         <button type="button" class="btn btn-ghost btn-sm" data-assignee-pick>选择成员</button>
         <button type="button" class="btn btn-ghost btn-sm" data-assignee-clear>清除</button>
       </div>
-      <small>用户提交该分类的反馈时，会自动指派给这些成员；不影响已有反馈。</small>
+      <small>新提交的反馈会自动指派给这些成员。</small>
     </div>
   `;
 
@@ -2228,8 +2219,7 @@ export async function mount(root, ctx) {
         <div class="fb-panel-head">
           <div>
             <h2>反馈通知</h2>
-            <p>反馈通知通过平台「通知管理 → 机器人通知」统一发送。启用后，在平台通知管理中为机器人渠道订阅下面的反馈事件即可收到消息，消息模板也在平台通知管理中维护。</p>
-            <p>通知正文以 Markdown 格式发送（标题、引用、加粗、列表与链接），QQ 机器人优先使用原生 Markdown，失败时自动回退为纯文本。</p>
+            <p>通知通过平台「通知管理 → 机器人通知」发送。</p>
           </div>
           <a class="btn btn-ghost btn-sm" href="${esc(data.platformPath || '#/admin/notifications?tab=bots')}">前往平台机器人通知</a>
         </div>
@@ -2238,7 +2228,7 @@ export async function mount(root, ctx) {
           <div class="fb-field is-wide">
             <span>通知开关</span>
             <label class="fb-check-row"><input type="checkbox" data-notify-enabled ${data.enabled ? 'checked' : ''}><strong>启用反馈通知</strong></label>
-            <small>关闭后提交反馈、处理人变动与结论事件都不会发送机器人通知。</small>
+            <small>关闭后不会发送机器人通知。</small>
           </div>
           <div class="fb-field is-wide"><span>已注册通知事件</span>
             <div class="fb-event-list">
@@ -2248,7 +2238,7 @@ export async function mount(root, ctx) {
                   <small>${esc(event.description)}</small>
                 </div>`).join('') || '<small>暂无已注册事件</small>'}
             </div>
-            <small>在平台「通知管理 → 机器人通知」新建或编辑渠道时，在订阅事件中勾选对应事件；选择「全部事件」会自动接收后续新增事件。</small>
+            <small>在平台机器人通知渠道中订阅以下事件即可接收。</small>
           </div>
         </div>
         <div class="fb-form-actions">
@@ -2314,7 +2304,7 @@ export async function mount(root, ctx) {
           <input data-manual placeholder="无法加载成员目录时，可手动输入用户名">
           <button class="btn btn-ghost btn-sm" data-manual-add>添加</button>
         </div>
-        <div class="fb-note">处理人候选来自宿主账号目录；请确认所选成员可以访问反馈管理页。</div>
+        <div class="fb-note">请确认所选成员有权限访问反馈管理页。</div>
         <div class="fb-selected" data-selected></div>
       `,
     });
@@ -2449,42 +2439,21 @@ export async function mount(root, ctx) {
   }
 
   function openModal({ title, body, actions = [], onClose }) {
-    const overlay = document.createElement('div');
-    overlay.className = 'fb-overlay';
-    overlay.innerHTML = `
-      <div class="fb-dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-        <div class="fb-dialog-head"><h2>${esc(title)}</h2><button class="btn btn-ghost btn-sm" data-close>关闭</button></div>
-        <div class="fb-dialog-body">${body}</div>
-        ${actions.length ? '<div class="fb-dialog-actions"></div>' : ''}
-      </div>`;
-    document.body.append(overlay);
-    let closed = false;
-    const close = () => {
-      if (closed) return;
-      closed = true;
-      document.removeEventListener('keydown', onKey);
-      overlay.remove();
-      onClose?.();
-    };
-    const onKey = (event) => {
-      if (event.key === 'Escape') close();
-    };
-    document.addEventListener('keydown', onKey);
-    overlay.addEventListener('click', (event) => {
-      if (event.target === overlay || event.target.closest('[data-close]')) close();
+    const content = document.createElement('div');
+    content.className = 'fb-modal-content';
+    content.innerHTML = body;
+    const modal = ui.openModal({
+      title,
+      content,
+      size: 'md',
+      onClose,
+      actions: actions.map((action) => ({
+        label: action.label,
+        className: action.className || 'btn-ghost',
+        onClick: ({ close }) => action.onClick?.(close),
+      })),
     });
-    const footer = overlay.querySelector('.fb-dialog-actions');
-    for (const action of actions) {
-      const button = document.createElement('button');
-      button.className = `btn ${action.className || 'btn-ghost'}`;
-      button.textContent = action.label;
-      button.addEventListener('click', async () => {
-        const result = await action.onClick?.(close);
-        if (result !== false) close();
-      });
-      footer?.append(button);
-    }
-    return { overlay, close, bodyEl: overlay.querySelector('.fb-dialog-body') };
+    return { overlay: modal.overlay, close: modal.close, bodyEl: content };
   }
 
   render();

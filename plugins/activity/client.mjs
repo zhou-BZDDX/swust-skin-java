@@ -87,14 +87,9 @@ const STYLE = `
 .acv-empty h3 { font-family: var(--font-display); font-size: 22px; color: var(--navy); margin-bottom: 8px; }
 .acv-empty p { font-size: 12.5px; max-width: 520px; margin: 0 auto 16px; line-height: 1.8; }
 .acv-subtabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 18px; }
-.acv-overlay { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(9,21,34,.45); backdrop-filter: blur(3px); }
-.acv-dialog { width: min(760px, 100%); max-height: min(88vh, 920px); overflow: auto; border-radius: var(--radius-lg); background: #fff; box-shadow: var(--shadow-lg); }
-.acv-dialog.is-wide { width: min(980px, 100%); }
-.acv-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 20px 24px 14px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: #fff; z-index: 1; }
-.acv-dialog-head h2 { font-family: var(--font-display); font-size: 24px; color: var(--navy); }
-.acv-dialog-head small { font-size: 11px; color: var(--muted); }
-.acv-dialog-body { padding: 20px 24px 26px; display: flex; flex-direction: column; gap: 16px; }
-.acv-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; flex-wrap: wrap; }
+.acv-modal-content { display: flex; flex-direction: column; gap: 16px; }
+.acv-modal-subtitle { margin: 0; font-size: 11.5px; line-height: 1.7; color: var(--muted); }
+.acv-panel-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .acv-detail-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; font-size: 11.5px; color: var(--muted); }
 .acv-detail-meta strong { color: var(--navy); font-weight: 600; }
 .acv-detail-desc { font-size: 12.5px; line-height: 1.9; color: var(--text); white-space: pre-wrap; }
@@ -141,7 +136,7 @@ const STYLE = `
 `;
 
 export async function mount(root, ctx) {
-  const { api, user, toast, confirm, escapeHtml: esc, formatDate, navigate } = ctx;
+  const { api, user, toast, confirm, escapeHtml: esc, formatDate, navigate, ui } = ctx;
   const isAdmin = Boolean(user?.isAdmin);
   const base = '/plugins/activity';
 
@@ -151,12 +146,16 @@ export async function mount(root, ctx) {
 
   const square = { keyword: '', status: '', items: [] };
   const mine = { data: null, stamped: { items: [] }, serverPlaytime: null, continueSelected: false, sub: 'identity' };
+  const adminSub = ['activities', 'verify', 'proof', 'identities', 'notifications'].includes(ctx.query?.sub)
+    ? ctx.query.sub
+    : 'activities';
   const admin = {
-    sub: 'activities',
+    sub: adminSub,
     activities: { keyword: '', status: '', page: 1, size: 20, data: null },
     verify: { activityId: '', keyword: '', verify: '', page: 1, data: null, selected: new Set(), options: [] },
-    proof: { settings: null, exports: null, fixed: [], stamped: [], selected: new Set(), mode: 'any', preview: null, activities: [] },
+    proof: { sub: 'generate', settings: null, exports: null, fixed: [], stamped: [], selected: new Set(), mode: 'any', preview: null, activities: [] },
     identities: { keyword: '', eligibility: '', page: 1, data: null },
+    notifications: { data: null },
   };
 
   injectStyle();
@@ -166,7 +165,6 @@ export async function mount(root, ctx) {
         <div>
           <p class="eyebrow">PLUGIN · ACTIVITY</p>
           <h1>社团活动</h1>
-          <p class="plugin-lead">报名社团 Minecraft 活动，管理员核验参与后可按模板生成参与证明。</p>
         </div>
         <div class="plugin-head-actions">
           <div class="acv-tabs" role="tablist">
@@ -361,7 +359,7 @@ export async function mount(root, ctx) {
         title: '个人资料尚未填写完整',
         subtitle: '报名前提醒',
         body: `
-          <p class="acv-note" style="font-size:12.5px;line-height:1.9;color:var(--text)">你的个人资料中姓名、学号或班级还未填写完整。活动证明会读取站点「个人资料」中的信息，建议报名前先补充完整。</p>
+          <p class="acv-note" style="font-size:12.5px;line-height:1.9;color:var(--text)">请先补全姓名、学号与班级，活动证明会读取个人资料信息。</p>
           <label class="acv-check-row" style="cursor:pointer">
             <input type="checkbox" data-dismiss-identity-reminder />
             <span>我已知悉，不再提醒</span>
@@ -413,43 +411,78 @@ export async function mount(root, ctx) {
   }
 
   function openModal({ title, subtitle = '', body, wide = false, actions = [], onClose }) {
-    const overlay = document.createElement('div');
-    overlay.className = 'acv-overlay';
-    overlay.innerHTML = `
-      <div class="acv-dialog ${wide ? 'is-wide' : ''}" role="dialog" aria-modal="true">
-        <div class="acv-dialog-head">
-          <div><h2>${esc(title)}</h2>${subtitle ? `<small>${esc(subtitle)}</small>` : ''}</div>
-          <button class="btn btn-ghost btn-sm" data-close>关闭</button>
-        </div>
-        <div class="acv-dialog-body">${body}</div>
-      </div>`;
-    document.body.append(overlay);
-    const close = () => {
-      document.removeEventListener('keydown', onKey);
-      overlay.remove();
-      onClose?.();
-    };
-    const onKey = (event) => {
-      if (event.key === 'Escape') close();
-    };
-    document.addEventListener('keydown', onKey);
-    overlay.addEventListener('click', (event) => {
-      if (event.target === overlay || event.target.closest('[data-close]')) close();
+    const content = document.createElement('div');
+    content.className = 'acv-modal-content';
+    content.innerHTML = `${subtitle ? `<p class="acv-modal-subtitle">${esc(subtitle)}</p>` : ''}${body}`;
+    const modal = ui.openModal({
+      title,
+      content,
+      size: wide ? 'lg' : 'md',
+      onClose,
+      actions: actions.map((action) => ({
+        label: action.label,
+        className: action.className || 'btn-primary',
+        onClick: ({ close }) => {
+          action.onClick?.(close);
+          return false;
+        },
+      })),
     });
-    const actionHost = overlay.querySelector('.acv-dialog-actions');
-    if (!actionHost && actions.length) {
-      const host = document.createElement('div');
-      host.className = 'acv-dialog-actions';
-      overlay.querySelector('.acv-dialog-body').append(host);
+    return { overlay: modal.overlay, close: modal.close };
+  }
+
+  /** 发送活动通知前询问操作人：发送 / 不发送 / 取消操作。 */
+  function askNotify(title, message) {
+    return new Promise((resolve) => {
+      let result = 'cancel';
+      openModal({
+        title,
+        body: `<p class="acv-note" style="font-size:12.5px;line-height:1.9;margin:0;color:var(--text)">${esc(message)}</p>`,
+        actions: [
+          {
+            label: '取消操作',
+            className: 'btn-ghost',
+            onClick: (close) => {
+              result = 'cancel';
+              close();
+            },
+          },
+          {
+            label: '不发送通知',
+            className: 'btn-ghost',
+            onClick: (close) => {
+              result = 'skip';
+              close();
+            },
+          },
+          {
+            label: '发送通知',
+            className: 'btn-primary',
+            onClick: (close) => {
+              result = 'send';
+              close();
+            },
+          },
+        ],
+        onClose: () => resolve(result),
+      });
+    });
+  }
+
+  /** 活动通知未启用时跳过确认并返回 false；弹窗取消操作返回 null。 */
+  async function confirmActivityNotify(title, message) {
+    try {
+      const status = await api.get(`${base}/admin/notify-status`);
+      if (!status?.available) {
+        toast('活动通知当前未启用，本次将不发送通知', 'info');
+        return false;
+      }
+    } catch {
+      return false;
     }
-    for (const action of actions) {
-      const button = document.createElement('button');
-      button.className = `btn ${action.className || 'btn-primary'}`;
-      button.textContent = action.label;
-      button.addEventListener('click', () => action.onClick?.(close));
-      overlay.querySelector('.acv-dialog-actions').append(button);
-    }
-    return { overlay, close };
+    const choice = await askNotify(title, message);
+    if (choice === 'cancel') return null;
+    return choice === 'send';
   }
 
   /** 插件内部下载请求：直接使用同源会话 Cookie，不依赖宿主 api.raw。 */
@@ -588,7 +621,9 @@ export async function mount(root, ctx) {
       `<button class="btn btn-ghost btn-sm" data-open-activity="${esc(item.id)}">详情</button>`,
       user
         ? joined
-          ? `<button class="btn btn-ghost btn-sm" data-cancel="${esc(item.id)}">取消报名</button>`
+          ? item.cancelOpen === false
+            ? '<span class="acv-badge">报名已截止</span>'
+            : `<button class="btn btn-ghost btn-sm" data-cancel="${esc(item.id)}">取消报名</button>`
           : item.signupOpen
             ? `<button class="btn btn-primary btn-sm" data-signup="${esc(item.id)}">立即报名</button>`
             : `<span class="acv-badge">报名未开放</span>`
@@ -609,11 +644,11 @@ export async function mount(root, ctx) {
           <span>地点：${esc(item.location || '线上 / 待通知')}</span>
           ${
             minPlaytime > 0
-              ? `<span>参与要求：${scopedServers ? '指定服务器' : '服务器'}累计活跃 ≥ ${esc(
+              ? `<span>核验条件：${scopedServers ? '指定服务器' : '服务器'}累计活跃 ≥ ${esc(
                   minutesText(minPlaytime)
                 )}</span>`
               : scopedServers
-                ? '<span>参与要求：进入过所选服务器</span>'
+                ? '<span>核验条件：进入过所选服务器</span>'
                 : ''
           }
           ${joined ? `<span>我的状态：${verifyBadge(mine.verify)}</span>` : ''}
@@ -640,7 +675,7 @@ export async function mount(root, ctx) {
       const hasServerScope =
         serverNames.length > 0 ||
         (Array.isArray(activity.playtimeServerIds) && activity.playtimeServerIds.length > 0);
-      const body = `
+      let body = `
         <div class="acv-detail-meta">
           <div>状态：${statusBadge(activity.status)}</div>
           <div>报名：<strong>${stats.joined}</strong> 人 · 已核验 <strong>${stats.passed}</strong> 人</div>
@@ -650,11 +685,11 @@ export async function mount(root, ctx) {
           <div>名额：<strong>${activity.capacity > 0 ? activity.capacity : '不限'}</strong></div>
           ${
             minPlaytime > 0
-              ? `<div>参与要求：<strong>${esc(playtimeScope)}累计活跃时长 ≥ ${esc(
+              ? `<div>核验条件：<strong>${esc(playtimeScope)}累计活跃时长 ≥ ${esc(
                   minutesText(minPlaytime)
                 )}</strong></div>`
               : hasServerScope
-                ? '<div>参与要求：<strong>进入过所选服务器</strong></div>'
+                ? '<div>核验条件：<strong>进入过所选服务器</strong></div>'
                 : ''
           }
         </div>
@@ -664,35 +699,44 @@ export async function mount(root, ctx) {
             ? `<div class="acv-elig">你已报名，核验状态：${verifyBadge(mineRow.verify)}</div>`
             : ''
         }`;
-      const dialog = openModal({
+      const actions = [];
+      if (!user) {
+        actions.push({
+          label: '登录后报名',
+          className: 'btn-primary',
+          onClick: (close) => {
+            close();
+            requireLogin();
+          },
+        });
+      } else if (joined) {
+        if (mineRow.cancelOpen === false) {
+          body += '<div class="acv-elig">报名已截止，不可取消</div>';
+        } else {
+          actions.push({
+            label: '取消报名',
+            className: 'btn-ghost',
+            onClick: async (close) => {
+              if (await cancelSignup(activity.id)) close();
+            },
+          });
+        }
+      } else if (activity.signupOpen) {
+        actions.push({
+          label: '立即报名',
+          className: 'btn-primary',
+          onClick: async (close) => {
+            if (await signup(activity.id)) close();
+          },
+        });
+      } else {
+        body += '<div class="acv-elig">报名未开放</div>';
+      }
+      openModal({
         title: activity.title,
         subtitle: '活动详情',
         body,
-      });
-      const actionsHost = dialog.overlay.querySelector('.acv-dialog-body');
-      const row = document.createElement('div');
-      row.className = 'acv-dialog-actions';
-      row.innerHTML = `
-        ${user
-          ? joined
-            ? `<button class="btn btn-ghost" data-detail-cancel>取消报名</button>`
-            : activity.signupOpen
-              ? `<button class="btn btn-primary" data-detail-signup>立即报名</button>`
-              : `<span class="acv-badge">报名未开放</span>`
-          : `<button class="btn btn-primary" data-detail-login>登录后报名</button>`}
-      `;
-      actionsHost.append(row);
-      row.querySelector('[data-detail-login]')?.addEventListener('click', () => {
-        dialog.close();
-        requireLogin();
-      });
-      row.querySelector('[data-detail-signup]')?.addEventListener('click', async () => {
-        const saved = await signup(activity.id);
-        if (saved) dialog.close();
-      });
-      row.querySelector('[data-detail-cancel]')?.addEventListener('click', async () => {
-        await cancelSignup(activity.id);
-        dialog.close();
+        actions,
       });
     } catch (error) {
       toast(error.message || '活动详情读取失败', 'error');
@@ -718,14 +762,19 @@ export async function mount(root, ctx) {
   }
 
   async function cancelSignup(activityId) {
-    if (!user) return requireLogin();
+    if (!user) {
+      requireLogin();
+      return false;
+    }
     try {
       await api.post(`${base}/cancel`, { activityId });
       toast('已取消报名', 'success');
       await loadSquare();
       if (tab === 'mine') await renderMine();
+      return true;
     } catch (error) {
       toast(error.message || '取消报名失败', 'error');
+      return false;
     }
   }
 
@@ -820,7 +869,7 @@ export async function mount(root, ctx) {
         <div class="acv-panel-head">
           <div>
             <h2>身份与参与设置</h2>
-            <p>姓名、学号、学院、专业和班级直接读取站点「个人资料」，无需在本插件中重复登记。默认参与至大三结束，大四及已毕业可手动继续参与。</p>
+            <p>默认参与至大三结束，大四及已毕业可手动继续参与。</p>
           </div>
           <div class="acv-panel-head-actions">
             <span class="acv-badge ${profileMissing ? 'is-rejected' : 'is-passed'}">
@@ -902,7 +951,7 @@ export async function mount(root, ctx) {
         <div class="acv-panel-head">
           <div>
             <h2>服务器活跃时长</h2>
-            <p>直接复用 Minecraft 服务器插件「我的在线时长」的统计数据；挂机时间不计入活动参与校验。</p>
+            <p>挂机时间不计入活动参与校验。</p>
           </div>
         </div>
         <div class="acv-playtime">
@@ -962,7 +1011,7 @@ export async function mount(root, ctx) {
     return `
       <section class="acv-panel">
         <div class="acv-panel-head">
-          <div><h2>我的参与</h2><p>管理员核验通过的活动可以生成参与证明。</p></div>
+          <div><h2>我的参与</h2><p>核验通过后可生成参与证明。</p></div>
           ${
             proofable.length > 1
               ? `<button class="btn btn-ghost" data-proof-all>生成综合证明（${proofable.length} 项）</button>`
@@ -984,7 +1033,7 @@ export async function mount(root, ctx) {
     return `
       <section class="acv-panel">
         <div class="acv-panel-head">
-          <div><h2>活动证明</h2><p>管理员上传盖章文件后，名单内的参与者可以在这里下载。</p></div>
+          <div><h2>活动证明</h2><p>管理员上传盖章文件后可在此下载。</p></div>
         </div>
         ${
           mine.stamped?.items?.length
@@ -1035,7 +1084,11 @@ export async function mount(root, ctx) {
                 ? `<span class="acv-note">${nonStudent ? '不进入活动证明名单' : '需开启证明并填写有效学号'}</span>`
                 : ''
           }
-          <button class="btn btn-ghost btn-sm" data-mine-cancel="${esc(row.activityId)}">取消报名</button>
+          ${
+            row.cancelOpen === false
+              ? '<span class="acv-note">报名已截止，不可取消</span>'
+              : `<button class="btn btn-ghost btn-sm" data-mine-cancel="${esc(row.activityId)}">取消报名</button>`
+          }
         </div></td>
       </tr>`;
   }
@@ -1137,6 +1190,7 @@ export async function mount(root, ctx) {
           ['verify', '参与核验'],
           ['proof', '证明导出'],
           ['identities', '身份名单'],
+          ['notifications', '通知模板'],
         ]
           .map(
             ([key, label]) =>
@@ -1155,6 +1209,7 @@ export async function mount(root, ctx) {
     if (admin.sub === 'activities') await renderAdminActivities();
     else if (admin.sub === 'verify') await renderAdminVerify();
     else if (admin.sub === 'proof') await renderAdminProof();
+    else if (admin.sub === 'notifications') await renderAdminNotifications();
     else await renderAdminIdentities();
   }
 
@@ -1243,10 +1298,21 @@ export async function mount(root, ctx) {
                   <button class="btn btn-ghost btn-sm" data-edit-activity="${esc(row.id)}">编辑</button>
                   ${
                     row.status === 'DRAFT'
-                      ? `<button class="btn btn-primary btn-sm" data-set-status="${esc(row.id)}" data-status="OPEN">发布</button>`
+                      ? `<button class="btn btn-primary btn-sm" data-set-status="${esc(row.id)}" data-status="OPEN" data-activity-title="${esc(
+                          row.title
+                        )}">发布</button>`
                       : row.status === 'OPEN'
                         ? `<button class="btn btn-ghost btn-sm" data-set-status="${esc(row.id)}" data-status="CLOSED">结束</button>`
-                        : `<button class="btn btn-ghost btn-sm" data-set-status="${esc(row.id)}" data-status="OPEN">重新开放</button>`
+                        : `<button class="btn btn-ghost btn-sm" data-set-status="${esc(row.id)}" data-status="OPEN" data-activity-title="${esc(
+                            row.title
+                          )}">重新开放</button>`
+                  }
+                  ${
+                    row.status === 'OPEN'
+                      ? `<button class="btn btn-ghost btn-sm" data-notify-published="${esc(
+                          row.id
+                        )}" data-activity-title="${esc(row.title)}">发送发布通知</button>`
+                      : ''
                   }
                   <button class="btn btn-ghost btn-sm" data-delete-activity="${esc(row.id)}">删除</button>
                 </div></td>
@@ -1278,15 +1344,41 @@ export async function mount(root, ctx) {
     });
     host.querySelectorAll('[data-set-status]').forEach((button) => {
       button.addEventListener('click', async () => {
+        const status = button.dataset.status;
+        let notify = false;
+        if (status === 'OPEN') {
+          const choice = await confirmActivityNotify(
+            '发送活动发布通知',
+            `活动「${button.dataset.activityTitle || '未命名活动'}」开放报名后，将向订阅了活动发布通知的机器人渠道发送通知，是否发送？`
+          );
+          if (choice === null) return;
+          notify = choice;
+        }
         try {
           await api.post(`${base}/admin/activity/status`, {
             id: button.dataset.setStatus,
-            status: button.dataset.status,
+            status,
+            notify,
           });
           toast('活动状态已更新', 'success');
           await loadAdminActivities();
         } catch (error) {
           toast(error.message || '更新失败', 'error');
+        }
+      });
+    });
+    host.querySelectorAll('[data-notify-published]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const choice = await confirmActivityNotify(
+          '手动发送活动发布通知',
+          `将向订阅了活动发布通知的机器人渠道发送活动「${button.dataset.activityTitle || '未命名活动'}」的发布通知，是否发送？`
+        );
+        if (!choice) return;
+        try {
+          await api.post(`${base}/admin/notify/published`, { id: button.dataset.notifyPublished });
+          toast('活动发布通知已发送', 'success');
+        } catch (error) {
+          toast(error.message || '发送失败', 'error');
         }
       });
     });
@@ -1405,7 +1497,7 @@ export async function mount(root, ctx) {
           <small class="acv-note">只有勾选服务器上的活跃时长会计入最低时长校验；可同时勾选多台。</small>
         </div>
       </div>
-      <p class="acv-note">在线时长来自 Minecraft 服务器插件统计的累计活跃时间，挂机不计入。最低时长为 0 但勾选了服务器时，仍会校验玩家是否进入过所选服务器；报名时校验一次，管理员也可以在「参与核验」中批量核验并自动加入达标玩家。</p>
+      <p class="acv-note">在线时长来自服务器插件统计的累计活跃时间，挂机不计入。</p>
       <label class="acv-check-row"><input type="checkbox" data-edit="proofEnabled" ${
         activity?.proofEnabled === false ? '' : 'checked'
       } /> 允许生成参与证明</label>
@@ -1589,6 +1681,13 @@ export async function mount(root, ctx) {
         });
         toast(result.message || '已按在线时长核验', 'success');
         admin.verify.selected.clear();
+        admin.verify.page = 1;
+        admin.verify.verify = '';
+        admin.verify.keyword = '';
+        const statusSelect = host.querySelector('[data-verify-status]');
+        const searchInput = host.querySelector('[data-verify-search]');
+        if (statusSelect) statusSelect.value = '';
+        if (searchInput) searchInput.value = '';
         await loadAdminVerify();
       } catch (error) {
         toast(error.message || '在线时长核验失败', 'error');
@@ -1616,7 +1715,7 @@ export async function mount(root, ctx) {
         keyword: admin.verify.keyword,
         verify: admin.verify.verify,
         page: admin.verify.page,
-        size: 20,
+        size: 100,
       });
       admin.verify.data = data;
       paintAdminVerifyBody();
@@ -1742,12 +1841,15 @@ export async function mount(root, ctx) {
         const siteAccount = player.siteUsername
           ? `@${esc(player.siteUsername)} ${bindButton}`
           : `未绑定 ${bindButton}`;
-        const status =
-          mode === 'DURATION'
-            ? player.playtimeEligible
-              ? '<span class="acv-badge is-passed">达标</span>'
-              : '<span class="acv-badge is-rejected">未达标</span>'
-            : '<span class="acv-badge is-passed">已进入</span>';
+        const status = !player.siteUsername
+          ? '<span class="acv-badge">未绑定，不自动加入</span>'
+          : player.siteUserStatus && player.siteUserStatus !== 'ACTIVE'
+            ? '<span class="acv-badge is-rejected">账号已停用</span>'
+            : mode === 'DURATION'
+              ? player.playtimeEligible
+                ? '<span class="acv-badge is-passed">达标</span>'
+                : '<span class="acv-badge is-rejected">未达标</span>'
+              : '<span class="acv-badge is-passed">已进入</span>';
         return `
           <tr>
             <td>${esc(player.serverName || player.serverId)}</td>
@@ -1766,7 +1868,7 @@ export async function mount(root, ctx) {
         <div class="acv-panel-head">
           <div>
             <h2>所选服务器玩家在线时长</h2>
-            <p>包含该活动所选服务器上所有已上报玩家；未绑定站点账号的玩家不会自动加入报名。</p>
+            <p>未绑定站点账号或账号已停用的玩家不会自动加入报名。</p>
           </div>
           <span class="acv-badge">${players.length} 人</span>
         </div>
@@ -1983,9 +2085,23 @@ export async function mount(root, ctx) {
     const activities = admin.proof.activities || [];
     const fixed = admin.proof.fixed || [];
     host.innerHTML = `
+      <div class="acv-subtabs">
+        ${[
+          ['generate', '生成证明'],
+          ['fixed', `固定人员${fixed.length ? ` ${fixed.length}` : ''}`],
+          ['exports', `导出记录${exportsData.items?.length ? ` ${exportsData.items.length}` : ''}`],
+          ['stamped', `已盖章 PDF${admin.proof.stamped?.length ? ` ${admin.proof.stamped.length}` : ''}`],
+        ]
+          .map(
+            ([key, label]) =>
+              `<button type="button" class="chip ${admin.proof.sub === key ? 'is-active' : ''}" data-proof-tab="${key}">${label}</button>`
+          )
+          .join('')}
+      </div>
+      ${admin.proof.sub === 'generate' ? `
       <section class="acv-panel">
         <div class="acv-panel-head">
-          <div><h2>证明模板</h2><p>上传 DOCX 模板后可在线修改正文文字；导出时自动替换占位符并重建附录表格中的参与者名单。</p></div>
+          <div><h2>证明模板</h2></div>
           <div class="acv-row-actions">
             ${
               settings.templateUploaded
@@ -2010,7 +2126,7 @@ export async function mount(root, ctx) {
       </section>
 
       <section class="acv-panel">
-        <div class="acv-panel-head"><div><h2>导出设置</h2><p>默认签发单位、挂靠单位与编号前缀，可在生成时覆盖。</p></div></div>
+        <div class="acv-panel-head"><div><h2>导出设置</h2></div></div>
         <div class="acv-form-grid acv-form-grid-three">
           <label class="acv-field"><span>默认签发单位</span><input type="text" data-setting="defaultIssuer" maxlength="60" value="${esc(
             settings.defaultIssuer || ''
@@ -2022,12 +2138,13 @@ export async function mount(root, ctx) {
             settings.defaultAffiliatedUnit || '计算机科学与技术学院'
           )}" placeholder="例如 计算机科学与技术学院" /></label>
         </div>
-        <div class="acv-dialog-actions" style="margin-top:18px"><button class="btn btn-ghost" data-save-settings>保存设置</button></div>
+        <div class="acv-panel-actions" style="margin-top:18px"><button class="btn btn-ghost" data-save-settings>保存设置</button></div>
       </section>
-
+      ` : ''}
+      ${admin.proof.sub === 'fixed' ? `
       <section class="acv-panel">
         <div class="acv-panel-head">
-          <div><h2>固定参与人员</h2><p>不通过网站报名、但需要出现在证明名单中的人员（如工作人员、外校同学），会随每次导出加入。</p></div>
+          <div><h2>固定参与人员</h2><p>会随每次导出加入证明名单。</p></div>
           <div class="acv-row-actions">
             <button class="btn btn-ghost" data-import-fixed>从现有用户导入</button>
             <button class="btn btn-primary" data-add-fixed>添加固定人员</button>
@@ -2056,10 +2173,11 @@ export async function mount(root, ctx) {
             : '<p class="acv-note">还没有固定参与人员。</p>'
         }
       </section>
-
+      ` : ''}
+      ${admin.proof.sub === 'generate' ? `
       <section class="acv-panel">
         <div class="acv-panel-head">
-          <div><h2>生成活动证明</h2><p>选择活动后预览名单，可在生成前手动修改人员与正文信息。</p></div>
+          <div><h2>生成活动证明</h2><p>可在生成前手动修改人员与正文信息。</p></div>
           <button class="btn btn-primary" data-preview-proof>预览并生成</button>
         </div>
         <div class="acv-form-grid">
@@ -2093,9 +2211,10 @@ export async function mount(root, ctx) {
           </label>
         </div>
       </section>
-
+      ` : ''}
+      ${admin.proof.sub === 'exports' ? `
       <section class="acv-panel">
-        <div class="acv-panel-head"><div><h2>导出记录</h2><p>最近 100 次导出；文件保存在插件数据目录中。</p></div></div>
+        <div class="acv-panel-head"><div><h2>导出记录</h2></div></div>
         ${
           exportsData.items?.length
             ? `<div class="acv-table-wrap"><table class="acv-table">
@@ -2110,6 +2229,7 @@ export async function mount(root, ctx) {
                     <td><code>${esc(row.filename)}</code></td>
                     <td><div class="acv-row-actions">
                       <button class="btn btn-ghost btn-sm" data-download-export="${esc(row.id)}" data-download-name="${esc(row.filename)}">下载</button>
+                      <button class="btn btn-ghost btn-sm" data-notify-export="${esc(row.id)}">发送核对通知</button>
                       <button class="btn btn-ghost btn-sm" data-delete-export="${esc(row.id)}">删除</button>
                     </div></td>
                   </tr>`
@@ -2119,10 +2239,11 @@ export async function mount(root, ctx) {
             : '<p class="acv-note">还没有导出记录。</p>'
         }
       </section>
-
+      ` : ''}
+      ${admin.proof.sub === 'stamped' ? `
       <section class="acv-panel">
         <div class="acv-panel-head">
-          <div><h2>已盖章 PDF</h2><p>上传盖章扫描件：可按导出记录自动匹配参与名单，或独立上传时手动选择名单。名单内的参与者可下载。</p></div>
+          <div><h2>已盖章 PDF</h2><p>未选择参与名单时向全体登录用户公开。</p></div>
           <button class="btn btn-primary" data-upload-stamped>上传盖章 PDF</button>
         </div>
         ${
@@ -2137,10 +2258,12 @@ export async function mount(root, ctx) {
                       row.filename || ''
                     )}</span></td>
                     <td>${row.source === 'EXPORT' ? '导出记录' : '手动选择'}</td>
-                    <td>${row.participantCount || 0}</td>
+                    <td>${row.publicAll ? '<span class="acv-badge is-passed">全体用户公开</span>' : row.participantCount || 0}</td>
                     <td>${row.uploadedAt ? esc(formatDate(row.uploadedAt, { time: true })) : '—'}</td>
                     <td><div class="acv-row-actions">
                       <button class="btn btn-ghost btn-sm" data-download-stamped-admin="${esc(row.id)}" data-download-name="${esc(row.filename || '盖章证明.pdf')}">下载</button>
+                      <button class="btn btn-ghost btn-sm" data-edit-stamped="${esc(row.id)}">编辑</button>
+                      <button class="btn btn-ghost btn-sm" data-notify-stamped="${esc(row.id)}">发送发放通知</button>
                       <button class="btn btn-ghost btn-sm" data-delete-stamped="${esc(row.id)}">删除</button>
                     </div></td>
                   </tr>`
@@ -2150,15 +2273,22 @@ export async function mount(root, ctx) {
             : '<p class="acv-note">还没有上传盖章文件。</p>'
         }
       </section>
+      ` : ''}
     `;
+    host.querySelectorAll('[data-proof-tab]').forEach((button) => {
+      button.addEventListener('click', () => {
+        admin.proof.sub = button.dataset.proofTab;
+        paintAdminProof();
+      });
+    });
     bindAdminProof();
   }
 
   function bindAdminProof() {
     const host = view.querySelector('[data-admin-view]');
     const fileInput = host.querySelector('[data-template-file]');
-    host.querySelector('[data-upload-template]').addEventListener('click', () => fileInput.click());
-    fileInput.addEventListener('change', async () => {
+    host.querySelector('[data-upload-template]')?.addEventListener('click', () => fileInput?.click());
+    fileInput?.addEventListener('change', async () => {
       const file = fileInput.files?.[0];
       if (!file) return;
       try {
@@ -2184,7 +2314,7 @@ export async function mount(root, ctx) {
       }
     });
     host.querySelector('[data-edit-template]')?.addEventListener('click', () => openTemplateEditor());
-    host.querySelector('[data-save-settings]').addEventListener('click', async () => {
+    host.querySelector('[data-save-settings]')?.addEventListener('click', async () => {
       const body = {};
       host.querySelectorAll('[data-setting]').forEach((input) => {
         body[input.dataset.setting] = input.value.trim();
@@ -2197,8 +2327,8 @@ export async function mount(root, ctx) {
         toast(error.message || '保存失败', 'error');
       }
     });
-    host.querySelector('[data-add-fixed]').addEventListener('click', () => openFixedEditor(null));
-    host.querySelector('[data-upload-stamped]').addEventListener('click', () => openStampedUpload());
+    host.querySelector('[data-add-fixed]')?.addEventListener('click', () => openFixedEditor(null));
+    host.querySelector('[data-upload-stamped]')?.addEventListener('click', () => openStampedUpload());
     host.querySelectorAll('[data-download-stamped-admin]').forEach((button) => {
       button.addEventListener('click', async () => {
         try {
@@ -2208,6 +2338,56 @@ export async function mount(root, ctx) {
           );
         } catch (error) {
           toast(error.message || '下载失败', 'error');
+        }
+      });
+    });
+    host.querySelectorAll('[data-edit-stamped]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const row = (admin.proof.stamped || []).find((item) => item.id === button.dataset.editStamped);
+        if (row) openStampedUpload(row);
+      });
+    });
+    host.querySelectorAll('[data-notify-export]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const choice = await confirmActivityNotify(
+          '手动发送活动证明信息核对通知',
+          '将向该导出名单内的站点成员发送活动证明信息核对通知，并附带本次生成的活动证明文件，是否发送？'
+        );
+        if (!choice) return;
+        try {
+          const result = await api.post(`${base}/admin/notify/proof-info`, {
+            exportId: button.dataset.notifyExport,
+          });
+          toast(
+            result?.recipients
+              ? `活动证明信息核对通知已发送给 ${result.recipients} 位成员`
+              : '活动证明信息核对通知已发送',
+            'success'
+          );
+        } catch (error) {
+          toast(error.message || '发送失败', 'error');
+        }
+      });
+    });
+    host.querySelectorAll('[data-notify-stamped]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const choice = await confirmActivityNotify(
+          '手动发送活动证明发放通知',
+          '将向该证明名单内的站点成员发送活动证明发放通知，并附带已盖章证明文件，是否发送？'
+        );
+        if (!choice) return;
+        try {
+          const result = await api.post(`${base}/admin/notify/proof-issued`, {
+            stampedId: button.dataset.notifyStamped,
+          });
+          toast(
+            result?.recipients
+              ? `活动证明发放通知已发送给 ${result.recipients} 位成员`
+              : '活动证明发放通知已发送',
+            'success'
+          );
+        } catch (error) {
+          toast(error.message || '发送失败', 'error');
         }
       });
     });
@@ -2229,7 +2409,7 @@ export async function mount(root, ctx) {
         }
       });
     });
-    host.querySelector('[data-import-fixed]').addEventListener('click', () => openFixedImport());
+    host.querySelector('[data-import-fixed]')?.addEventListener('click', () => openFixedImport());
     host.querySelectorAll('[data-edit-fixed]').forEach((button) => {
       button.addEventListener('click', () => {
         const row = (admin.proof.fixed || []).find((item) => item.id === button.dataset.editFixed);
@@ -2260,10 +2440,10 @@ export async function mount(root, ctx) {
         else admin.proof.selected.delete(input.dataset.proofActivity);
       });
     });
-    host.querySelector('[data-proof-mode]').addEventListener('change', (event) => {
+    host.querySelector('[data-proof-mode]')?.addEventListener('change', (event) => {
       admin.proof.mode = event.target.value;
     });
-    host.querySelector('[data-preview-proof]').addEventListener('click', async () => {
+    host.querySelector('[data-preview-proof]')?.addEventListener('click', async () => {
       const ids = [...admin.proof.selected];
       if (!ids.length) return toast('请先选择活动', 'info');
       if (!admin.proof.settings?.templateUploaded) return toast('请先上传证明模板', 'error');
@@ -2272,6 +2452,9 @@ export async function mount(root, ctx) {
           activityIds: ids.join(','),
           mode: admin.proof.mode,
         });
+        if (Array.isArray(preview.verifiedActivities) && preview.verifiedActivities.length) {
+          toast(`已先完成在线时长核验：${preview.verifiedActivities.join('、')}`, 'info');
+        }
         openProofEditor(preview);
       } catch (error) {
         toast(error.message || '预览失败', 'error');
@@ -2320,7 +2503,7 @@ export async function mount(root, ctx) {
       return;
     }
     const body = `
-      <p class="acv-note">直接修改正文段落文字；占位符保留原样即可在导出时替换。表格中的参与者名单由系统自动生成。</p>
+      <p class="acv-note">占位符保留原样即可在导出时替换。</p>
       <div class="acv-paragraphs">
         ${paragraphs
           .map(
@@ -2385,7 +2568,7 @@ export async function mount(root, ctx) {
           'major'
         )}" /></label>
       </div>
-      <p class="acv-note">固定人员会随每次导出加入名单；大四及已毕业同学仍会被自动排除。</p>
+      <p class="acv-note">大四及已毕业同学会被自动排除。</p>
     `;
     const dialog = openModal({
       title: row ? '编辑固定参与人员' : '添加固定参与人员',
@@ -2416,16 +2599,19 @@ export async function mount(root, ctx) {
     });
   }
 
-  function openStampedUpload() {
+  function openStampedUpload(existing = null) {
+    const editing = Boolean(existing);
     const exportsItems = admin.proof.exports?.items || [];
     let users = [];
-    const selectedUsers = new Set();
+    const selectedUsers = new Set(
+      Array.isArray(existing?.participantIds) ? existing.participantIds.map(String) : []
+    );
     const body = `
       <div class="acv-form-grid">
         <label class="acv-field is-wide"><span>匹配方式</span>
           <select data-stamped-source>
-            <option value="EXPORT">根据导出记录，自动匹配参与名单</option>
-            <option value="MANUAL">独立上传，手动选择参与名单</option>
+            <option value="EXPORT" ${existing?.source !== 'MANUAL' ? 'selected' : ''}>根据导出记录，自动匹配参与名单</option>
+            <option value="MANUAL" ${existing?.source === 'MANUAL' ? 'selected' : ''}>独立上传，手动选择参与名单</option>
           </select>
         </label>
         <label class="acv-field is-wide" data-stamped-export-box><span>导出记录</span>
@@ -2435,7 +2621,7 @@ export async function mount(root, ctx) {
                 ? exportsItems
                     .map(
                       (row) =>
-                        `<option value="${esc(row.id)}">${esc(
+                        `<option value="${esc(row.id)}" ${existing?.exportId === row.id ? 'selected' : ''}>${esc(
                           (row.activityTitles || []).join('、') || row.filename
                         )} · ${row.count} 人 · ${esc(formatDate(row.createdAt, { time: true }))}</option>`
                     )
@@ -2451,30 +2637,40 @@ export async function mount(root, ctx) {
             <button type="button" class="btn btn-ghost btn-sm" data-pick-users>选择参与名单</button>
           </div>
         </div>
-        <label class="acv-field"><span>证明标题（可选）</span><input type="text" data-stamped-title maxlength="100" placeholder="例如：星空社秋季建筑大赛活动证明" /></label>
-        <div class="acv-field"><span>盖章 PDF *</span>
+        <label class="acv-field"><span>证明标题（可选）</span><input type="text" data-stamped-title maxlength="100" value="${esc(
+          existing?.title || ''
+        )}" placeholder="例如：星空社秋季建筑大赛活动证明" /></label>
+        <div class="acv-field"><span>盖章 PDF ${editing ? '（可选替换）' : '*'}</span>
           <span class="acv-file-picker" data-file-picker>
-            <button type="button" class="btn btn-ghost btn-sm" data-pick-file>选择 PDF</button>
-            <span class="acv-file-name" data-file-name>未选择文件</span>
+            <button type="button" class="btn btn-ghost btn-sm" data-pick-file>${
+              editing ? '选择新 PDF' : '选择 PDF'
+            }</button>
+            <span class="acv-file-name" data-file-name>${esc(
+              editing ? existing?.filename || '未选择文件' : '未选择文件'
+            )}</span>
             <input type="file" accept=".pdf,application/pdf" data-stamped-file hidden />
           </span>
         </div>
       </div>
-      <p class="acv-note">建议上传扫描或盖章后的 PDF；参与名单内的用户登录后在「我的活动 → 已盖章证明」中下载。</p>
+      <p class="acv-note">${
+        editing
+          ? '不选择新 PDF 时保留原文件，选择新 PDF 将直接替换盖章文件。'
+          : '参与名单内的用户登录后在「我的活动 → 已盖章证明」中下载。'
+      }</p>
     `;
     const dialog = openModal({
-      title: '上传盖章 PDF',
-      subtitle: '按导出记录自动匹配，或手动选择参与名单',
+      title: editing ? '编辑盖章 PDF' : '上传盖章 PDF',
+      subtitle: editing ? '修改证明信息、参与名单或替换已上传的 PDF 文件' : '按导出记录自动匹配，或手动选择参与名单',
       body,
       wide: true,
       actions: [
         {
-          label: '上传',
+          label: editing ? '保存修改' : '上传',
           className: 'btn-primary',
           onClick: async (close) => {
             const fileInput = dialog.overlay.querySelector('[data-stamped-file]');
             const file = fileInput.files?.[0];
-            if (!file) return toast('请选择 PDF 文件', 'error');
+            if (!editing && !file) return toast('请选择 PDF 文件', 'error');
             const source = dialog.overlay.querySelector('[data-stamped-source]').value;
             const title = dialog.overlay.querySelector('[data-stamped-title]').value.trim();
             const payload = { source, title };
@@ -2483,15 +2679,40 @@ export async function mount(root, ctx) {
               if (!exportId) return toast('请选择导出记录', 'error');
               payload.exportId = exportId;
             } else {
-              if (!selectedUsers.size) return toast('请选择参与名单', 'error');
               payload.userIds = [...selectedUsers];
             }
+            if (editing) {
+              try {
+                await api.post(`${base}/admin/stamped/update`, { id: existing.id, ...payload });
+                if (file) {
+                  await api.upload(
+                    `${base}/admin/stamped/replace?id=${encodeURIComponent(existing.id)}&name=${encodeURIComponent(
+                      file.name
+                    )}`,
+                    file,
+                    'application/pdf'
+                  );
+                }
+                toast(file ? '盖章文件与信息已更新' : '盖章文件信息已更新', 'success');
+                close();
+                await renderAdminProof();
+              } catch (error) {
+                toast(error.message || '保存失败', 'error');
+              }
+              return;
+            }
+            const notifyChoice = await confirmActivityNotify(
+              '发送活动证明发放通知',
+              '盖章活动证明将上传并发放，是否向名单内的站点成员发送活动证明发放通知？'
+            );
+            if (notifyChoice === null) return;
+            const notify = notifyChoice;
             try {
               const prepared = await api.post(`${base}/admin/stamped/prepare`, payload);
               await api.upload(
                 `${base}/admin/stamped/upload?id=${encodeURIComponent(prepared.id)}&name=${encodeURIComponent(
                   file.name
-                )}`,
+                )}&notify=${notify ? '1' : '0'}`,
                 file,
                 'application/pdf'
               );
@@ -2520,7 +2741,9 @@ export async function mount(root, ctx) {
             .slice(0, 3)
             .map((row) => row.realName || row.username)
             .join('、')}${chosen.length > 3 ? ' 等' : ''}`
-        : '尚未选择参与人员';
+        : sourceSelect.value === 'MANUAL'
+          ? '未选择参与名单（全体用户公开）'
+          : '尚未选择参与人员';
     };
     const loadUsers = async () => {
       if (users.length) return;
@@ -2596,7 +2819,7 @@ export async function mount(root, ctx) {
       paint();
     };
 
-    sourceSelect.addEventListener('change', () => {
+    const syncSource = () => {
       const manual = sourceSelect.value === 'MANUAL';
       exportBox.hidden = manual;
       manualBox.hidden = !manual;
@@ -2604,19 +2827,23 @@ export async function mount(root, ctx) {
         loadUsers()
           .then(updateSelection)
           .catch((error) => toast(error.message || '用户读取失败', 'error'));
+      } else {
+        updateSelection();
       }
-    });
+    };
+    sourceSelect.addEventListener('change', syncSource);
+    syncSource();
     manualBox.querySelector('[data-pick-users]').addEventListener('click', openUserPicker);
     filePicker.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => {
       const file = fileInput.files?.[0];
-      fileName.textContent = file ? file.name : '未选择文件';
+      fileName.textContent = file ? file.name : editing ? existing?.filename || '未选择文件' : '未选择文件';
     });
   }
 
   async function openFixedImport() {
     const body = `
-      <p class="acv-note">从站点个人资料中已填写姓名与学号的用户中选择，导入后会出现在固定参与人员名单中。</p>
+      <p class="acv-note">仅列出已填写姓名与学号的用户。</p>
       <label class="search-box" style="width:100%;max-width:none;margin-bottom:10px">
         <input type="search" data-import-search placeholder="搜索用户名 / 姓名 / 学号 / 班级" />
       </label>
@@ -2691,6 +2918,7 @@ export async function mount(root, ctx) {
   function openProofEditor(preview) {
     const defaults = preview.defaults || {};
     const rows = (preview.eligible || []).map((row) => ({
+      userId: row.userId || '',
       realName: row.realName || '',
       className: row.className || '',
       studentNo: row.studentNo || '',
@@ -2750,6 +2978,7 @@ export async function mount(root, ctx) {
               doc[input.dataset.doc] = input.value.trim();
             });
             const editedRows = [...dialog.overlay.querySelectorAll('[data-proof-row]')].map((tr) => ({
+              userId: tr.dataset.userId || '',
               realName: tr.querySelector('[data-row-field="realName"]').value.trim(),
               className: tr.querySelector('[data-row-field="className"]').value.trim(),
               studentNo: tr.querySelector('[data-row-field="studentNo"]').value.trim(),
@@ -2757,6 +2986,18 @@ export async function mount(root, ctx) {
             if (!editedRows.length) {
               toast('名单不能为空', 'error');
               return;
+            }
+            const notifyCount = editedRows.filter(
+              (row) => row.userId && !row.userId.startsWith('fixed:')
+            ).length;
+            let notify = false;
+            if (notifyCount > 0) {
+              const choice = await confirmActivityNotify(
+                '发送活动证明信息核对通知',
+                `活动证明将生成，是否向名单内 ${notifyCount} 位站点成员发送活动证明信息核对通知？`
+              );
+              if (choice === null) return;
+              notify = choice;
             }
             try {
               const result = await api.post(`${base}/admin/export`, {
@@ -2768,6 +3009,7 @@ export async function mount(root, ctx) {
                 affiliatedUnit: doc.affiliatedUnit,
                 activityText: doc.activityText,
                 rows: editedRows,
+                notify,
               });
               toast(`已生成包含 ${result.count} 人的证明`, 'success');
               close();
@@ -2794,7 +3036,7 @@ export async function mount(root, ctx) {
 
   function proofRowEditor(row) {
     return `
-      <tr data-proof-row>
+      <tr data-proof-row data-user-id="${esc(row.userId || '')}">
         <td><input class="acv-inline-input" data-row-field="realName" maxlength="40" value="${esc(row.realName || '')}" /></td>
         <td><input class="acv-inline-input" data-row-field="className" maxlength="80" value="${esc(
           row.className || ''
@@ -2806,13 +3048,150 @@ export async function mount(root, ctx) {
       </tr>`;
   }
 
+  // ---------------- 通知模板 ----------------
+
+  async function renderAdminNotifications() {
+    const host = view.querySelector('[data-admin-view]');
+    host.innerHTML = '<div class="plugin-loading">正在读取通知模板…</div>';
+    try {
+      const data = await api.get(`${base}/admin/notify/templates`);
+      admin.notifications.data = data;
+      paintAdminNotifications();
+    } catch (error) {
+      host.innerHTML = `<div class="acv-empty"><h3>通知模板读取失败</h3><p>${esc(error.message || '未知错误')}</p></div>`;
+    }
+  }
+
+  function paintAdminNotifications() {
+    const host = view.querySelector('[data-admin-view]');
+    const data = admin.notifications.data || {};
+    const events = data.events || [];
+    host.innerHTML = `
+      <section class="acv-panel">
+        <div class="acv-panel-head">
+          <div>
+            <h2>通知模板</h2>
+            <p>标题或正文留空保存会恢复内置默认模板；正文支持 Markdown。</p>
+          </div>
+          <div class="acv-panel-head-actions">
+            <a class="btn btn-ghost btn-sm" href="${esc(data.platformPath || '#/admin/notifications?tab=bots')}">前往平台机器人通知</a>
+          </div>
+        </div>
+        ${
+          data.capabilityEnabled === false
+            ? '<div class="acv-elig is-warn" style="margin-bottom:12px">平台已在「通知管理 → 业务通知」中停用社团活动通知能力；模板仍可保存，启用后生效。</div>'
+            : ''
+        }
+        <p class="acv-note">点击下方变量按钮会插入到当前聚焦的标题或正文输入框。</p>
+      </section>
+      ${events
+        .map(
+          (item) => `
+      <section class="acv-panel" data-notify-template="${esc(item.key)}">
+        <div class="acv-panel-head">
+          <div><h2>${esc(item.label)}</h2></div>
+          ${
+            item.customized
+              ? '<span class="acv-badge is-passed">已自定义</span>'
+              : '<span class="acv-badge">内置默认</span>'
+          }
+        </div>
+        <label class="acv-field"><span>标题模板</span>
+          <input type="text" data-notify-title maxlength="200" value="${esc(item.title || '')}" placeholder="${esc(
+            item.defaultTitle || ''
+          )}" />
+        </label>
+        <label class="acv-field" style="margin-top:12px"><span>正文模板（支持 Markdown）</span>
+          <textarea data-notify-content maxlength="8000" style="min-height:220px;font-family:var(--font-mono);font-size:12px;line-height:1.75">${esc(
+            item.content || ''
+          )}</textarea>
+        </label>
+        <div style="margin-top:12px">
+          <span class="acv-note">可用变量（点击插入）：</span>
+          <div class="filter-chips" style="gap:6px;margin-top:6px">
+            ${(item.variables || [])
+              .map(
+                (variable) =>
+                  `<button type="button" class="chip" data-insert-notify-var="{{${esc(
+                    variable.name
+                  )}}}" title="${esc(variable.description || '')}">{{${esc(variable.name)}}}<span class="acv-note" style="margin-left:4px">${esc(
+                    variable.description || ''
+                  )}</span></button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="acv-row-actions" style="margin-top:12px">
+          <button type="button" class="btn btn-ghost btn-sm" data-reset-notify-template>恢复默认内容</button>
+        </div>
+      </section>`
+        )
+        .join('')}
+      <div class="acv-row-actions" style="margin-top:16px;justify-content:flex-end">
+        <button type="button" class="btn btn-primary" data-save-notify-templates>保存全部通知模板</button>
+      </div>`;
+    bindAdminNotifications();
+  }
+
+  function bindAdminNotifications() {
+    const host = view.querySelector('[data-admin-view]');
+    host.querySelectorAll('[data-notify-template]').forEach((card) => {
+      const titleInput = card.querySelector('[data-notify-title]');
+      const contentArea = card.querySelector('[data-notify-content]');
+      let activeField = contentArea;
+      titleInput.addEventListener('focus', () => {
+        activeField = titleInput;
+      });
+      contentArea.addEventListener('focus', () => {
+        activeField = contentArea;
+      });
+      card.querySelectorAll('[data-insert-notify-var]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const field = activeField || contentArea;
+          const token = button.dataset.insertNotifyVar || '';
+          const start = field.selectionStart ?? field.value.length;
+          const end = field.selectionEnd ?? field.value.length;
+          field.value = field.value.slice(0, start) + token + field.value.slice(end);
+          field.focus();
+          const position = start + token.length;
+          if (typeof field.setSelectionRange === 'function') field.setSelectionRange(position, position);
+        });
+      });
+      card.querySelector('[data-reset-notify-template]').addEventListener('click', () => {
+        const key = card.dataset.notifyTemplate;
+        const item = (admin.notifications.data?.events || []).find((event) => event.key === key);
+        if (!item) return;
+        titleInput.value = item.defaultTitle || '';
+        contentArea.value = item.defaultContent || '';
+        toast('已填入默认模板，保存后生效', 'info');
+      });
+    });
+    host.querySelector('[data-save-notify-templates]').addEventListener('click', async () => {
+      const templates = {};
+      host.querySelectorAll('[data-notify-template]').forEach((card) => {
+        templates[card.dataset.notifyTemplate] = {
+          title: card.querySelector('[data-notify-title]').value.trim(),
+          content: card.querySelector('[data-notify-content]').value.trim(),
+        };
+      });
+      try {
+        const saved = await api.post(`${base}/admin/notify/templates`, { templates });
+        admin.notifications.data = saved;
+        toast('通知模板已保存', 'success');
+        paintAdminNotifications();
+      } catch (error) {
+        toast(error.message || '保存失败', 'error');
+      }
+    });
+  }
+
   // ---------------- 身份名单 ----------------
 
   async function renderAdminIdentities() {
     const host = view.querySelector('[data-admin-view]');
     host.innerHTML = `
       <div class="acv-toolbar">
-        <div class="filter-chips"><span class="acv-note">身份信息读取站点「个人资料」；学号前四位为入学年份，大四及已毕业同学不再默认进入证明名单。</span></div>
+        <div class="filter-chips"><span class="acv-note">大四及已毕业同学不默认进入证明名单。</span></div>
         <div class="acv-toolbar-right">
           <label class="search-box"><input type="search" data-identity-search placeholder="搜索用户名 / 姓名 / 学号" value="${esc(
             admin.identities.keyword

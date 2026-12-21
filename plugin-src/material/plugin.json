@@ -1,7 +1,7 @@
 {
   "id": "material",
   "name": "物料库",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "统一管理图片、视频、文档与设计稿等物料，支持组合物料与独立版本链、在线预览、文件夹导入、分享外链，以及多值分类体系。",
   "author": "星空社技术组",
   "mainClass": "cn.edu.swust.mc.skin.plugins.material.MaterialPlugin",

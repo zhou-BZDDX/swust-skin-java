@@ -65,6 +65,67 @@ final class ProofService {
         return result;
     }
 
+    /** 将 DOCX 正文与表格转换成简化 HTML，用于浏览器内的文件预览页。 */
+    static String previewHtml(byte[] docx) throws IOException {
+        Document document = parse(documentXml(docx));
+        NodeList bodies = document.getElementsByTagNameNS(W_NS, "body");
+        if (bodies.getLength() == 0 || !(bodies.item(0) instanceof Element body)) return "";
+        StringBuilder html = new StringBuilder();
+        NodeList children = body.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            Node node = children.item(i);
+            if (!(node instanceof Element element)) continue;
+            if ("p".equals(element.getLocalName())) {
+                String text = paragraphText(element);
+                if (text.isBlank()) html.append("<p class=\"is-empty\">&nbsp;</p>");
+                else html.append("<p>").append(escapeHtml(text)).append("</p>");
+            } else if ("tbl".equals(element.getLocalName())) {
+                appendTableHtml(html, element);
+            }
+        }
+        return html.toString();
+    }
+
+    private static void appendTableHtml(StringBuilder html, Element table) {
+        html.append("<table class=\"doc-table\"><tbody>");
+        NodeList rows = table.getElementsByTagNameNS(W_NS, "tr");
+        for (int i = 0; i < rows.getLength(); i++) {
+            if (!(rows.item(i) instanceof Element row)) continue;
+            html.append("<tr>");
+            NodeList cells = row.getElementsByTagNameNS(W_NS, "tc");
+            for (int j = 0; j < cells.getLength(); j++) {
+                if (!(cells.item(j) instanceof Element cell)) continue;
+                html.append("<td>");
+                NodeList paragraphs = cell.getElementsByTagNameNS(W_NS, "p");
+                for (int k = 0; k < paragraphs.getLength(); k++) {
+                    if (k > 0) html.append("<br>");
+                    if (paragraphs.item(k) instanceof Element paragraph) {
+                        html.append(escapeHtml(paragraphText(paragraph)));
+                    }
+                }
+                html.append("</td>");
+            }
+            html.append("</tr>");
+        }
+        html.append("</tbody></table>");
+    }
+
+    private static String paragraphText(Element paragraph) {
+        NodeList texts = paragraph.getElementsByTagNameNS(W_NS, "t");
+        StringBuilder value = new StringBuilder();
+        for (int i = 0; i < texts.getLength(); i++) value.append(texts.item(i).getTextContent());
+        return value.toString();
+    }
+
+    private static String escapeHtml(String value) {
+        if (value == null) return "";
+        return value.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
+    }
+
     /** 在线编辑：按段落序号替换正文文字，保留段落与首个文本片段的格式。 */
     static byte[] updateParagraphs(byte[] template, Map<Integer, String> texts) throws IOException {
         if (texts == null || texts.isEmpty()) return template;

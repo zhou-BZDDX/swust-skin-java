@@ -67,12 +67,32 @@ public final class ActivityPlugin implements SkinPlugin {
                 number(request, "page", 1), number(request, "size", 20)));
         ctx.registerAdminRoute("POST", "/admin/activity/save", request ->
                 service.saveActivity(request.json(), requireUser(request)));
-        ctx.registerAdminRoute("POST", "/admin/activity/status", request -> service.setStatus(
-                required(text(request.json().get("id")), "id"),
-                required(text(request.json().get("status")), "status")));
+        ctx.registerAdminRoute("POST", "/admin/activity/status", request -> {
+            Map<String, Object> body = request.json();
+            return service.setStatus(
+                    required(text(body.get("id")), "id"),
+                    required(text(body.get("status")), "status"),
+                    ActivityService.notifyFlag(body));
+        });
         ctx.registerAdminRoute("POST", "/admin/activity/delete", request -> {
             service.deleteActivity(required(text(request.json().get("id")), "id"));
             return Map.of("deleted", true);
+        });
+        ctx.registerAdminRoute("GET", "/admin/notify-status", request -> service.notificationStatus());
+        ctx.registerAdminRoute("GET", "/admin/notify/templates", request -> service.notifyTemplates());
+        ctx.registerAdminRoute("POST", "/admin/notify/templates", request ->
+                service.saveNotifyTemplates(request.json()));
+        ctx.registerAdminRoute("POST", "/admin/notify/published", request -> {
+            Map<String, Object> body = request.json();
+            return service.notifyPublishedManually(required(text(body.get("id")), "id"));
+        });
+        ctx.registerAdminRoute("POST", "/admin/notify/proof-info", request -> {
+            Map<String, Object> body = request.json();
+            return service.notifyProofInfoManually(required(text(body.get("exportId")), "exportId"));
+        });
+        ctx.registerAdminRoute("POST", "/admin/notify/proof-issued", request -> {
+            Map<String, Object> body = request.json();
+            return service.notifyProofIssuedManually(required(text(body.get("stampedId")), "stampedId"));
         });
         ctx.registerAdminRoute("GET", "/admin/activity", request -> service.adminActivity(
                 required(request.query("id"), "id"), request.query("keyword"),
@@ -95,8 +115,9 @@ public final class ActivityPlugin implements SkinPlugin {
                 request.query("name"), request.body(12 * 1024 * 1024)));
         ctx.registerAdminRoute("GET", "/admin/template/download", request ->
                 fileResponse(service.templatePath(), DOCX, service.templateName(), "no-store"));
-        ctx.registerAdminRoute("GET", "/admin/export/preview", request -> service.exportPreview(
-                ActivityService.stringList(request.query("activityIds")), text(request.query("mode"))));
+        ctx.registerAdminRoute("GET", "/admin/export/preview", request -> service.exportPreviewForAdmin(
+                ActivityService.stringList(request.query("activityIds")), text(request.query("mode")),
+                requireUser(request)));
         ctx.registerAdminRoute("POST", "/admin/export", request ->
                 service.exportProofs(request.json(), requireUser(request)));
         ctx.registerAdminRoute("GET", "/admin/exports", request -> service.exports());
@@ -142,7 +163,12 @@ public final class ActivityPlugin implements SkinPlugin {
                 service.prepareStamped(request.json(), requireUser(request)));
         ctx.registerAdminRoute("POST", "/admin/stamped/upload", request ->
                 service.uploadStamped(required(request.query("id"), "id"), request.query("name"),
-                        request.body(20 * 1024 * 1024)));
+                        request.body(20 * 1024 * 1024), notifyQuery(request.query("notify"))));
+        ctx.registerAdminRoute("POST", "/admin/stamped/update", request ->
+                service.updateStamped(request.json(), requireUser(request)));
+        ctx.registerAdminRoute("POST", "/admin/stamped/replace", request ->
+                service.replaceStampedFile(required(request.query("id"), "id"), request.query("name"),
+                        request.body(20 * 1024 * 1024), requireUser(request)));
         ctx.registerAdminRoute("GET", "/admin/stamped", request -> service.stampedList());
         ctx.registerAdminRoute("POST", "/admin/stamped/delete", request -> {
             service.deleteStamped(required(text(request.json().get("id")), "id"));
@@ -152,6 +178,19 @@ public final class ActivityPlugin implements SkinPlugin {
             String id = required(request.query("id"), "id");
             return fileResponse(service.stampedPath(id), "application/pdf",
                     service.stampedFilename(id), "no-store");
+        });
+        ctx.registerRoute("GET", "/proof/page", request -> {
+            String html = service.publicProofPage(request.query("token"));
+            Path file = store.tempDownload("proof-page", ".html",
+                    html.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return PluginResponse.file(file, "text/html; charset=utf-8", "", "no-store");
+        });
+        ctx.registerRoute("GET", "/proof/file", request -> {
+            ActivityService.ProofDownload download = service.publicProof(request.query("token"));
+            String type = download.filename().toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")
+                    ? "application/pdf" : DOCX;
+            boolean inline = "1".equals(request.query("inline")) || "true".equalsIgnoreCase(request.query("inline"));
+            return fileResponse(download.path(), type, inline ? "" : download.filename(), "no-store");
         });
         ctx.registerRoute("GET", "/my/stamped", request -> service.myStamped(requireUser(request)));
         ctx.registerRoute("GET", "/my/stamped/download", request -> {
@@ -211,5 +250,11 @@ public final class ActivityPlugin implements SkinPlugin {
         } catch (NumberFormatException e) {
             return fallback;
         }
+    }
+
+    private static boolean notifyQuery(String value) {
+        if (value == null || value.isBlank()) return true;
+        String text = value.trim();
+        return !("0".equals(text) || "false".equalsIgnoreCase(text) || "no".equalsIgnoreCase(text));
     }
 }

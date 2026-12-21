@@ -36,6 +36,8 @@ final class WikiStore {
             Files.createDirectories(dataDir.resolve("blockstates"));
             Files.createDirectories(dataDir.resolve("tags"));
             Files.createDirectories(dataDir.resolve("events"));
+            Files.createDirectories(dataDir.resolve("client-jars"));
+            migrateClientJars(dataDir.resolve("client-jars"));
             this.tmpDir = dataDir.resolve("tmp");
             Files.createDirectories(tmpDir);
             if (assetsDir != null) Files.createDirectories(assetsDir.resolve("renders"));
@@ -227,6 +229,115 @@ final class WikiStore {
         writeJson(dataDir.resolve("renders-meta.json"), meta);
     }
 
+    private static void migrateClientJars(Path root) {
+        for (String folder : List.of("local", "upload")) {
+            Path source = root.resolve(folder);
+            if (!Files.isDirectory(source)) continue;
+            try (var paths = Files.list(source)) {
+                paths.filter(path -> path.getFileName().toString().endsWith(".jar")).forEach(path -> {
+                    Path target = root.resolve(path.getFileName().toString());
+                    try {
+                        if (!Files.exists(target)) Files.move(path, target);
+                    } catch (IOException ignored) {
+                    }
+                });
+            } catch (IOException ignored) {
+            }
+            try (var paths = Files.list(source)) {
+                if (paths.findAny().isEmpty()) Files.deleteIfExists(source);
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    Path localClientJar(String version) {
+        return dataDir.resolve("client-jars").resolve(name(version) + ".jar");
+    }
+
+    Path uploadedClientJar(String version) {
+        return dataDir.resolve("client-jars").resolve(name(version) + ".jar");
+    }
+
+    Map<String, Object> jarStatus(String version) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        Path local = localClientJar(version);
+        Path upload = uploadedClientJar(version);
+        boolean exists = Files.isRegularFile(local);
+        row.put("local", exists);
+        row.put("upload", false);
+        row.put("source", exists ? "file" : "");
+        try {
+            row.put("size", exists ? Files.size(local) : 0L);
+        } catch (IOException ex) {
+            row.put("size", 0L);
+        }
+        return row;
+    }
+
+    void saveUploadedJar(String version, java.io.InputStream input, long maxBytes) throws IOException {
+        Path target = uploadedClientJar(version);
+        Files.createDirectories(target.getParent());
+        Path temp = target.resolveSibling(target.getFileName() + ".part");
+        long total = 0;
+        try (var in = input; var out = Files.newOutputStream(temp)) {
+            byte[] buffer = new byte[128 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                total += read;
+                if (maxBytes > 0 && total > maxBytes) throw new java.io.IOException("JAR 文件过大");
+                out.write(buffer, 0, read);
+            }
+        }
+        if (total == 0) throw new java.io.IOException("上传内容为空");
+        try (var zip = new java.util.zip.ZipFile(temp.toFile())) {
+            if (zip.size() == 0) throw new java.io.IOException("不是有效的 JAR/ZIP 文件");
+        }
+        Files.move(temp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    List<String> assetNames(String relative) {
+        Path root = assetsDir;
+        if (root == null) return List.of();
+        Path dir = root.resolve(relative).normalize();
+        if (!dir.startsWith(root.normalize()) || !Files.isDirectory(dir)) return List.of();
+        try (var paths = Files.list(dir)) {
+            return paths.filter(path -> path.getFileName().toString().endsWith(".png"))
+                    .map(path -> {
+                        String name = path.getFileName().toString();
+                        return name.substring(0, name.length() - 4);
+                    })
+                    .sorted().toList();
+        } catch (IOException ex) {
+            return List.of();
+        }
+    }
+
+    long assetModified(String relative) {
+        Path root = assetsDir;
+        if (root == null) return 0L;
+        Path dir = root.resolve(relative).normalize();
+        if (!dir.startsWith(root.normalize()) || !Files.isDirectory(dir)) return 0L;
+        try (var paths = Files.walk(dir)) {
+            return paths.filter(Files::isRegularFile).mapToLong(path -> {
+                try {
+                    return Files.getLastModifiedTime(path).toMillis();
+                } catch (IOException ex) {
+                    return 0L;
+                }
+            }).max().orElse(0L);
+        } catch (IOException ex) {
+            return 0L;
+        }
+    }
+
+    Path assetFile(String relative) {
+        Path root = assetsDir;
+        if (root == null || relative == null) return null;
+        Path target = root.resolve(relative).normalize();
+        if (!target.startsWith(root.normalize()) || !Files.isRegularFile(target)) return null;
+        return target;
+    }
+
     void writeAsset(String relative, byte[] bytes) throws IOException {
         Path root = assetsDir;
         if (root == null) throw new IOException("插件目录不可写");
@@ -242,6 +353,22 @@ final class WikiStore {
         Path target = root.resolve(relative).normalize();
         if (!target.startsWith(root.normalize())) return;
         deleteIfExists(target);
+    }
+
+    void deleteAssetDirectory(String relative) {
+        Path root = assetsDir;
+        if (root == null) return;
+        Path target = root.resolve(relative).normalize();
+        Path base = root.normalize();
+        if (!target.startsWith(base) || target.equals(base)) return;
+        if (!Files.isDirectory(target)) {
+            deleteIfExists(target);
+            return;
+        }
+        try (var paths = Files.walk(target)) {
+            paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> deleteIfExists(path));
+        } catch (IOException ignored) {
+        }
     }
 
     private List<Map<String, Object>> readList(Path file) {

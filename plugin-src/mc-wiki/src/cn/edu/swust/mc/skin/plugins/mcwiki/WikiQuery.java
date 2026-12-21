@@ -181,6 +181,8 @@ final class WikiQuery {
         if (item == null || store.hiddenItems().contains(id)) throw Web.notFound("物品不存在：" + id);
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("item", itemRow(v, item));
+        detail.put("renderVariants", renders.variants(v, id,
+                String.valueOf(item.getOrDefault("kind", "item")), publishedVersions()));
         detail.put("producing", index.recipesByResult().getOrDefault(id, List.of()).stream()
                 .map(recipe -> enrichRecipe(index, recipe)).toList());
         List<Map<String, Object>> using = new ArrayList<>();
@@ -227,7 +229,7 @@ final class WikiQuery {
         row.put("kind", kind);
         row.put("nameEn", item.getOrDefault("nameEn", ""));
         row.put("nameZh", item.getOrDefault("nameZh", ""));
-        row.put("icon", renders.iconPath(id, kind));
+        row.put("icon", renders.iconPath(version, id, kind));
         return row;
     }
 
@@ -240,7 +242,8 @@ final class WikiQuery {
         row.put("resultNameZh", result == null ? "" : result.getOrDefault("nameZh", ""));
         row.put("resultNameEn", result == null ? "" : result.getOrDefault("nameEn", ""));
         row.put("resultIcon", result == null ? null
-                : renders.iconPath(resultId, String.valueOf(result.getOrDefault("kind", "item"))));
+                : renders.iconPath(index.version(), resultId,
+                        String.valueOf(result.getOrDefault("kind", "item"))));
         Object grid = recipe.get("grid");
         Object gridTags = recipe.get("gridTags");
         List<String> tags = new ArrayList<>();
@@ -265,7 +268,8 @@ final class WikiQuery {
                 cell.put("nameEn", cellItem == null ? "" : cellItem.getOrDefault("nameEn", ""));
                 cell.put("kind", cellItem == null ? "item" : cellItem.getOrDefault("kind", "item"));
                 cell.put("icon", cellItem == null ? null
-                        : renders.iconPath(id, String.valueOf(cellItem.getOrDefault("kind", "item"))));
+                        : renders.iconPath(index.version(), id,
+                                String.valueOf(cellItem.getOrDefault("kind", "item"))));
                 cells.add(cell);
                 position++;
             }
@@ -311,7 +315,7 @@ final class WikiQuery {
             row.put("kind", kind);
             row.put("nameZh", item.getOrDefault("nameZh", ""));
             row.put("nameEn", item.getOrDefault("nameEn", ""));
-            row.put("icon", renders.iconPath(member, kind));
+            row.put("icon", renders.iconPath(v, member, kind));
             rows.add(row);
             if (rows.size() >= 300) break;
         }
@@ -517,14 +521,14 @@ final class WikiQuery {
             before.put("nameZh", previous.getOrDefault("nameZh", ""));
             before.put("nameEn", previous.getOrDefault("nameEn", ""));
             before.put("kind", kind);
-            before.put("icon", renders.iconPath(id, kind));
+            before.put("icon", renders.iconPath(from, id, kind));
         }
         if (next != null) {
             String kind = String.valueOf(next.getOrDefault("kind", "item"));
             after.put("nameZh", next.getOrDefault("nameZh", ""));
             after.put("nameEn", next.getOrDefault("nameEn", ""));
             after.put("kind", kind);
-            after.put("icon", renders.iconPath(id, kind));
+            after.put("icon", renders.iconPath(to, id, kind));
         }
         row.put("from", before);
         row.put("to", after);
@@ -561,7 +565,7 @@ final class WikiQuery {
         row.put("resultCount", recipe.getOrDefault("resultCount", 1));
         row.put("resultNameZh", result == null ? "" : result.getOrDefault("nameZh", ""));
         row.put("resultNameEn", result == null ? "" : result.getOrDefault("nameEn", ""));
-        row.put("resultIcon", result == null ? null : renders.iconPath(resultId,
+        row.put("resultIcon", result == null ? null : renders.iconPath(index.version(), resultId,
                 String.valueOf(result.getOrDefault("kind", "item"))));
         row.put("ingredients", recipe.getOrDefault("ingredients", List.of()));
         List<String> grid = new ArrayList<>();
@@ -589,7 +593,7 @@ final class WikiQuery {
             cell.put("nameZh", item == null ? "" : item.getOrDefault("nameZh", ""));
             cell.put("nameEn", item == null ? "" : item.getOrDefault("nameEn", ""));
             cell.put("kind", item == null ? "item" : item.getOrDefault("kind", "item"));
-            cell.put("icon", item == null ? null : renders.iconPath(id,
+            cell.put("icon", item == null ? null : renders.iconPath(index.version(), id,
                     String.valueOf(item.getOrDefault("kind", "item"))));
             if (position < gridTags.size() && gridTags.get(position) != null) {
                 cell.put("tag", gridTags.get(position));
@@ -750,7 +754,7 @@ final class WikiQuery {
                 if (byId.containsKey(id)) continue;
                 String itemKind = String.valueOf(item.getOrDefault("kind", "item"));
                 boolean isHidden = hidden.contains(id);
-                boolean missing = renders.iconPath(id, itemKind) == null;
+                boolean missing = renders.iconPath(versionId, id, itemKind) == null;
                 if (!missing && !isHidden) continue;
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("namespacedId", id);
@@ -778,6 +782,7 @@ final class WikiQuery {
         row.put("recipes", record == null ? 0 : longNumber(record.get("recipes")));
         row.put("published", published.contains(id));
         row.put("current", id.equals(current));
+        row.put("jar", store.jarStatus(id));
         return row;
     }
 

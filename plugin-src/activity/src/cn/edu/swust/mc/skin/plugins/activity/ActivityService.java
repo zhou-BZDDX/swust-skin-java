@@ -41,6 +41,13 @@ final class ActivityService {
     record ProofFile(byte[] bytes, String filename) {
     }
 
+    record ProofDownload(Path path, String filename) {
+    }
+
+    private record StampedDraft(String source, String exportId, String title,
+                                List<String> activityTitles, List<Map<String, Object>> participants) {
+    }
+
     private final ActivityStore store;
     private final PluginContext context;
     private final PlaytimeSource playtime;
@@ -53,7 +60,7 @@ final class ActivityService {
         this.context = context;
         this.playtime = new PlaytimeSource(store.dataDir());
         this.platformDirectory = new PlatformDirectory(store.dataDir());
-        this.notifier = new ActivityNotifier(context);
+        this.notifier = new ActivityNotifier(context, store);
     }
 
     // ---------------------------------------------------------------- 活动
@@ -82,7 +89,7 @@ final class ActivityService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("activity", publicRow(activity, user));
         result.put("stats", stats(id));
-        result.put("mine", user == null ? null : participation(id, user.id));
+        result.put("mine", user == null ? null : participation(activity, user.id));
         List<String> serverIds = stringList(activity.get("playtimeServerIds"));
         result.put("playtimeServerNames", selectedServers(serverIds).stream()
                 .map(server -> str(server.get("name"))).toList());
@@ -161,7 +168,7 @@ final class ActivityService {
         return publicRow(activity, admin);
     }
 
-    synchronized Map<String, Object> setStatus(String id, String status) {
+    synchronized Map<String, Object> setStatus(String id, String status, boolean notify) {
         if (!List.of(STATUS_DRAFT, STATUS_OPEN, STATUS_CLOSED).contains(status)) {
             throw Web.badRequest("活动状态不合法");
         }
@@ -172,7 +179,7 @@ final class ActivityService {
         activity.put("status", status);
         activity.put("updatedAt", Instant.now().toString());
         store.writeActivities(activities);
-        if (STATUS_OPEN.equals(status) && !STATUS_OPEN.equals(previousStatus)) {
+        if (notify && STATUS_OPEN.equals(status) && !STATUS_OPEN.equals(previousStatus)) {
             notifier.onActivityPublished(activity);
         }
         return publicRow(activity, null);
@@ -210,13 +217,11 @@ final class ActivityService {
         if (!signupOpen(activity, joinedCount(activityId))) {
             throw Web.badRequest("活动当前不可报名（未开放、已截止或人数已满）");
         }
-        PlaytimeSource.Playtime checked;
         List<Map<String, Object>> rows = store.participations();
         Map<String, Object> existing = findParticipation(rows, activityId, user.id);
         if (existing != null && "JOINED".equals(str(existing.get("status")))) {
             throw Web.conflict("你已经报名该活动");
         }
-        checked = checkPlaytime(activity, user.id);
         String now = Instant.now().toString();
         if (existing != null) {
             existing.put("status", "JOINED");
@@ -238,20 +243,22 @@ final class ActivityService {
             existing.put("updatedAt", now);
             rows.add(existing);
         }
-        if (checked != null) {
-            existing.put("playtimeActiveMillis", checked.activeMillis());
-            existing.put("playtimeCheckedAt", now);
-        }
         store.writeParticipations(rows);
         return participationView(activity, existing);
     }
 
     synchronized Map<String, Object> cancel(AuthUser user, String activityId) {
-        requireActivity(activityId);
+        Map<String, Object> activity = requireActivity(activityId);
         List<Map<String, Object>> rows = store.participations();
         Map<String, Object> existing = findParticipation(rows, activityId, user.id);
         if (existing == null || !"JOINED".equals(str(existing.get("status")))) {
             throw Web.badRequest("你没有报名该活动");
+        }
+        if (activityEnded(activity)) {
+            throw Web.badRequest("活动已结束，无法取消报名");
+        }
+        if (!cancelOpen(activity)) {
+            throw Web.badRequest("报名时间已结束，无法取消报名");
         }
         existing.put("status", "CANCELLED");
         existing.put("verify", VERIFY_PENDING);
@@ -313,6 +320,7 @@ final class ActivityService {
                 Map<String, Object> profile = siteUserId.isBlank() ? null : profileFor(siteUserId, profiles);
                 player.put("siteUsername", profile == null ? "" : str(profile.get("username")));
                 player.put("siteNickname", profile == null ? "" : str(profile.get("nickname")));
+                player.put("siteUserStatus", profile == null ? "" : str(profile.get("status")));
                 player.put("playtimeCheck", checkMode);
                 player.put("playtimeEligible", minPlaytimeMinutes <= 0
                         || number(player.get("activeMillis"), 0) >= requiredMillis);
@@ -361,7 +369,6 @@ final class ActivityService {
         int passed = 0;
         int failed = 0;
         int added = 0;
-        List<String> passedUserIds = new ArrayList<>();
         for (Map<String, Object> row : pending) {
             PlaytimeSource.Playtime value = candidates.getOrDefault(str(row.get("userId")),
                     PlaytimeSource.Playtime.zero());
@@ -370,7 +377,6 @@ final class ActivityService {
                 row.put("verifyNote", playtimePassNote(value, minPlaytimeMinutes));
                 row.put("verifiedAt", now);
                 row.put("verifiedBy", admin.username);
-                passedUserIds.add(str(row.get("userId")));
                 passed++;
             } else {
                 row.put("verifyNote", playtimeFailNote(value, minPlaytimeMinutes, requiredMillis));
@@ -381,12 +387,13 @@ final class ActivityService {
         Map<String, Map<String, Object>> profiles = platformProfiles();
         for (Map.Entry<String, PlaytimeSource.Playtime> entry : candidates.entrySet()) {
             String userId = entry.getKey();
-            if (existing.containsKey(userId)) continue;
+            Map<String, Object> previous = existing.get(userId);
+            if (previous != null && "JOINED".equals(str(previous.get("status")))) continue;
             PlaytimeSource.Playtime value = entry.getValue();
             if (!eligible(value, requiredMillis)) continue;
             Map<String, Object> profile = profileFor(userId, profiles);
             if (profile == null || !"ACTIVE".equals(str(profile.get("status")))) continue;
-            Map<String, Object> row = new LinkedHashMap<>();
+            Map<String, Object> row = previous == null ? new LinkedHashMap<>() : previous;
             row.put("activityId", activityId);
             row.put("userId", userId);
             row.put("username", str(profile.get("username")));
@@ -400,14 +407,12 @@ final class ActivityService {
             row.put("verifiedAt", now);
             row.put("verifiedBy", admin.username);
             row.put("playtimeActiveMillis", value.activeMillis());
-            rows.add(row);
+            if (previous == null) rows.add(row);
             existing.put(userId, row);
-            passedUserIds.add(userId);
             added++;
             passed++;
         }
         if (added > 0 || failed > 0 || passed > 0) store.writeParticipations(rows);
-        if (!passedUserIds.isEmpty()) notifier.onProofInfoCheck(activity, passedUserIds);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("checked", pending.size() + added);
         result.put("added", added);
@@ -450,27 +455,21 @@ final class ActivityService {
         if (!List.of(VERIFY_PENDING, VERIFY_PASSED, VERIFY_REJECTED).contains(verify)) {
             throw Web.badRequest("核验状态不合法");
         }
-        Map<String, Object> activity = requireActivity(activityId);
+        requireActivity(activityId);
         List<Map<String, Object>> rows = store.participations();
         List<Map<String, Object>> updated = new ArrayList<>();
-        List<String> passedUserIds = new ArrayList<>();
         String now = Instant.now().toString();
         for (String userId : userIds) {
             Map<String, Object> row = findParticipation(rows, activityId, userId);
             if (row == null || !"JOINED".equals(str(row.get("status")))) continue;
-            String previousVerify = str(row.get("verify"));
             row.put("verify", verify);
             row.put("verifyNote", optional(note, 200));
             row.put("verifiedAt", now);
             row.put("verifiedBy", admin.username);
             row.put("updatedAt", now);
-            if (VERIFY_PASSED.equals(verify) && !VERIFY_PASSED.equals(previousVerify)) {
-                passedUserIds.add(userId);
-            }
             updated.add(row);
         }
         store.writeParticipations(rows);
-        if (!passedUserIds.isEmpty()) notifier.onProofInfoCheck(activity, passedUserIds);
         return updated;
     }
 
@@ -624,6 +623,27 @@ final class ActivityService {
 
     // ---------------------------------------------------------------- 导出
 
+    Map<String, Object> exportPreviewForAdmin(List<String> activityIds, String mode, AuthUser admin) {
+        List<String> verified = verifyExportActivities(activityIds, admin);
+        Map<String, Object> result = exportPreview(activityIds, mode);
+        result.put("verifiedActivities", verified);
+        return result;
+    }
+
+    /** 所选活动启用服务器校验时，生成证明前先执行一次在线时长核验。 */
+    private List<String> verifyExportActivities(List<String> activityIds, AuthUser admin) {
+        List<String> verified = new ArrayList<>();
+        if (activityIds == null || activityIds.isEmpty()) return verified;
+        for (Map<String, Object> activity : selectedActivities(activityIds)) {
+            int minutes = number(activity.get("minPlaytimeMinutes"), 0);
+            List<String> serverIds = stringList(activity.get("playtimeServerIds"));
+            if (minutes <= 0 && serverIds.isEmpty()) continue;
+            verifyByPlaytime(str(activity.get("id")), admin);
+            verified.add(str(activity.get("title")));
+        }
+        return verified;
+    }
+
     Map<String, Object> exportPreview(List<String> activityIds, String mode) {
         List<Map<String, Object>> activities = selectedActivities(activityIds);
         String effectiveMode = "all".equalsIgnoreCase(mode) ? "all" : "any";
@@ -749,6 +769,7 @@ final class ActivityService {
     synchronized Map<String, Object> exportProofs(Map<String, Object> body, AuthUser admin) throws IOException {
         List<String> activityIds = stringList(body.get("activityIds"));
         String mode = str(body.get("mode"));
+        verifyExportActivities(activityIds, admin);
         Map<String, Object> preview = exportPreview(activityIds, mode);
         byte[] template = store.template();
         if (template == null) throw Web.badRequest("请先上传活动证明模板");
@@ -770,19 +791,34 @@ final class ActivityService {
         int excluded = 0;
         Object rawRows = body.get("rows");
         if (rawRows instanceof List<?> list && !list.isEmpty()) {
+            Map<String, String> userIdByStudentNo = new LinkedHashMap<>();
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> previewEligible = (List<Map<String, Object>>) preview.get("eligible");
+            if (previewEligible != null) {
+                for (Map<String, Object> item : previewEligible) {
+                    String no = str(item.get("studentNo")).trim();
+                    String uid = str(item.get("userId")).trim();
+                    if (!no.isEmpty() && !uid.isEmpty() && !uid.startsWith("fixed:")) {
+                        userIdByStudentNo.putIfAbsent(no, uid);
+                    }
+                }
+            }
             Set<String> seen = new LinkedHashSet<>();
             for (Object item : list) {
                 if (!(item instanceof Map<?, ?> raw)) continue;
                 Map<String, Object> row = new LinkedHashMap<>();
+                String studentNo = optional(raw.get("studentNo"), 20);
+                String userId = optional(raw.get("userId"), 60);
+                if (userId.isBlank()) userId = userIdByStudentNo.getOrDefault(studentNo, "");
+                row.put("userId", userId);
                 row.put("realName", optional(raw.get("realName"), 40));
-                row.put("studentNo", optional(raw.get("studentNo"), 20));
+                row.put("studentNo", studentNo);
                 row.put("className", optional(raw.get("className"), 80));
                 row.put("college", optional(raw.get("college"), 80));
                 row.put("major", optional(raw.get("major"), 80));
                 row.put("graduationYear", raw.get("graduationYear"));
                 row.put("activities", stringList(body.get("activities")));
                 classify(row, true, bool(raw.get("continueParticipate"), false));
-                String studentNo = str(row.get("studentNo"));
                 if (!Boolean.TRUE.equals(row.get("included")) || studentNo.isBlank() || seen.contains(studentNo)) {
                     excluded++;
                     continue;
@@ -834,7 +870,9 @@ final class ActivityService {
         store.saveExport(exportId, docx);
 
         Map<String, Object> record = new LinkedHashMap<>();
+        String notifyToken = newNotifyToken();
         record.put("id", exportId);
+        record.put("notifyToken", notifyToken);
         record.put("activityIds", preview.get("activityIds"));
         record.put("activityTitles", preview.get("activityTitles"));
         record.put("mode", preview.get("mode"));
@@ -847,10 +885,20 @@ final class ActivityService {
         record.put("createdAt", Instant.now().toString());
         record.put("createdBy", admin.username);
         record.put("snapshots", rows);
+        List<String> infoCheckUserIds = previewParticipantUserIds(preview);
+        record.put("infoCheckUserIds", infoCheckUserIds);
         List<Map<String, Object>> records = store.exports();
         records.add(0, record);
         if (records.size() > 100) records = new ArrayList<>(records.subList(0, 100));
         store.writeExports(records);
+        if (notifyFlag(body)) {
+            List<Map<String, Object>> infoCheckMembers = proofInfoCheckMembers(
+                    stringList(preview.get("activityIds")), infoCheckUserIds);
+            if (!infoCheckMembers.isEmpty()) {
+                notifier.onProofInfoCheck(stringList(preview.get("activityTitles")), infoCheckMembers,
+                        proofInfoCheckMentionIds(infoCheckMembers), filename, notifyToken);
+            }
+        }
         return exportSummary(record);
     }
 
@@ -998,6 +1046,109 @@ final class ActivityService {
         return "活动证明.zip";
     }
 
+    /** 通过通知中的随机链接下载对应的活动证明 DOCX 或盖章 PDF。 */
+    ProofDownload publicProof(String token) {
+        String value = token == null ? "" : token.trim();
+        if (value.isEmpty() || !value.matches("^[0-9a-f]{32}$")) {
+            throw Web.notFound("证明文件不存在或链接已失效");
+        }
+        for (Map<String, Object> record : store.exports()) {
+            if (!value.equals(str(record.get("notifyToken")))) continue;
+            String id = str(record.get("id"));
+            if (!id.matches("^exp_[0-9a-f]+")) continue;
+            Path path = store.exportPath(id);
+            if (Files.isRegularFile(path)) return new ProofDownload(path, str(record.get("filename")));
+        }
+        for (Map<String, Object> record : store.stamped()) {
+            if (!bool(record.get("uploaded"), false) || !value.equals(str(record.get("notifyToken")))) continue;
+            String id = str(record.get("id"));
+            if (!id.matches("^pdf_[0-9a-f]+$")) continue;
+            Path path = store.stampedPath(id);
+            if (Files.isRegularFile(path)) return new ProofDownload(path, str(record.get("filename")));
+        }
+        throw Web.notFound("证明文件不存在或链接已失效");
+    }
+
+    /** 通知链接打开的文件下载与预览页面。 */
+    String publicProofPage(String token) throws IOException {
+        ProofDownload download = publicProof(token);
+        String filename = download.filename();
+        String tokenValue = token == null ? "" : token.trim();
+        String fileUrl = "/api/plugins/activity/proof/file?token=" + tokenValue;
+        String inlineUrl = fileUrl + "&inline=1";
+        boolean pdf = filename.toLowerCase(Locale.ROOT).endsWith(".pdf");
+        String preview;
+        if (pdf) {
+            preview = "<iframe class=\"pdf-frame\" src=\"" + escapeHtml(inlineUrl)
+                    + "\" title=\"PDF 文件预览\"></iframe>";
+        } else {
+            String content;
+            try {
+                content = ProofService.previewHtml(Files.readAllBytes(download.path()));
+                if (content.isBlank()) content = "<p class=\"preview-empty\">文档内容为空</p>";
+            } catch (Exception e) {
+                content = "<p class=\"preview-empty\">无法解析文档内容，请下载后使用 Word 查看。</p>";
+            }
+            preview = "<div class=\"doc-preview\">" + content + "</div>";
+        }
+        String escapedName = escapeHtml(filename);
+        String kindLabel = pdf ? "已盖章 PDF" : "活动证明 DOCX";
+        String extraAction = pdf
+                ? "<a class=\"btn\" href=\"" + escapeHtml(inlineUrl)
+                        + "\" target=\"_blank\" rel=\"noopener\">新窗口打开</a>"
+                : "";
+        String css = """
+                :root { --navy:#0b2a44; --muted:#617386; --paper:#f5f3ee; --line:#e3ded2; --gold:#b08a45; }
+                * { box-sizing:border-box; }
+                body { margin:0; min-height:100vh; padding:32px 18px; background:radial-gradient(circle at top left,#eef4fa 0,var(--paper) 55%); color:#1e2d3b; font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif; }
+                .proof-page { max-width:1040px; margin:0 auto; }
+                .proof-header { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:18px; padding:24px 26px; border-radius:18px; background:linear-gradient(135deg,#0b2a44,#173f62); color:#fff; box-shadow:0 18px 40px rgba(11,42,68,.18); }
+                .eyebrow { margin:0 0 6px; font-size:11px; letter-spacing:.18em; color:#e5c98b; }
+                .proof-header h1 { margin:0; font-size:26px; line-height:1.3; }
+                .file-name { margin:8px 0 0; font-size:13px; color:#d8e5f2; word-break:break-all; }
+                .badge { display:inline-flex; padding:5px 12px; border-radius:999px; background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.22); font-size:12px; white-space:nowrap; }
+                .actions { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px; }
+                .btn { display:inline-flex; align-items:center; justify-content:center; min-height:40px; padding:0 18px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--navy); text-decoration:none; font-size:13px; font-weight:700; box-shadow:0 4px 12px rgba(11,42,68,.06); }
+                .btn.primary { background:var(--navy); border-color:var(--navy); color:#fff; }
+                .preview-card { border:1px solid var(--line); border-radius:18px; background:rgba(255,255,255,.92); box-shadow:0 18px 40px rgba(11,42,68,.08); overflow:hidden; }
+                .preview-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:16px 20px; border-bottom:1px solid var(--line); background:#fbfaf7; }
+                .preview-head h2 { margin:0; font-size:16px; color:var(--navy); }
+                .preview-head span { font-size:11px; color:var(--muted); }
+                .preview-body { padding:20px; background:#eef1f4; }
+                .pdf-frame { display:block; width:100%; height:72vh; min-height:520px; border:1px solid var(--line); border-radius:12px; background:#fff; }
+                .doc-preview { max-width:820px; margin:0 auto; padding:56px 64px; background:#fff; border:1px solid var(--line); box-shadow:0 10px 30px rgba(11,42,68,.09); font-family:"SimSun","Songti SC",serif; font-size:15px; line-height:2; color:#111; }
+                .doc-preview p { margin:0 0 10px; text-indent:2em; }
+                .doc-preview p.is-empty { text-indent:0; line-height:1.2; }
+                .doc-table { width:100%; margin-top:20px; border-collapse:collapse; font-family:"SimSun","Songti SC",serif; font-size:12px; line-height:1.6; }
+                .doc-table td { border:1px solid #333; padding:7px 8px; text-align:center; vertical-align:middle; word-break:break-all; }
+                .preview-empty { margin:24px 0; text-align:center; color:var(--muted); }
+                .footnote { margin:16px 4px 0; font-size:11px; line-height:1.8; color:var(--muted); text-align:center; }
+                @media (max-width:720px) { body { padding:16px 10px; } .proof-header { padding:20px; } .preview-body { padding:10px; } .doc-preview { padding:28px 20px; } .pdf-frame { min-height:65vh; } }
+                """;
+        return "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+                + "<title>" + escapedName + " · 文件预览</title><style>" + css + "</style></head><body>"
+                + "<main class=\"proof-page\"><header class=\"proof-header\"><div>"
+                + "<p class=\"eyebrow\">ACTIVITY PROOF</p><h1>活动证明文件</h1>"
+                + "<p class=\"file-name\">" + escapedName + "</p></div>"
+                + "<span class=\"badge\">" + kindLabel + "</span></header>"
+                + "<div class=\"actions\"><a class=\"btn primary\" href=\"" + escapeHtml(fileUrl)
+                + "\">下载文件</a>" + extraAction + "</div>"
+                + "<section class=\"preview-card\"><div class=\"preview-head\"><h2>文件预览</h2><span>"
+                + escapedName + "</span></div><div class=\"preview-body\">" + preview + "</div></section>"
+                + "<p class=\"footnote\">该下载链接来自活动通知，请勿转发给无关人员；文件删除后链接将自动失效。</p>"
+                + "</main></body></html>";
+    }
+
+    private static String escapeHtml(String value) {
+        if (value == null) return "";
+        return value.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
+    }
+
     /** 用户为自己的已核验活动生成证明（单份 DOCX，适合直接下载或打印）。 */
     ProofFile userProof(AuthUser user, List<String> activityIds) throws IOException {
         Map<String, Map<String, Object>> preferences = store.identities();
@@ -1069,7 +1220,7 @@ final class ActivityService {
 
     // ---------------------------------------------------------------- 已盖章 PDF
 
-    synchronized Map<String, Object> prepareStamped(Map<String, Object> body, AuthUser admin) {
+    private StampedDraft resolveStampedDraft(Map<String, Object> body) {
         String source = "EXPORT".equalsIgnoreCase(str(body.get("source"))) ? "EXPORT" : "MANUAL";
         List<Map<String, Object>> participants = new ArrayList<>();
         List<String> activityTitles = new ArrayList<>();
@@ -1082,21 +1233,34 @@ final class ActivityService {
             if (title.isBlank()) title = str(record.get("filename")).replaceAll("(?i)\\.docx$", "");
             Object snapshots = record.get("snapshots");
             if (snapshots instanceof List<?> list) {
+                Map<String, String> userIdByStudentNo = new LinkedHashMap<>();
                 for (Object item : list) {
                     if (!(item instanceof Map<?, ?> raw)) continue;
                     Map<String, Object> participant = new LinkedHashMap<>();
-                    participant.put("userId", str(raw.get("userId")));
+                    String participantUserId = str(raw.get("userId"));
+                    String participantStudentNo = str(raw.get("studentNo"));
+                    if (participantUserId.isBlank() && !participantStudentNo.isBlank()) {
+                        if (userIdByStudentNo.isEmpty()) {
+                            for (Map<String, Object> profile : platformProfiles().values()) {
+                                Map<String, Object> fields = profileFields(profile);
+                                String no = str(fields.get("studentId")).trim();
+                                String uid = str(profile.get("id")).trim();
+                                if (!no.isEmpty() && !uid.isEmpty()) userIdByStudentNo.putIfAbsent(no, uid);
+                            }
+                        }
+                        participantUserId = userIdByStudentNo.getOrDefault(participantStudentNo, "");
+                    }
+                    participant.put("userId", participantUserId);
                     participant.put("username", str(raw.get("username")));
                     participant.put("realName", str(raw.get("realName")));
-                    participant.put("studentNo", str(raw.get("studentNo")));
+                    participant.put("studentNo", participantStudentNo);
                     participant.put("className", str(raw.get("className")));
                     participant.put("college", str(raw.get("college")));
-                    if (!str(participant.get("studentNo")).isBlank()) participants.add(participant);
+                    if (!participantStudentNo.isBlank()) participants.add(participant);
                 }
             }
         } else {
             List<String> userIds = stringList(body.get("userIds"));
-            if (userIds.isEmpty()) throw Web.badRequest("请选择参与名单");
             Map<String, Map<String, Object>> profiles = platformProfiles();
             Map<String, Map<String, Object>> preferences = store.identities();
             for (String userId : userIds) {
@@ -1115,30 +1279,105 @@ final class ActivityService {
                 if (activity != null) activityTitles.add(str(activity.get("title")));
             }
         }
-        if (participants.isEmpty()) throw Web.badRequest("参与名单为空，请选择已填写身份信息的用户");
+        if (participants.isEmpty() && !"MANUAL".equals(source)) {
+            throw Web.badRequest("参与名单为空，请选择已填写身份信息的用户");
+        }
         if (title.isBlank()) title = "活动证明";
+        return new StampedDraft(source, exportId, title, activityTitles, participants);
+    }
+
+    synchronized Map<String, Object> prepareStamped(Map<String, Object> body, AuthUser admin) {
+        StampedDraft draft = resolveStampedDraft(body);
         String id = "pdf_" + Long.toHexString(System.nanoTime());
         Map<String, Object> record = new LinkedHashMap<>();
         record.put("id", id);
-        record.put("title", title);
-        record.put("source", source);
-        record.put("exportId", exportId);
-        record.put("activityTitles", activityTitles);
-        record.put("participants", participants);
-        record.put("participantCount", participants.size());
+        record.put("title", draft.title());
+        record.put("source", draft.source());
+        record.put("exportId", draft.exportId());
+        record.put("activityTitles", draft.activityTitles());
+        record.put("participants", draft.participants());
+        record.put("participantCount", draft.participants().size());
+        record.put("publicAll", "MANUAL".equals(draft.source()) && draft.participants().isEmpty());
         record.put("uploaded", false);
+        record.put("notifyToken", newNotifyToken());
         record.put("createdAt", Instant.now().toString());
         record.put("createdBy", admin.username);
         List<Map<String, Object>> records = store.stamped();
         records.add(0, record);
         if (records.size() > 200) records = new ArrayList<>(records.subList(0, 200));
         store.writeStamped(records);
-        Map<String, Object> result = stampedSummary(record);
-        result.put("participants", participants);
+        Map<String, Object> result = adminStampedSummary(record);
+        result.put("participants", draft.participants());
         return result;
     }
 
-    synchronized Map<String, Object> uploadStamped(String id, String filename, byte[] bytes) throws IOException {
+    synchronized Map<String, Object> updateStamped(Map<String, Object> body, AuthUser admin) {
+        String id = str(body == null ? "" : body.get("id")).trim();
+        if (!id.matches("^pdf_[0-9a-f]+$")) throw Web.notFound("盖章文件不存在");
+        List<Map<String, Object>> records = store.stamped();
+        Map<String, Object> record = null;
+        for (Map<String, Object> row : records) {
+            if (id.equals(str(row.get("id")))) {
+                record = row;
+                break;
+            }
+        }
+        if (record == null || !bool(record.get("uploaded"), false)) throw Web.notFound("盖章文件不存在");
+        StampedDraft draft = resolveStampedDraft(body);
+        record.put("title", draft.title());
+        record.put("source", draft.source());
+        record.put("exportId", draft.exportId());
+        record.put("activityTitles", draft.activityTitles());
+        record.put("participants", draft.participants());
+        record.put("participantCount", draft.participants().size());
+        record.put("publicAll", "MANUAL".equals(draft.source()) && draft.participants().isEmpty());
+        record.put("updatedAt", Instant.now().toString());
+        record.put("updatedBy", admin.username);
+        store.writeStamped(records);
+        return adminStampedSummary(record);
+    }
+
+    synchronized Map<String, Object> replaceStampedFile(String id, String filename, byte[] bytes, AuthUser admin)
+            throws IOException {
+        if (id == null || !id.matches("^pdf_[0-9a-f]+$")) throw Web.notFound("盖章文件不存在");
+        List<Map<String, Object>> records = store.stamped();
+        Map<String, Object> record = null;
+        for (Map<String, Object> row : records) {
+            if (id.equals(str(row.get("id")))) {
+                record = row;
+                break;
+            }
+        }
+        if (record == null || !bool(record.get("uploaded"), false)) throw Web.notFound("盖章文件不存在");
+        validateStampedPdf(bytes);
+        String name = stampedFileName(record, filename);
+        record.put("filename", name);
+        record.put("size", bytes.length);
+        record.put("uploadedAt", Instant.now().toString());
+        record.put("updatedAt", Instant.now().toString());
+        record.put("updatedBy", admin.username);
+        store.saveStampedPdf(id, bytes);
+        store.writeStamped(records);
+        return adminStampedSummary(record);
+    }
+
+    private static void validateStampedPdf(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) throw Web.badRequest("请选择 PDF 文件");
+        if (bytes.length > 20 * 1024 * 1024) throw Web.badRequest("PDF 文件不能超过 20MB");
+        if (bytes.length < 5 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
+            throw Web.badRequest("仅支持上传 PDF 文件");
+        }
+    }
+
+    private static String stampedFileName(Map<String, Object> record, String filename) {
+        String name = repairFileName(filename == null ? "" : filename.trim());
+        if (name.isBlank()) name = str(record.get("title")) + ".pdf";
+        if (!name.toLowerCase(Locale.ROOT).endsWith(".pdf")) name = name + ".pdf";
+        return safeFileName(name);
+    }
+
+    synchronized Map<String, Object> uploadStamped(String id, String filename, byte[] bytes, boolean notify)
+            throws IOException {
         List<Map<String, Object>> records = store.stamped();
         Map<String, Object> record = null;
         for (Map<String, Object> row : records) {
@@ -1148,42 +1387,342 @@ final class ActivityService {
             }
         }
         if (record == null) throw Web.notFound("上传任务不存在");
-        if (bytes == null || bytes.length == 0) throw Web.badRequest("请选择 PDF 文件");
-        if (bytes.length > 20 * 1024 * 1024) throw Web.badRequest("PDF 文件不能超过 20MB");
-        if (bytes.length < 5 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
-            throw Web.badRequest("仅支持上传 PDF 文件");
-        }
-        String name = repairFileName(filename == null ? "" : filename.trim());
-        if (name.isBlank()) name = str(record.get("title")) + ".pdf";
-        if (!name.toLowerCase(Locale.ROOT).endsWith(".pdf")) name = name + ".pdf";
-        record.put("filename", safeFileName(name));
+        validateStampedPdf(bytes);
+        record.put("filename", stampedFileName(record, filename));
         record.put("size", bytes.length);
         record.put("uploaded", true);
         record.put("uploadedAt", Instant.now().toString());
+        String notifyToken = str(record.get("notifyToken"));
+        if (!notifyToken.matches("^[0-9a-f]{32}$")) {
+            notifyToken = newNotifyToken();
+            record.put("notifyToken", notifyToken);
+        }
         store.saveStampedPdf(id, bytes);
         store.writeStamped(records);
-        List<String> notifyUserIds = new ArrayList<>();
-        if (record.get("participants") instanceof List<?> participants) {
-            for (Object item : participants) {
-                if (!(item instanceof Map<?, ?> participant)) continue;
-                String userId = str(participant.get("userId"));
-                if (!userId.isBlank() && !userId.startsWith("fixed:")) notifyUserIds.add(userId);
+        if (notify) {
+            List<String> notifyUserIds = new ArrayList<>();
+            if (record.get("participants") instanceof List<?> participants) {
+                for (Object item : participants) {
+                    if (!(item instanceof Map<?, ?> participant)) continue;
+                    String userId = str(participant.get("userId"));
+                    if (!userId.isBlank() && !userId.startsWith("fixed:")) notifyUserIds.add(userId);
+                }
+            }
+            notifier.onProofIssued(record, notifyUserIds, notifyToken);
+        }
+        return stampedSummary(record);
+    }
+
+    Map<String, Object> notificationStatus() {
+        boolean enabled = notifier.enabled();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("available", enabled);
+        result.put("capabilityEnabled", enabled);
+        result.put("platformPath", "#/admin/notifications?tab=bots");
+        return result;
+    }
+
+    Map<String, Object> notifyTemplates() {
+        Map<String, Object> settings = store.settings();
+        Object raw = settings.get("notifyTemplates");
+        Map<?, ?> saved = raw instanceof Map<?, ?> map ? map : Map.of();
+        List<Map<String, Object>> events = new ArrayList<>();
+        for (String event : ActivityNotifier.templateEvents()) {
+            String title = savedTemplateField(saved, event, "title");
+            String content = savedTemplateField(saved, event, "content");
+            if (ActivityNotifier.isLegacyDefaultContent(event, content)) content = "";
+            String defaultTitle = ActivityNotifier.defaultTitleTemplate(event);
+            String defaultContent = ActivityNotifier.defaultContentTemplate(event);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("key", event);
+            item.put("label", ActivityNotifier.templateLabel(event));
+            item.put("description", ActivityNotifier.templateDescription(event));
+            item.put("title", title.isEmpty() ? defaultTitle : title);
+            item.put("content", content.isEmpty() ? defaultContent : content);
+            item.put("defaultTitle", defaultTitle);
+            item.put("defaultContent", defaultContent);
+            item.put("customized", !title.isEmpty() || !content.isEmpty());
+            item.put("variables", ActivityNotifier.templateVariables(event));
+            events.add(item);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("platformPath", "#/admin/notifications?tab=bots");
+        result.put("capabilityEnabled", notifier.enabled());
+        result.put("events", events);
+        return result;
+    }
+
+    synchronized Map<String, Object> saveNotifyTemplates(Map<String, Object> body) {
+        Map<String, Object> settings = store.settings();
+        Object rawInput = body == null ? null : body.get("templates");
+        Map<?, ?> input;
+        if (rawInput instanceof Map<?, ?> map) input = map;
+        else input = body == null ? Map.of() : body;
+        Object rawExisting = settings.get("notifyTemplates");
+        Map<?, ?> existing = rawExisting instanceof Map<?, ?> map ? map : Map.of();
+        Map<String, Object> next = new LinkedHashMap<>();
+        for (String event : ActivityNotifier.templateEvents()) {
+            String title = savedTemplateField(existing, event, "title");
+            String content = savedTemplateField(existing, event, "content");
+            Object item = input.get(event);
+            if (item instanceof Map<?, ?> template) {
+                title = String.valueOf(optional(template.get("title"), 200)).trim();
+                content = String.valueOf(optional(template.get("content"), 8000)).trim();
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("title", title);
+            entry.put("content", content);
+            next.put(event, entry);
+        }
+        settings.put("notifyTemplates", next);
+        settings.put("updatedAt", Instant.now().toString());
+        store.writeSettings(settings);
+        return notifyTemplates();
+    }
+
+    private static String savedTemplateField(Map<?, ?> saved, String event, String field) {
+        Object item = saved.get(event);
+        if (!(item instanceof Map<?, ?> template)) return "";
+        return str(template.get(field)).trim();
+    }
+
+    synchronized Map<String, Object> notifyPublishedManually(String activityId) {
+        if (!notifier.enabled()) throw Web.badRequest("活动通知当前未启用");
+        Map<String, Object> activity = requireActivity(activityId);
+        notifier.onActivityPublished(activity);
+        return Map.of("sent", true);
+    }
+
+    synchronized Map<String, Object> notifyProofInfoManually(String exportId) {
+        if (!notifier.enabled()) throw Web.badRequest("活动通知当前未启用");
+        if (exportId == null || !exportId.matches("^exp_[0-9a-f]+$")) throw Web.notFound("导出记录不存在");
+        List<Map<String, Object>> records = store.exports();
+        Map<String, Object> record = null;
+        for (Map<String, Object> row : records) {
+            if (exportId.equals(str(row.get("id")))) {
+                record = row;
+                break;
             }
         }
-        notifier.onProofIssued(record, notifyUserIds);
-        return stampedSummary(record);
+        if (record == null) throw Web.notFound("导出记录不存在");
+        if (!Files.isRegularFile(store.exportPath(exportId))) throw Web.notFound("导出文件不存在");
+        List<String> checkUserIds = stringList(record.get("infoCheckUserIds"));
+        if (checkUserIds.isEmpty()) checkUserIds = participantUserIds(record.get("snapshots"));
+        List<Map<String, Object>> members = proofInfoCheckMembers(
+                stringList(record.get("activityIds")), checkUserIds);
+        if (members.isEmpty()) throw Web.badRequest("该证明名单中没有可通知的站点成员");
+        String token = ensureNotifyToken(record);
+        store.writeExports(records);
+        List<String> mentionIds = proofInfoCheckMentionIds(members);
+        notifier.onProofInfoCheck(stringList(record.get("activityTitles")), members, mentionIds,
+                str(record.get("filename")), token);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("sent", true);
+        result.put("recipients", members.size());
+        result.put("mentions", mentionIds.size());
+        return result;
+    }
+
+    synchronized Map<String, Object> notifyProofIssuedManually(String stampedId) {
+        if (!notifier.enabled()) throw Web.badRequest("活动通知当前未启用");
+        if (stampedId == null || !stampedId.matches("^pdf_[0-9a-f]+$")) throw Web.notFound("盖章文件不存在");
+        List<Map<String, Object>> records = store.stamped();
+        Map<String, Object> record = null;
+        for (Map<String, Object> row : records) {
+            if (stampedId.equals(str(row.get("id")))) {
+                record = row;
+                break;
+            }
+        }
+        if (record == null || !bool(record.get("uploaded"), false)) throw Web.notFound("盖章文件不存在");
+        if (!Files.isRegularFile(store.stampedPath(stampedId))) throw Web.notFound("盖章文件不存在");
+        boolean publicAll = bool(record.get("publicAll"), false);
+        List<String> ids = participantUserIds(record.get("participants"));
+        if (ids.isEmpty() && !publicAll) throw Web.badRequest("该证明名单中没有可通知的站点成员");
+        String token = ensureNotifyToken(record);
+        store.writeStamped(records);
+        notifier.onProofIssued(record, ids, token);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("sent", true);
+        result.put("recipients", ids.size());
+        result.put("publicAll", publicAll);
+        return result;
+    }
+
+    private static List<String> previewParticipantUserIds(Map<String, Object> preview) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (String key : List.of("eligible", "excluded")) {
+            Object raw = preview == null ? null : preview.get(key);
+            if (!(raw instanceof List<?> list)) continue;
+            for (Object item : list) {
+                if (!(item instanceof Map<?, ?> row)) continue;
+                String userId = str(row.get("userId")).trim();
+                if (!userId.isEmpty() && !userId.startsWith("fixed:")) ids.add(userId);
+            }
+        }
+        return new ArrayList<>(ids);
+    }
+
+    /**
+     * 构建信息核对通知的成员列表：status 为所选活动的核验状态（已通过 / 待核验 / 未通过），
+     * mention 表示该成员信息尚未填写完整、需要在通知中 @ 提醒。
+     */
+    private List<Map<String, Object>> proofInfoCheckMembers(List<String> activityIds, List<String> mentionCandidates) {
+        Map<String, Map<String, Object>> preferences = store.identities();
+        Map<String, Map<String, Object>> profiles = platformProfiles();
+        Set<String> activitySet = new LinkedHashSet<>();
+        if (activityIds != null) {
+            for (String id : activityIds) {
+                String value = str(id).trim();
+                if (!value.isEmpty()) activitySet.add(value);
+            }
+        }
+        Map<String, String> verifyByUser = new LinkedHashMap<>();
+        Map<String, String> participationNames = new LinkedHashMap<>();
+        for (Map<String, Object> row : store.participations()) {
+            if (!"JOINED".equals(str(row.get("status")))) continue;
+            String activityId = str(row.get("activityId")).trim();
+            if (!activitySet.isEmpty() && !activitySet.contains(activityId)) continue;
+            String userId = str(row.get("userId")).trim();
+            if (userId.isEmpty() || userId.startsWith("fixed:")) continue;
+            String verify = str(row.get("verify")).trim();
+            String status = VERIFY_PASSED.equals(verify) ? "已通过"
+                    : VERIFY_REJECTED.equals(verify) ? "未通过" : "待核验";
+            int rank = VERIFY_PASSED.equals(verify) ? 3 : VERIFY_REJECTED.equals(verify) ? 1 : 2;
+            int existingRank = verifyByUser.containsKey(userId) ? verifyRank(verifyByUser.get(userId)) : 0;
+            if (rank > existingRank) verifyByUser.put(userId, status);
+            String name = str(row.get("username")).trim();
+            if (!name.isEmpty()) participationNames.putIfAbsent(userId, name);
+        }
+        Set<String> mentionSet = new LinkedHashSet<>();
+        List<String> candidates = mentionCandidates == null ? List.of() : mentionCandidates;
+        Set<String> mentionScope = new LinkedHashSet<>();
+        if (!verifyByUser.isEmpty()) mentionScope.addAll(verifyByUser.keySet());
+        else {
+            for (String rawId : candidates) {
+                String userId = str(rawId).trim();
+                if (!userId.isEmpty() && !userId.startsWith("fixed:")) mentionScope.add(userId);
+            }
+        }
+        for (String userId : mentionScope) {
+            Map<String, Object> profile = profileFor(userId, profiles);
+            Map<String, Object> preference = preferences.get(userId);
+            Map<String, Object> identity = mergeIdentity(profile, preference, userId);
+            String realName = str(identity.get("realName")).trim();
+            String studentNo = str(identity.get("studentNo")).trim();
+            String className = str(identity.get("className")).trim();
+            boolean incomplete = realName.isEmpty()
+                    || !studentNo.matches("^51\\d{8}$")
+                    || className.isEmpty();
+            boolean nonStudent = bool(identity.get("nonStudent"), false);
+            boolean explicitOptOut = preference != null && bool(preference.get("proofOptInSet"), false)
+                    && !bool(preference.get("proofOptIn"), false);
+            if (incomplete && !nonStudent && !explicitOptOut) mentionSet.add(userId);
+        }
+        if (verifyByUser.isEmpty()) {
+            for (String rawId : candidates) {
+                String userId = str(rawId).trim();
+                if (!userId.isEmpty() && !userId.startsWith("fixed:")) verifyByUser.put(userId, "待核验");
+            }
+        }
+        List<Map<String, Object>> entries = new ArrayList<>();
+        for (Map.Entry<String, String> entry : verifyByUser.entrySet()) {
+            String userId = entry.getKey();
+            Map<String, Object> profile = profileFor(userId, profiles);
+            Map<String, Object> preference = preferences.get(userId);
+            Map<String, Object> identity = mergeIdentity(profile, preference, userId);
+            String username = str(identity.get("username")).trim();
+            if (username.isEmpty()) username = participationNames.getOrDefault(userId, "");
+            if (username.isEmpty()) continue;
+            Map<String, Object> member = new LinkedHashMap<>();
+            member.put("userId", userId);
+            member.put("username", username);
+            member.put("status", entry.getValue());
+            member.put("mention", mentionSet.contains(userId));
+            entries.add(member);
+        }
+        entries.sort(Comparator.comparing(entry -> str(entry.get("username")), String.CASE_INSENSITIVE_ORDER));
+        return entries;
+    }
+
+    private static int verifyRank(String status) {
+        if ("已通过".equals(status)) return 3;
+        if ("未通过".equals(status)) return 1;
+        return 2;
+    }
+
+    private static List<String> proofInfoCheckMentionIds(List<Map<String, Object>> members) {
+        List<String> ids = new ArrayList<>();
+        if (members == null) return ids;
+        for (Map<String, Object> member : members) {
+            if (bool(member.get("mention"), false)) ids.add(str(member.get("userId")));
+        }
+        return ids;
+    }
+
+    private static String ensureNotifyToken(Map<String, Object> record) {
+        String token = str(record.get("notifyToken"));
+        if (!token.matches("^[0-9a-f]{32}$")) {
+            token = newNotifyToken();
+            record.put("notifyToken", token);
+        }
+        return token;
+    }
+
+    private List<String> participantUserIds(Object rawRows) {
+        if (!(rawRows instanceof List<?> list)) return List.of();
+        Map<String, String> byStudentNo = null;
+        Set<String> ids = new LinkedHashSet<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> raw)) continue;
+            String userId = str(raw.get("userId")).trim();
+            String studentNo = str(raw.get("studentNo")).trim();
+            if (userId.isBlank() && !studentNo.isBlank()) {
+                if (byStudentNo == null) {
+                    byStudentNo = new LinkedHashMap<>();
+                    for (Map<String, Object> profile : platformProfiles().values()) {
+                        Map<String, Object> fields = profileFields(profile);
+                        String no = str(fields.get("studentId")).trim();
+                        String uid = str(profile.get("id")).trim();
+                        if (!no.isEmpty() && !uid.isEmpty()) byStudentNo.putIfAbsent(no, uid);
+                    }
+                }
+                userId = byStudentNo.getOrDefault(studentNo, "");
+            }
+            if (!userId.isBlank() && !userId.startsWith("fixed:")) ids.add(userId);
+        }
+        return new ArrayList<>(ids);
+    }
+
+    static boolean notifyFlag(Map<String, Object> body) {
+        if (body == null || !body.containsKey("notify")) return true;
+        return bool(body.get("notify"), true);
     }
 
     Map<String, Object> stampedList() {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> record : store.stamped()) {
-            if (bool(record.get("uploaded"), false)) rows.add(stampedSummary(record));
+            if (bool(record.get("uploaded"), false)) rows.add(adminStampedSummary(record));
         }
         rows.sort(Comparator.comparing((Map<String, Object> row) -> str(row.get("uploadedAt"))).reversed());
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("items", rows);
         result.put("total", rows.size());
         return result;
+    }
+
+    private Map<String, Object> adminStampedSummary(Map<String, Object> record) {
+        Map<String, Object> row = stampedSummary(record);
+        List<String> participantIds = new ArrayList<>();
+        if (record.get("participants") instanceof List<?> participants) {
+            for (Object item : participants) {
+                if (!(item instanceof Map<?, ?> participant)) continue;
+                String userId = str(participant.get("userId")).trim();
+                if (!userId.isEmpty() && !userId.startsWith("fixed:")) participantIds.add(userId);
+            }
+        }
+        row.put("participantIds", participantIds);
+        return row;
     }
 
     synchronized void deleteStamped(String id) {
@@ -1246,6 +1785,7 @@ final class ActivityService {
     }
 
     private boolean matchesParticipant(Map<String, Object> record, AuthUser user) {
+        if (bool(record.get("publicAll"), false)) return true;
         Map<String, Object> identity = mergeIdentity(profileOf(user), store.identities().get(user.id), user.id);
         String studentNo = str(identity.get("studentNo"));
         Object participants = record.get("participants");
@@ -1276,6 +1816,7 @@ final class ActivityService {
     private Map<String, Object> stampedSummary(Map<String, Object> record) {
         Map<String, Object> row = new LinkedHashMap<>(record);
         row.remove("participants");
+        row.remove("notifyToken");
         return row;
     }
 
@@ -1711,31 +2252,6 @@ final class ActivityService {
         row.put("playtimeEligible", eligible);
     }
 
-    /** 报名前校验最低活跃时长或是否进入过所选服务器；未设置任何要求时返回 null。 */
-    private PlaytimeSource.Playtime checkPlaytime(Map<String, Object> activity, String userId) {
-        int minutes = number(activity.get("minPlaytimeMinutes"), 0);
-        List<String> serverIds = stringList(activity.get("playtimeServerIds"));
-        if (minutes <= 0 && serverIds.isEmpty()) return null;
-        if (!playtime.available()) {
-            throw Web.badRequest("该活动要求服务器活跃时长，但在线时长数据尚未就绪，请联系管理员");
-        }
-        PlaytimeSource.Playtime value = playtime.playtime(userId, serverIds);
-        if (!value.available()) throw Web.badRequest("无法读取服务器在线时长，请稍后再试");
-        if (minutes <= 0) {
-            if (!value.played()) throw Web.badRequest("你尚未进入所选服务器，无法报名该活动");
-            return value;
-        }
-        String scope = serverIds.isEmpty() ? "服务器累计活跃时长" : "所选服务器累计活跃时长";
-        long required = minutes * 60_000L;
-        if (!value.played() || value.activeMillis() < required) {
-            String current = !value.played()
-                    ? "尚未在所选服务器游玩" : "当前累计活跃 " + durationText(value.activeMillis());
-            throw Web.badRequest("该活动要求" + scope + "不少于 " + durationText(required)
-                    + "，" + current + "，达到后即可报名");
-        }
-        return value;
-    }
-
     static String durationText(long millis) {
         long minutes = Math.max(0, millis) / 60_000L;
         long hours = minutes / 60;
@@ -1752,9 +2268,10 @@ final class ActivityService {
         row.put("passedCount", passedCount(id));
         row.put("signupOpen", "OPEN".equals(str(activity.get("status")))
                 && signupOpen(activity, joined));
+        row.put("cancelOpen", cancelOpen(activity));
         row.put("spotsLeft", number(activity.get("capacity"), 0) > 0
                 ? Math.max(0, number(activity.get("capacity"), 0) - joined) : -1);
-        if (user != null) row.put("mine", participation(id, user.id));
+        if (user != null) row.put("mine", participation(activity, user.id));
         return row;
     }
 
@@ -1772,13 +2289,15 @@ final class ActivityService {
         row.put("source", str(participation.get("source")));
         row.put("joinedAt", str(participation.get("joinedAt")));
         row.put("updatedAt", str(participation.get("updatedAt")));
+        row.put("cancelOpen", cancelOpen(activity));
         row.put("userId", str(participation.get("userId")));
         row.put("username", str(participation.get("username")));
         row.put("nickname", str(participation.get("nickname")));
         return row;
     }
 
-    private Map<String, Object> participation(String activityId, String userId) {
+    private Map<String, Object> participation(Map<String, Object> activity, String userId) {
+        String activityId = str(activity.get("id"));
         Map<String, Object> row = findParticipation(store.participations(), activityId, userId);
         if (row == null) return null;
         Map<String, Object> view = new LinkedHashMap<>();
@@ -1786,6 +2305,7 @@ final class ActivityService {
         view.put("verify", str(row.get("verify")));
         view.put("verifyNote", str(row.get("verifyNote")));
         view.put("joinedAt", str(row.get("joinedAt")));
+        view.put("cancelOpen", cancelOpen(activity));
         return view;
     }
 
@@ -1826,6 +2346,24 @@ final class ActivityService {
                     && VERIFY_PASSED.equals(str(row.get("verify")))) count++;
         }
         return count;
+    }
+
+    private static boolean activityEnded(Map<String, Object> activity) {
+        if (activity == null) return false;
+        if (STATUS_CLOSED.equals(str(activity.get("status")))) return true;
+        String endTime = str(activity.get("endTime"));
+        if (endTime.isBlank()) return false;
+        String now = LocalDateTime.now().withSecond(0).withNano(0).toString();
+        return now.compareTo(endTime) > 0;
+    }
+
+    private static boolean cancelOpen(Map<String, Object> activity) {
+        if (activity == null) return true;
+        if (activityEnded(activity)) return false;
+        String signupEnd = str(activity.get("signupEnd"));
+        if (signupEnd.isBlank()) return true;
+        String now = LocalDateTime.now().withSecond(0).withNano(0).toString();
+        return now.compareTo(signupEnd) <= 0;
     }
 
     private static boolean signupOpen(Map<String, Object> activity, int joined) {
@@ -1887,7 +2425,13 @@ final class ActivityService {
     private static Map<String, Object> exportSummary(Map<String, Object> record) {
         Map<String, Object> row = new LinkedHashMap<>(record);
         row.remove("snapshots");
+        row.remove("notifyToken");
+        row.remove("infoCheckUserIds");
         return row;
+    }
+
+    private static String newNotifyToken() {
+        return java.util.UUID.randomUUID().toString().replace("-", "");
     }
 
     /** 修复历史上传时把 UTF-8 字节按 Latin-1 解释导致的乱码文件名。 */

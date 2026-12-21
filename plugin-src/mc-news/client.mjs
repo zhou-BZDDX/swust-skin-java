@@ -236,7 +236,7 @@ const STYLE = `
 .mcnews-stat span { font-size: 10px; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; }
 .mcnews-stat strong { font-family: var(--font-display); font-size: 24px; color: var(--navy); }
 .mcnews-stat small { font-size: 11px; color: var(--muted); }
-.mcnews-section { margin-top: 22px; }
+.mcnews-section { margin-top: 20px; padding: 18px 20px; }
 .mcnews-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .mcnews-section-head h2 { margin: 0; font-family: var(--font-display); font-size: 20px; color: var(--navy); }
 .mcnews-section-head p { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
@@ -388,7 +388,7 @@ const STYLE = `
 .mcnews-rule-help summary { cursor: pointer; color: var(--navy); }
 .mcnews-rule-help p { margin: 8px 0 0; }
 .mcnews-rule-help code { padding: 1px 5px; border-radius: 5px; background: #fff; border: 1px solid var(--line); font-size: 10px; }
-.mcnews-local-webhook { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 14px 16px; margin-bottom: 16px; border-radius: 12px; border: 1px solid rgba(76,140,190,.24); background: rgba(156,195,230,.1); }
+.mcnews-local-webhook { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 14px 16px; margin-bottom: 16px; border-radius: 12px; border: 1px solid var(--mc-border-soft, rgba(76,140,190,.24)); background: var(--mc-panel-2, #f8fbfe); }
 .mcnews-local-webhook strong { color: var(--navy); font-size: 13px; }
 .mcnews-local-webhook p { margin: 4px 0 6px; font-size: 11px; line-height: 1.65; color: var(--muted); }
 .mcnews-local-webhook code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; padding: 3px 8px; border-radius: 7px; background: #fff; border: 1px solid var(--line); font-size: 10.5px; color: var(--navy); }
@@ -921,7 +921,6 @@ export async function mount(root, ctx) {
         <div>
           <p class="eyebrow">PLUGIN · MC NEWS</p>
           <h1>MC 新闻推送</h1>
-          <p class="plugin-lead">轮询 Minecraft 官网新闻与反馈隧道版本文章，自动去重后推送到 Webhook，可选用 AI 提炼摘要。</p>
         </div>
         <div class="plugin-head-actions">
           ${isAdmin ? `
@@ -1274,7 +1273,7 @@ export async function mount(root, ctx) {
     content.innerHTML = `
       ${wasIgnored ? '<div class="mcnews-tips is-warn">该新闻已被删除或忽略，本次手动推送会正常发送；后续轮询不会自动推送它。</div>' : ''}
       ${alreadyPushed ? '<div class="mcnews-tips is-warn">该新闻此前已推送过，继续操作会再次发送到所选目标。</div>' : ''}
-      <p class="mcnews-form-hint">默认推送到全部可用目标；也可以只勾选部分 Webhook。同一地址的多个目标会被合并为一次投递。</p>
+      <p class="mcnews-form-hint">默认推送到全部可用目标，也可只勾选部分目标。</p>
       <div class="mcnews-form-row">
         ${targets.map((target) => `
           <label class="mcnews-check">
@@ -1326,7 +1325,7 @@ export async function mount(root, ctx) {
       <label class="mcnews-check">
         <input type="checkbox" data-repush> 标记为未推送，下次轮询时自动重新推送
       </label>
-      <span class="mcnews-form-hint">勾选后不会写入忽略名单，而是加入未送达队列；新闻源仍然包含该条时，下次轮询会尝试自动推送。</span>
+      <span class="mcnews-form-hint">勾选后下次轮询会尝试自动重新推送。</span>
     `;
     ui.openModal({
       title: '删除这条新闻',
@@ -1382,7 +1381,7 @@ export async function mount(root, ctx) {
       </div>
       <div class="mcnews-section">
         <div class="mcnews-section-head">
-          <div><h2>快捷操作</h2><p>轮询、推送与缓存维护。</p></div>
+          <div><h2>快捷操作</h2></div>
         </div>
         <div class="mcnews-inline">
           <label class="mcnews-check" title="取消勾选后只更新新闻列表，不发送任何推送">
@@ -1395,7 +1394,7 @@ export async function mount(root, ctx) {
       </div>
       <div class="mcnews-section">
         <div class="mcnews-section-head">
-          <div><h2>最近推送</h2><p>仅展示最近 5 条记录。</p></div>
+          <div><h2>最近推送</h2></div>
           <button class="btn btn-ghost btn-sm" data-action="goto" data-target="logs">查看全部</button>
         </div>
         ${recentLogsHtml(data.recentLogs || [])}
@@ -1438,7 +1437,7 @@ export async function mount(root, ctx) {
     const records = data.records || [];
     bodyEl.innerHTML = `
       <div class="mcnews-section-head">
-        <div><h2>新闻源</h2><p>内置源可编辑和停用，不可删除；自定义源最多 20 个。关键词规则按格编辑，支持包含、通配符、正则与排除。</p></div>
+        <div><h2>新闻源</h2><p>内置源不可删除，自定义源最多 20 个。</p></div>
         <button class="btn btn-primary" data-action="add-source">新增新闻源</button>
       </div>
       ${records.length ? `
@@ -1527,7 +1526,7 @@ export async function mount(root, ctx) {
       <div class="mcnews-form-row">
         <label>类型</label>
         <select data-field="type">${optionHtml(SOURCE_TYPES, source?.type || 'mcnet')}</select>
-        <span class="mcnews-form-hint">mcnet 解析 minecraft.net 文章列表 JSON；zendesk 解析反馈隧道帮助中心文章 API。</span>
+        <span class="mcnews-form-hint">mcnet 解析文章列表，zendesk 解析帮助中心文章。</span>
       </div>
       <div class="mcnews-form-row">
         <label>地址</label>
@@ -1538,7 +1537,7 @@ export async function mount(root, ctx) {
           <label>关键词规则（可选，最多 ${MAX_KEYWORD_RULES} 格）</label>
           <button type="button" class="btn btn-ghost btn-sm" data-action="clear-rules">全部清空</button>
         </div>
-        <span class="mcnews-form-hint">每格一个规则，默认「标题或摘要里出现这几个字就收录」。一格都不填就是全部收录，不过滤。</span>
+        <span class="mcnews-form-hint">每格一个规则；不填则全部收录。</span>
         <div class="mcnews-rule-list" data-rule-list></div>
         <div class="mcnews-rule-actions">
           <button type="button" class="btn btn-ghost btn-sm" data-action="add-rule">添加一格</button>
@@ -1550,11 +1549,7 @@ export async function mount(root, ctx) {
         <div class="mcnews-form-hint" data-rule-summary></div>
         <details class="mcnews-rule-help">
           <summary>写法说明：包含 / 通配符 / 正则 / 排除</summary>
-          <p>三个下拉就是这条规则的全部设置，保存后会拼成一行文字，所以列表里会看到 <code>title:re:^Version</code> 这类写法。</p>
-          <p>· 选「排除」→ 行首加 <code>!</code>，命中就丢弃；选「标题」/「摘要」/「链接」→ 加 <code>title:</code> / <code>summary:</code> / <code>url:</code>；选「通配符」→ 加 <code>glob:</code>；选「正则」→ 加 <code>re:</code> 或写成 <code>/正则/标志</code>。</p>
-          <p>· <strong>包含这几个字</strong>：里面出现这段文字就算命中，<code>.</code> <code>*</code> <code>^</code> 都只是普通字符。</p>
-          <p>· <strong>通配符匹配</strong>：<code>*</code> 代表任意内容、<code>?</code> 代表一个字，如 <code>*Snapshot*</code>。</p>
-          <p>· <strong>正则表达式</strong>：高级写法，写法有误时格子下方会直接报错。所有规则默认不区分大小写，想区分可在内容开头写 <code>(?-i)</code>。</p>
+          <p>通配符：<code>*</code> 任意内容、<code>?</code> 一个字；正则：<code>/正则/标志</code>；排除：选择「排除」即可。</p>
         </details>
       </div>
       <label class="mcnews-check"><input type="checkbox" data-field="enabled" ${source?.enabled !== false ? 'checked' : ''}> 启用该新闻源</label>
@@ -1795,13 +1790,13 @@ export async function mount(root, ctx) {
     const localUrl = localTarget?.webhookUrl || data.localWebhookUrl || '';
     bodyEl.innerHTML = `
       <div class="mcnews-section-head">
-        <div><h2>全局推送目标</h2><p>新新闻会推送到所有启用的 Webhook；用户个人 Webhook 由用户在「我的 Webhook」中维护。</p></div>
+        <div><h2>全局推送目标</h2><p>新新闻会推送到所有启用的 Webhook。</p></div>
         <button class="btn btn-primary" data-action="add-target">新增 Webhook</button>
       </div>
       <div class="mcnews-local-webhook">
         <div>
           <strong>本地测试 Webhook</strong>
-          <p>推送写进插件内的接收器，不会发起 HTTP 回环；可在「查看接收记录」中直接检查推送内容。</p>
+          <p>推送写进插件内的接收器，不会发起 HTTP 回环。</p>
           <code>${esc(localUrl || '尚未配置')}</code>
         </div>
         <div class="mcnews-actions">
@@ -1893,7 +1888,7 @@ export async function mount(root, ctx) {
           return;
         }
         content.innerHTML = `
-          <div class="mcnews-form-hint">共 ${data.total} 条，最新在前。来源为插件内投递时会标记 target。</div>
+          <div class="mcnews-form-hint">共 ${data.total} 条，最新在前。</div>
           <div class="mcnews-inbox-list">
             ${records.map((entry) => `
               <div class="mcnews-inbox-entry">
@@ -2020,16 +2015,16 @@ export async function mount(root, ctx) {
     bodyEl.innerHTML = `
       <form class="mcnews-form mcnews-settings" data-settings-form>
         <div class="mcnews-tips">
-          轮询间隔最短 5 分钟。AI 能力（摘要与正文翻译）需要 OpenAI 兼容的 Chat Completions 接口；不填地址或模型时自动回退官方摘要或正文原文。
+          轮询间隔最短 5 分钟；不填 AI 地址或模型时回退官方摘要或正文原文。
         </div>
         <div class="mcnews-form-section">
-          <div class="mcnews-section-head"><div><h2>轮询与缓存</h2><p>控制抓取频率、每轮处理量与动态列表长度。</p></div></div>
+          <div class="mcnews-section-head"><div><h2>轮询与缓存</h2></div></div>
           <div class="mcnews-inline">
             <label class="mcnews-check"><input type="checkbox" data-field="enabled" ${settings.enabled !== false ? 'checked' : ''}> 启用定时轮询</label>
             <label class="mcnews-check"><input type="checkbox" data-field="pushOnFirstPoll" ${settings.pushOnFirstPoll ? 'checked' : ''}> 首次轮询也推送</label>
             <label class="mcnews-check"><input type="checkbox" data-field="botNotificationEnabled" ${settings.botNotificationEnabled !== false ? 'checked' : ''}> 推送时使用机器人通知</label>
           </div>
-          <span class="mcnews-form-hint">机器人通知使用平台「通知管理 → 机器人通知」中已启用并订阅「MC 新闻推送通知」的渠道；自动轮询与动态页手动推送都会触发。</span>
+          <span class="mcnews-form-hint">使用平台已启用并订阅「MC 新闻推送通知」的机器人渠道。</span>
           <div class="mcnews-form-grid is-3">
             <div class="mcnews-form-row">
               <label>轮询间隔（分钟）</label>
@@ -2044,11 +2039,11 @@ export async function mount(root, ctx) {
               <input type="number" min="1" max="100" data-field="pollCrawlLimit" value="${esc(settings.pollCrawlLimit || 20)}">
             </div>
           </div>
-          <span class="mcnews-form-hint mcnews-crawl-hint">每轮爬取条数按动态去重后的新条目计数，同时作为每轮 AI 处理条数上限；新闻源本次返回不足时以源为准，不改变列表每页显示条数。</span>
+          <span class="mcnews-form-hint mcnews-crawl-hint">每轮爬取条数按去重后的新条目计数。</span>
         </div>
         <div class="mcnews-form-section">
           <div class="mcnews-section-head">
-            <div><h2>AI 能力</h2><p>AI 摘要与正文翻译共用同一套接口、模型与提示词；关闭或调用失败时回退官方摘要或正文原文。</p></div>
+            <div><h2>AI 能力</h2></div>
             <div class="mcnews-inline">
               <button type="button" class="btn btn-ghost" data-action="ai-test">测试连接</button>
               <span class="mcnews-form-hint" data-ai-test-result></span>
@@ -2062,7 +2057,7 @@ export async function mount(root, ctx) {
           <div class="mcnews-form-row">
             <label>接口地址</label>
             <input type="text" data-field="aiBaseUrl" value="${esc(settings.aiBaseUrl || '')}" placeholder="https://api.openai.com/v1">
-            <span class="mcnews-form-hint">可填 base（自动补 /chat/completions），也可填完整的 /chat/completions 地址。使用 OpenCode Go 时填 <code>https://opencode.ai/inference/go/openai/v1</code>，插件会自动附加 <code>x-opencode-session</code>。</span>
+            <span class="mcnews-form-hint">可填 base 地址或完整的 /chat/completions 地址。</span>
           </div>
           <div class="mcnews-form-grid">
             <div class="mcnews-form-row">
@@ -2077,16 +2072,16 @@ export async function mount(root, ctx) {
           <div class="mcnews-form-row">
             <label>摘要提示词</label>
             <textarea data-field="aiSystemPrompt" placeholder="${esc(settings.defaultAiPrompt || '')}">${esc(settings.aiSystemPrompt || '')}</textarea>
-            <span class="mcnews-form-hint">留空使用内置默认摘要提示词。正文不再截取，完整交给 AI。</span>
+            <span class="mcnews-form-hint">留空使用内置默认摘要提示词。</span>
           </div>
           <div class="mcnews-form-row">
             <label>翻译提示词</label>
             <textarea data-field="aiTranslationPrompt" placeholder="${esc(settings.defaultAiTranslationPrompt || '')}">${esc(settings.aiTranslationPrompt || '')}</textarea>
-            <span class="mcnews-form-hint">留空使用内置默认翻译提示词。翻译结果会持久化，正文更新后才重新生成。</span>
+            <span class="mcnews-form-hint">留空使用内置默认翻译提示词。</span>
           </div>
         </div>
         <div class="mcnews-form-section">
-          <div class="mcnews-section-head"><div><h2>消息模板</h2><p>支持变量占位符，渲染后自动压缩多余空行。</p></div></div>
+          <div class="mcnews-section-head"><div><h2>消息模板</h2></div></div>
           <div class="mcnews-form-row">
             <label>推送正文模板</label>
             <textarea data-field="messageTemplate" style="min-height:180px">${esc(settings.messageTemplate || '')}</textarea>
@@ -2208,7 +2203,7 @@ export async function mount(root, ctx) {
     const records = data.records || [];
     bodyEl.innerHTML = `
       <div class="mcnews-section-head">
-        <div><h2>推送记录</h2><p>保留最近 1000 条；测试与手动推送也会记录。</p></div>
+        <div><h2>推送记录</h2><p>保留最近 1000 条。</p></div>
       </div>
       ${records.length ? `
         <div class="mcnews-table-wrap">
@@ -2258,7 +2253,7 @@ export async function mount(root, ctx) {
     const records = data.webhooks || [];
     bodyEl.innerHTML = `
       <div class="mcnews-section-head">
-        <div><h2>我的 Webhook</h2><p>已启用 ${records.filter((item) => item.enabled).length} 个，最多 ${data.maxWebhooks || 5} 个。与全局目标指向同一地址时会自动合并投递。</p></div>
+        <div><h2>我的 Webhook</h2><p>已启用 ${records.filter((item) => item.enabled).length} 个，最多 ${data.maxWebhooks || 5} 个。</p></div>
         <button class="btn btn-primary" data-action="add-webhook" ${records.length >= (data.maxWebhooks || 5) ? 'disabled' : ''}>新增 Webhook</button>
       </div>
       ${records.length ? `

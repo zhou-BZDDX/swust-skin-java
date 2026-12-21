@@ -74,6 +74,7 @@ final class ClientJarExtractor {
 
     private Extraction scan(Path jar, byte[] externalZh, String label) {
         try (ZipFile zip = new ZipFile(jar.toFile())) {
+            // 旧版 JAR（如 1.8.9）语言文件名为 en_US.lang / zh_CN.lang，查找时忽略大小写。
             byte[] en = first(zip, "assets/minecraft/lang/en_us.json", "assets/minecraft/lang/en_us.lang");
             byte[] zh = externalZh == null
                     ? first(zip, "assets/minecraft/lang/zh_cn.json", "assets/minecraft/lang/zh_cn.lang")
@@ -282,6 +283,17 @@ final class ClientJarExtractor {
         for (String name : names) {
             byte[] data = read(zip, name);
             if (data != null) return data;
+        }
+        // 忽略大小写再找一遍（1.8.9 的 en_US.lang / zh_CN.lang）。
+        for (String name : names) {
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
+            ZipEntry entry = zip.stream().filter(candidate -> !candidate.isDirectory()
+                            && candidate.getName().toLowerCase(java.util.Locale.ROOT).equals(lower))
+                    .findFirst().orElse(null);
+            if (entry == null) continue;
+            try (InputStream in = zip.getInputStream(entry)) {
+                return in.readAllBytes();
+            }
         }
         return null;
     }

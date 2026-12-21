@@ -2,6 +2,7 @@ package cn.edu.swust.mc.skin.plugins.mcwiki;
 
 import cn.edu.swust.mc.skin.Web;
 import cn.edu.swust.mc.skin.plugin.PluginContext;
+import cn.edu.swust.mc.skin.plugin.PluginResponse;
 import cn.edu.swust.mc.skin.plugin.PluginRequest;
 import cn.edu.swust.mc.skin.plugin.SkinPlugin;
 
@@ -10,6 +11,7 @@ import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,11 +44,35 @@ public final class McWikiPlugin implements SkinPlugin {
         http = null;
     }
 
+    /** 旧版本把渲染图放在插件目录，更新插件时可能被覆盖；首次启动迁移到持久数据目录。 */
+    private static void migrateLegacyAssets(Path from, Path to, PluginContext ctx) {
+        if (from == null || !Files.isDirectory(from)) return;
+        Path marker = to.resolve("renders");
+        if (Files.isDirectory(marker)) return;
+        try {
+            Files.walk(from).forEach(source -> {
+                try {
+                    Path target = to.resolve(from.relativize(source).toString());
+                    if (Files.isDirectory(source)) Files.createDirectories(target);
+                    else {
+                        Files.createDirectories(target.getParent());
+                        Files.copy(source, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+            ctx.info("已将旧渲染资产迁移到数据目录：" + to);
+        } catch (Exception ex) {
+            ctx.info("旧渲染资产迁移失败：" + ex.getMessage());
+        }
+    }
+
     private void init(PluginContext ctx) throws Exception {
         Path pluginDir = pluginDir();
         Path dataDir = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize()
                 .resolve("data").resolve("plugin-data").resolve("mc-wiki");
-        Path assetsDir = pluginDir == null ? null : pluginDir.resolve("assets");
+        Path assetsDir = dataDir.resolve("assets");
+        if (pluginDir != null) migrateLegacyAssets(pluginDir.resolve("assets"), assetsDir, ctx);
         store = new WikiStore(dataDir, assetsDir);
         int cleaned = store.cleanupUntranslatedItems();
         if (cleaned > 0) ctx.info("已清理 " + cleaned + " 个无英文名的历史占位物品");
@@ -55,10 +81,33 @@ public final class McWikiPlugin implements SkinPlugin {
         catalog = new WikiCatalog(store);
         renders = new RenderAssets(store, mojang);
         query = new WikiQuery(store, catalog, renders, mojang);
-        WikiImporter importer = new WikiImporter(store, mojang, catalog);
+        WikiImporter importer = new WikiImporter(store, mojang, catalog, renders);
         jobs = new JobService(store, (version, control) -> {
-            if (RenderAssets.JOB_VERSION.equals(version)) {
-                renders.update(control);
+            if (RenderAssets.isRenderJob(version)) {
+                String only = RenderAssets.renderTarget(version);
+                List<String> targets = only != null
+                        ? List.of(only)
+                        : new ArrayList<>(store.imports().keySet());
+                if (targets.isEmpty()) throw new IllegalStateException("请先导入至少一个版本，再重建本地图标");
+                int built = 0;
+                int failed = 0;
+                for (String target : targets) {
+                    control.log("INFO", "本地图标来源：Minecraft " + target + " 官方客户端 JAR");
+                    try {
+                        WikiImporter.ClientJar jar = importer.resolveClientJar(target, control);
+                        renders.buildOfficial(target, jar.path(), control);
+                        built++;
+                    } catch (Exception ex) {
+                        failed++;
+                        control.log("WARN", target + " 本地图标渲染失败：" + ex.getMessage());
+                    }
+                }
+                control.log("INFO", "本地图标渲染结束：成功 " + built + " 个版本，失败 " + failed + " 个");
+                if (built == 0) {
+                    throw new IllegalStateException(only != null
+                            ? "该版本的本地图标渲染失败：" + only
+                            : "所有版本的本地图标渲染均失败");
+                }
             } else {
                 importer.run(version, control);
                 query.publish(version);
@@ -78,6 +127,12 @@ public final class McWikiPlugin implements SkinPlugin {
                 number(request, "page", 1), number(request, "size", 24)));
         ctx.registerRoute("GET", "/item", request -> query.itemDetail(
                 request.query("version"), required(request.query("id"), "id")));
+        ctx.registerRoute("GET", "/render", request -> {
+            String path = required(text(request.query("path")), "path");
+            Path file = store.assetFile(path);
+            if (file == null) throw Web.notFound("图标文件不存在");
+            return PluginResponse.file(file, "image/png", "", "public, max-age=31536000, immutable");
+        });
         ctx.registerRoute("GET", "/versions", request -> query.importedVersions());
         ctx.registerRoute("GET", "/compare", request -> query.compare(
                 request.query("from"), request.query("to")));
@@ -117,10 +172,15 @@ public final class McWikiPlugin implements SkinPlugin {
             int count = query.refreshVersions();
             return Map.of("count", count, "message", "已刷新 " + count + " 个版本");
         });
+        ctx.registerAdminRoute("POST", "/admin/jars/upload", request -> {
+            String version = required(request.query("version"), "version");
+            store.saveUploadedJar(version, request.bodyStream(), 512L * 1024 * 1024);
+            return store.jarStatus(version);
+        });
         ctx.registerAdminRoute("POST", "/admin/import", request -> {
             String version = required(text(request.json().get("version")), "version");
             JobService.Job job = jobs.create(version);
-            return Map.of("jobId", job.jobId(), "job", job);
+            return Map.of("jobId", job.jobId(), "job", jobs.jobRow(job.jobId()));
         });
         ctx.registerAdminRoute("POST", "/admin/publish", request -> {
             String version = required(text(request.json().get("version")), "version");
@@ -143,16 +203,24 @@ public final class McWikiPlugin implements SkinPlugin {
             return query.deleteVersionData(version);
         });
         ctx.registerAdminRoute("POST", "/admin/renders/update", request -> {
-            JobService.Job job = jobs.create(RenderAssets.JOB_VERSION);
-            return Map.of("jobId", job.jobId(), "job", job);
+            Object raw = request.json().get("version");
+            String target = raw == null ? "" : String.valueOf(raw).trim();
+            if (!target.isEmpty() && !store.imports().containsKey(target)) {
+                throw Web.badRequest("请先导入该版本，再重建图标：" + target);
+            }
+            String jobVersion = target.isEmpty()
+                    ? RenderAssets.JOB_VERSION
+                    : RenderAssets.JOB_VERSION + ":" + target;
+            JobService.Job job = jobs.create(jobVersion);
+            return Map.of("jobId", job.jobId(), "job", jobs.jobRow(job.jobId()));
         });
         ctx.registerAdminRoute("GET", "/admin/jobs", request -> {
-            List<JobService.Job> records = jobs.jobs();
+            List<Map<String, Object>> records = jobs.jobRows();
             return Map.of("records", records, "total", records.size());
         });
         ctx.registerAdminRoute("GET", "/admin/job", request -> {
             String id = required(request.query("id"), "id");
-            JobService.Job job = jobs.get(id);
+            Map<String, Object> job = jobs.jobRow(id);
             if (job == null) throw Web.notFound("任务不存在");
             long after = number(request, "afterSeq", 0);
             Map<String, Object> result = new LinkedHashMap<>();
@@ -160,12 +228,26 @@ public final class McWikiPlugin implements SkinPlugin {
             result.put("events", jobs.events(id, after));
             return result;
         });
-        ctx.registerAdminRoute("POST", "/admin/job/pause", request ->
-                jobs.pause(required(text(request.json().get("id")), "id")));
-        ctx.registerAdminRoute("POST", "/admin/job/resume", request ->
-                jobs.resume(required(text(request.json().get("id")), "id")));
-        ctx.registerAdminRoute("POST", "/admin/job/cancel", request ->
-                jobs.cancel(required(text(request.json().get("id")), "id")));
+        ctx.registerAdminRoute("POST", "/admin/job/pause", request -> {
+            String id = required(text(request.json().get("id")), "id");
+            JobService.Job job = jobs.pause(id);
+            return job == null ? null : jobs.jobRow(id);
+        });
+        ctx.registerAdminRoute("POST", "/admin/job/resume", request -> {
+            String id = required(text(request.json().get("id")), "id");
+            JobService.Job job = jobs.resume(id);
+            return job == null ? null : jobs.jobRow(id);
+        });
+        ctx.registerAdminRoute("POST", "/admin/job/cancel", request -> {
+            String id = required(text(request.json().get("id")), "id");
+            JobService.Job job = jobs.cancel(id);
+            return job == null ? null : jobs.jobRow(id);
+        });
+        ctx.registerAdminRoute("POST", "/admin/job/force-cancel", request -> {
+            String id = required(text(request.json().get("id")), "id");
+            JobService.Job job = jobs.forceCancel(id);
+            return job == null ? null : jobs.jobRow(id);
+        });
         ctx.registerAdminRoute("POST", "/admin/job/delete", request -> {
             jobs.delete(required(text(request.json().get("id")), "id"));
             return Map.of("deleted", true);

@@ -151,13 +151,12 @@ const STYLE = `
 .mat-item-meta strong { font-size: 12.5px; color: var(--navy); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mat-item-meta span { font-size: 10.5px; color: var(--muted); }
 .mat-subtable { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--paper); }
-.mat-overlay { position: fixed; inset: 0; z-index: 1500; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(9,21,34,.45); backdrop-filter: blur(3px); }
-.mat-dialog { width: min(720px, 100%); max-height: min(88vh, 920px); overflow: auto; border-radius: var(--radius-lg, 16px); background: #fff; box-shadow: var(--shadow-lg); }
-.mat-dialog.is-wide { width: min(960px, 100%); }
-.mat-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: #fff; z-index: 1; }
-.mat-dialog-head h2 { font-family: var(--font-display); font-size: 21px; color: var(--navy); }
-.mat-icon-btn { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; }
-.mat-dialog-body { padding: 16px 20px 22px; display: flex; flex-direction: column; gap: 14px; }
+.mat-modal-content { display: flex; flex-direction: column; gap: 14px; }
+.modal:fullscreen { width: 100vw; height: 100vh; max-height: none; border-radius: 0; display: flex; flex-direction: column; overflow: hidden; }
+.modal:fullscreen .modal-body { flex: 1; min-height: 0; overflow: auto; }
+.modal:fullscreen [data-modal-preview] { flex: 1; min-height: 0; }
+.modal:fullscreen [data-modal-preview] iframe { height: calc(100vh - 200px); }
+.modal:fullscreen [data-modal-preview] .mat-office-frame { height: calc(100vh - 230px); }
 .mat-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .mat-field > span { font-size: 11px; font-weight: 600; color: var(--muted); }
 .mat-field > input, .mat-field > select, .mat-field > textarea, .mat-field .mat-inline-add input, .mat-field .mat-textarea { width: 100%; box-sizing: border-box; }
@@ -177,7 +176,7 @@ const STYLE = `
 .mat-pick.is-private.is-on { border-color: var(--danger); background: rgba(180,75,75,.12); color: var(--danger); }
 .mat-pick-add { justify-content: center; border-style: dashed; background: transparent; color: var(--muted); font-family: inherit; font-weight: 500; }
 .mat-pick-add:hover { border-color: var(--navy); color: var(--navy); background: rgba(44,76,102,.04); }
-.mat [hidden], .mat-overlay [hidden] { display: none !important; }
+.mat [hidden], .mat-overlay [hidden], .modal [hidden] { display: none !important; }
 .mat-upload-panel { display: flex; flex-direction: column; gap: 14px; }
 .mat-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 24px 18px; border: 1.5px dashed var(--line-strong); border-radius: 14px; background: var(--paper); color: var(--muted); cursor: pointer; text-align: center; transition: border-color .16s ease, background .16s ease, color .16s ease; }
 .mat-drop:hover, .mat-drop.is-drag { border-color: var(--navy); background: rgba(44,76,102,.06); color: var(--navy); }
@@ -232,7 +231,7 @@ function injectStyle() {
 }
 
 export async function mount(root, ctx) {
-  const { api, user, toast, confirm, escapeHtml: esc, icon, formatDate, query } = ctx;
+  const { api, user, toast, confirm, escapeHtml: esc, icon, formatDate, query, ui } = ctx;
   const isAdmin = Boolean(user?.isAdmin);
 
   injectStyle();
@@ -325,25 +324,39 @@ export async function mount(root, ctx) {
   }
 
   function openModal({ title, body, wide = false, onMount }) {
-    const overlay = document.createElement('div');
-    overlay.className = 'mat-overlay';
-    overlay.innerHTML = `<div class="mat-dialog ${wide ? 'is-wide' : ''}"><div class="mat-dialog-head"><h2>${esc(title)}</h2><button class="mat-icon-btn" data-close type="button">×</button></div><div class="mat-dialog-body">${body}</div></div>`;
-    document.body.append(overlay);
-    modals.push(overlay);
-    let closed = false;
+    const content = document.createElement('div');
+    content.className = 'mat-modal-content';
+    content.innerHTML = body;
+    const actionHost = content.querySelector('.mat-dialog-actions');
+    const actionButtons = actionHost ? [...actionHost.querySelectorAll('button')] : [];
+    actionHost?.remove();
     const cleanups = [];
-    const close = () => {
-      if (closed) return;
-      closed = true;
-      cleanups.forEach((fn) => { try { fn(); } catch {} });
-      overlay.remove();
-    };
-    overlay.addEventListener('click', (event) => {
-      if (event.target === overlay || event.target.closest('[data-close]')) close();
+    const modal = ui.openModal({
+      title,
+      content,
+      size: wide ? 'lg' : 'md',
+      onClose: () => {
+        cleanups.forEach((fn) => { try { fn(); } catch {} });
+      },
     });
-    const onKey = (event) => { if (event.key === 'Escape') close(); };
-    document.addEventListener('keydown', onKey);
-    cleanups.push(() => document.removeEventListener('keydown', onKey));
+    const overlay = modal.overlay;
+    const close = () => modal.close();
+    if (actionButtons.length) {
+      let footer = overlay.querySelector('.modal-foot');
+      if (!footer) {
+        footer = document.createElement('footer');
+        footer.className = 'modal-foot';
+        overlay.querySelector('.modal')?.append(footer);
+      }
+      actionButtons.forEach((button) => footer.append(button));
+    }
+    overlay.querySelectorAll('[data-close]').forEach((button) => {
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        close();
+      });
+    });
+    modals.push(close);
     if (onMount) onMount(overlay, close);
     return { el: overlay, close };
   }
@@ -435,7 +448,6 @@ export async function mount(root, ctx) {
           <div>
             <p class="eyebrow">PLUGIN · MATERIAL</p>
             <h1>物料库</h1>
-            <p class="plugin-lead">统一管理图片、视频、文档与设计稿：组合物料、独立版本链、在线预览与多分类管理。</p>
           </div>
           <div class="plugin-head-actions">
             <div class="mat-tabs" role="tablist">
@@ -664,7 +676,7 @@ export async function mount(root, ctx) {
           <button class="btn mat-btn-sm" data-add-cat type="button">创建</button>
           <button class="btn mat-btn-sm" data-cancel-new-cat type="button">取消</button>
         </div>
-        <p class="mat-note">黄底为部门可见分类，红底为仅管理员分类；受限分类下的物料也会同步受限。</p>
+        <p class="mat-note">黄底为部门可见，红底为仅管理员可见；受限分类下的物料也会同步受限。</p>
       </div>`;
   }
 
@@ -783,7 +795,7 @@ export async function mount(root, ctx) {
               <button class="chip is-active" data-mode="single" type="button">单文件物料</button>
               <button class="chip" data-mode="composite" type="button">组合物料</button>
             </div>
-            <span class="mat-note" data-mode-hint>上传单个文件作为物料，自动生成版本与缩略图</span>
+            <span class="mat-note" data-mode-hint>单个文件自动生成版本与缩略图</span>
           </div>
           <div data-file-field>
             <label class="mat-drop" data-drop>
@@ -794,7 +806,7 @@ export async function mount(root, ctx) {
             </label>
           </div>
           <div class="mat-composite-tip" data-composite-tip hidden>
-            <strong>组合物料</strong>本身不带主文件，创建后在详情页可新增多个子物料（例如「原图」「设计稿」「成图」），每个子物料拥有独立版本链，并可指定预览主文件。
+            <strong>组合物料</strong>不带主文件，创建后在详情页添加子物料并指定预览主文件。
           </div>
           <div class="mat-form-grid">
             <div class="mat-field is-wide">
@@ -804,7 +816,7 @@ export async function mount(root, ctx) {
             ${categoryPickerHtml([])}
             ${visibilityFieldsHtml('PRIVATE', [])}
           </div>
-          <div class="mat-upload-note">提示：物料可见范围控制非属主查看权限；如果所选分类设置了受限可见范围，物料也会随分类一起对未授权成员隐藏。</div>
+          <div class="mat-upload-note">所选分类若限制了可见范围，物料也会同步受限。</div>
           <div class="mat-dialog-actions">
             <button class="btn" data-close type="button">取消</button>
             <button class="btn btn-primary" data-submit type="button">开始上传</button>
@@ -858,8 +870,8 @@ export async function mount(root, ctx) {
             fileField.hidden = !single;
             compositeTip.hidden = single;
             modeHint.textContent = single
-              ? '上传单个文件作为物料，自动生成版本与缩略图'
-              : '创建不带主文件的组合容器，随后添加子物料';
+              ? '单个文件自动生成版本与缩略图'
+              : '创建后添加子物料';
           });
         });
 
@@ -1056,7 +1068,7 @@ export async function mount(root, ctx) {
           <button class="chip is-active" data-mode="FILES" type="button">逐个文件导入</button>
           <button class="chip" data-mode="BUNDLE" type="button">导入为单个组合物料</button>
         </div>
-        <p class="mat-note" data-import-hint>每个文件创建一个物料；文件夹层级仅用于生成物料名称，可在下方手动选择已有分类。</p>
+        <p class="mat-note" data-import-hint>每个文件创建一个物料。</p>
         <div class="mat-form-grid">
           <div class="mat-field is-wide">
             <span>文件夹</span>
@@ -1090,8 +1102,8 @@ export async function mount(root, ctx) {
             overlay.querySelectorAll('[data-import-mode] [data-mode]').forEach((b) => b.classList.toggle('is-active', b === btn));
             bundleName.hidden = mode !== 'BUNDLE';
             hint.textContent = mode === 'BUNDLE'
-              ? '整个文件夹创建为一个组合物料，每个文件成为它的子物料（最多 50 个），各自拥有独立版本链，可手动选择已有分类。'
-              : '每个文件创建一个物料；文件夹层级仅用于生成物料名称，可在下方手动选择已有分类。';
+              ? '整个文件夹创建为一个组合物料，每个文件成为子物料（最多 50 个）。'
+              : '每个文件创建一个物料。';
           });
         });
         overlay.querySelector('[data-submit]').addEventListener('click', async (event) => {
@@ -1333,7 +1345,7 @@ export async function mount(root, ctx) {
       ${isComposite ? '' : `
       <div class="mat-panel">
         <div class="mat-panel-head">
-          <div><h2>版本历史</h2><p>共 ${d.versions.length} 个版本${canEdit ? '，可预览、回滚或删除历史版本' : ''}</p></div>
+          <div><h2>版本历史</h2><p>共 ${d.versions.length} 个版本</p></div>
           ${canEdit ? `<button class="btn mat-btn-sm" data-new-version type="button">上传新版本</button>` : ''}
         </div>
         <div class="mat-table-wrap">
@@ -1346,7 +1358,7 @@ export async function mount(root, ctx) {
 
       <div class="mat-panel">
         <div class="mat-panel-head">
-          <div><h2>子物料</h2><p>组合物料下的具名文件槽，每个子物料有独立版本链${canEdit ? '；可指定预览主文件' : ''}</p></div>
+          <div><h2>子物料</h2><p>共 ${d.items.length} 个子物料</p></div>
           ${canEdit ? `<button class="btn mat-btn-sm" data-add-item type="button">新增子物料</button>` : ''}
         </div>
         ${itemRows || `<div class="mat-empty" style="padding:26px"><p>${canEdit ? '还没有子物料，点击右上角「新增子物料」添加文件。' : '还没有子物料。'}</p></div>`}
@@ -1354,7 +1366,7 @@ export async function mount(root, ctx) {
 
       <div class="mat-panel" data-share-panel>
         <div class="mat-panel-head">
-          <div><h2>分享外链</h2><p>${!canEdit ? '仅物料所有者可管理分享链接' : isComposite ? '组合物料没有主文件，暂不支持生成分享链接，请分享具体子物料' : '分享始终指向当前版本，可随时撤销'}</p></div>
+          <div><h2>分享外链</h2><p>${!canEdit ? '仅物料所有者可管理分享链接' : isComposite ? '请分享具体子物料' : '分享始终指向当前版本，可随时撤销'}</p></div>
         </div>
         ${!canEdit ? '' : isComposite ? '' : `
         <div class="mat-share-form">
@@ -2142,7 +2154,7 @@ export async function mount(root, ctx) {
           <option value="DEPT" ${visibility === 'DEPT' ? 'selected' : ''}>仅指定部门可见</option>
           <option value="PRIVATE" ${visibility === 'PRIVATE' ? 'selected' : ''}>仅管理员可见</option>
         </select>
-        <p class="mat-note">未知部门或用户：受限分类只对授权成员显示，分类下的物料对非属主同步受限。</p>
+        <p class="mat-note">受限分类及其物料仅对授权成员可见。</p>
       </div>
       <div class="mat-field is-wide" data-cat-dept-field ${visibility === 'DEPT' ? '' : 'hidden'}>
         <span>可见部门</span>
@@ -2217,7 +2229,7 @@ export async function mount(root, ctx) {
         </div>
         <div class="mat-panel">
           <div class="mat-panel-head">
-            <div><h2>分类管理</h2><p>物料可关联多个分类；可按分类设置可见范围，受限分类及其中物料仅对授权成员可见；删除前需要先移出该分类下的全部物料</p></div>
+            <div><h2>分类管理</h2><p>删除前需先移出该分类下的全部物料。</p></div>
             <button class="btn btn-primary mat-btn-sm" data-cat-create type="button">${icon('plus')}新建分类</button>
           </div>
           <div class="mat-table-wrap">
@@ -2574,7 +2586,7 @@ export async function mount(root, ctx) {
     await renderShareView();
     return () => {
       disposed = true;
-      modals.splice(0).forEach((el) => el.remove());
+      modals.splice(0).forEach((close) => close());
     };
   }
 
@@ -2583,7 +2595,7 @@ export async function mount(root, ctx) {
       <section class="plugin-shell mat">
         <div class="mat-empty">
           <h3>请先登录后使用物料库</h3>
-          <p>物料库需要登录账号，登录后即可浏览、上传与管理物料。</p>
+          <p>登录后可浏览、上传与管理物料。</p>
           <a class="btn btn-primary" href="#/login">前往登录</a>
         </div>
       </section>`;

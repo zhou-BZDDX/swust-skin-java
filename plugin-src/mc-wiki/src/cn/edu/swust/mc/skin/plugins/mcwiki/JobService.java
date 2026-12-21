@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -36,6 +37,7 @@ final class JobService {
     private final ExecutorService executor;
     private final Map<String, AtomicBoolean> pauses = new ConcurrentHashMap<>();
     private final Map<String, AtomicBoolean> cancels = new ConcurrentHashMap<>();
+    private final Map<String, Future<?>> futures = new ConcurrentHashMap<>();
     private final Set<String> removed = ConcurrentHashMap.newKeySet();
 
     JobService(WikiStore store, Work work) {
@@ -62,7 +64,8 @@ final class JobService {
         pauses.put(job.jobId(), new AtomicBoolean());
         cancels.put(job.jobId(), new AtomicBoolean());
         try {
-            executor.execute(() -> run(job));
+            Future<?> future = executor.submit(() -> run(job));
+            futures.put(job.jobId(), future);
         } catch (RuntimeException ex) {
             fail(job, "任务队列已满，请稍后再试");
         }
@@ -74,6 +77,15 @@ final class JobService {
         for (Map<String, Object> row : store.jobs()) result.add(read(row));
         result.sort(Comparator.comparingLong(Job::createdAt).reversed());
         return result;
+    }
+
+    synchronized List<Map<String, Object>> jobRows() {
+        return jobs().stream().map(this::map).toList();
+    }
+
+    synchronized Map<String, Object> jobRow(String jobId) {
+        Job job = get(jobId);
+        return job == null ? null : map(job);
     }
 
     synchronized Job get(String jobId) {
@@ -113,8 +125,31 @@ final class JobService {
         AtomicBoolean flag = cancels.get(jobId);
         if (flag != null) flag.set(true);
         if (terminal(job.status())) return job;
+        Future<?> future = futures.get(jobId);
+        if (future != null) future.cancel(true);
+        if ("PENDING".equals(job.status()) || "QUEUE".equals(job.phase())) {
+            pauses.remove(jobId);
+            cancels.remove(jobId);
+            futures.remove(jobId);
+            Job next = update(job, job.phase(), job.done(), job.total(), "CANCELLED", null, "任务已取消");
+            emit(next, "state", "任务已取消", "WARN");
+            return get(jobId);
+        }
         Job next = update(job, job.phase(), job.done(), job.total(), "CANCELLING", null, "正在等待安全点取消");
         emit(next, "state", "正在等待安全点取消", "INFO");
+        return get(jobId);
+    }
+
+    synchronized Job forceCancel(String jobId) {
+        Job job = get(jobId);
+        if (job == null) return null;
+        AtomicBoolean flag = cancels.get(jobId);
+        if (flag != null) flag.set(true);
+        Future<?> future = futures.get(jobId);
+        if (future != null) future.cancel(true);
+        if (terminal(job.status())) return job;
+        Job next = update(job, job.phase(), job.done(), job.total(), "CANCELLED", null, "任务已强制停止");
+        emit(next, "state", "任务已强制停止", "WARN");
         return get(jobId);
     }
 
@@ -147,15 +182,22 @@ final class JobService {
             control.finish("CANCELLED", null, "任务已取消");
             Job cancelled = get(original.jobId());
             if (cancelled != null) emit(cancelled, "state", "任务已取消", "WARN");
-        } catch (Exception ex) {
-            String message = ex.getMessage() == null || ex.getMessage().isBlank()
-                    ? ex.getClass().getSimpleName() : ex.getMessage();
-            control.finish("FAILED", message, message);
-            Job failed = get(original.jobId());
-            if (failed != null) emit(failed, "state", message, "ERROR");
+        } catch (Throwable ex) {
+            if (control.isCancelled()) {
+                control.finish("CANCELLED", null, "任务已取消");
+                Job cancelled = get(original.jobId());
+                if (cancelled != null) emit(cancelled, "state", "任务已取消", "WARN");
+            } else {
+                String message = ex.getMessage() == null || ex.getMessage().isBlank()
+                        ? ex.getClass().getSimpleName() : ex.getMessage();
+                control.finish("FAILED", message, message);
+                Job failed = get(original.jobId());
+                if (failed != null) emit(failed, "state", message, "ERROR");
+            }
         } finally {
             pauses.remove(original.jobId());
             cancels.remove(original.jobId());
+            futures.remove(original.jobId());
         }
     }
 
@@ -301,6 +343,14 @@ final class JobService {
             current = update(current, current.phase(), current.done(), current.total(),
                     current.status(), null, message);
             emit(current, "log", message, level);
+        }
+
+        void throwIfCancelled() {
+            if (cancelled()) throw new Cancelled();
+        }
+
+        boolean isCancelled() {
+            return cancelled();
         }
 
         private boolean cancelled() {

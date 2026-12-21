@@ -14,18 +14,20 @@ import java.util.Map;
  * 渲染图由共享渲染资产库提供，导入不再下载每版本贴图。
  */
 final class WikiImporter {
-    private static final int PHASES = 6;
+    private static final int PHASES = 7;
 
     private final WikiStore store;
     private final MojangClient mojang;
     private final WikiCatalog catalog;
     private final ClientJarExtractor extractor;
     private final AssetIndexImporter assets;
+    private final RenderAssets renders;
 
-    WikiImporter(WikiStore store, MojangClient mojang, WikiCatalog catalog) {
+    WikiImporter(WikiStore store, MojangClient mojang, WikiCatalog catalog, RenderAssets renders) {
         this.store = store;
         this.mojang = mojang;
         this.catalog = catalog;
+        this.renders = renders;
         this.extractor = new ClientJarExtractor(WikiStore.MAPPER);
         this.assets = new AssetIndexImporter(WikiStore.MAPPER, mojang);
     }
@@ -42,7 +44,7 @@ final class WikiImporter {
 
         control.progress("VERSION_DETAILS", 0, PHASES, "正在读取版本详情");
         String detailsUrl = String.valueOf(info.get("url"));
-        JsonNode details = mojang.versionDetails(detailsUrl);
+        JsonNode details = mojang.versionDetails(detailsUrl, control);
         String clientUrl = details.path("downloads").path("client").path("url").asText(null);
         if (clientUrl == null || clientUrl.isBlank()) throw new IllegalStateException("版本详情没有客户端 JAR 下载地址");
         String serverUrl = details.path("downloads").path("server").path("url").asText(null);
@@ -50,11 +52,11 @@ final class WikiImporter {
         Path clientJar = null;
         Path serverJar = null;
         try {
-            control.progress("CLIENT_JAR", 1, PHASES, "正在下载客户端 JAR");
-            clientJar = Files.createTempFile(store.tmpDir(), "mc-wiki-", ".jar");
-            byte[] client = mojang.download(clientUrl);
-            Files.write(clientJar, client);
-            control.log("INFO", "客户端 JAR " + (client.length / 1024 / 1024) + " MB");
+            control.progress("CLIENT_JAR", 1, PHASES, "正在准备客户端 JAR");
+            ClientJar resolved = resolveClientJar(version, control);
+            clientJar = resolved.path();
+            control.log("INFO", "客户端 JAR 来源：" + resolved.source() + " · "
+                    + (java.nio.file.Files.size(clientJar) / 1024 / 1024) + " MB");
             control.checkpoint();
 
             control.progress("SERVER_JAR", 2, PHASES, "正在下载服务端 JAR（配方与标签数据）");
@@ -62,7 +64,7 @@ final class WikiImporter {
                 control.log("WARN", "版本详情没有服务端 JAR 下载地址，将只解析客户端 JAR（适用于 1.12.2 及更早版本）");
             } else {
                 serverJar = Files.createTempFile(store.tmpDir(), "mc-wiki-server-", ".jar");
-                byte[] server = mojang.download(serverUrl);
+                byte[] server = mojang.download(serverUrl, control);
                 Files.write(serverJar, server);
                 control.log("INFO", "服务端 JAR " + (server.length / 1024 / 1024) + " MB");
             }
@@ -146,13 +148,19 @@ final class WikiImporter {
             if (recipes.isEmpty()) {
                 control.log("WARN", "没有解析到任何配方：1.13 起配方只存在于服务端 JAR，请确认该版本提供 server 下载");
             }
+            control.progress("RENDER_ASSETS", 6, PHASES, "正在本地渲染官方图标");
+            try {
+                renders.buildOfficial(version, clientJar, control);
+            } catch (Exception ex) {
+                control.log("WARN", "本地图标渲染失败，可稍后在版本管理中重建：" + ex.getMessage());
+            }
+            control.checkpoint();
             for (String diagnostic : data.diagnostics()) control.log("WARN", diagnostic);
             control.progress("DONE", PHASES, PHASES,
                     "已导入 " + items.size() + " 个条目、" + recipes.size() + " 个配方");
         } catch (java.io.IOException ex) {
             throw new IllegalStateException("导入临时文件处理失败", ex);
         } finally {
-            deleteQuietly(clientJar);
             deleteQuietly(serverJar);
         }
     }
@@ -178,6 +186,54 @@ final class WikiImporter {
         if (id == null || !id.contains(":") || kinds.containsKey(id)) return;
         String path = id.substring(id.indexOf(':') + 1);
         kinds.put(id, blockstates.containsKey(path) ? "block" : "item");
+    }
+
+    record ClientJar(Path path, String source) {
+    }
+
+    /** 客户端 JAR 优先级：本地缓存 > 用户上传 > Mojang 官方下载。 */
+    ClientJar resolveClientJar(String version, JobService.Control control) throws java.io.IOException {
+        Path local = store.localClientJar(version);
+        if (validJar(local)) {
+            control.log("INFO", "使用本地客户端 JAR：" + local);
+            return new ClientJar(local, "本地 JAR");
+        }
+        Path uploaded = store.uploadedClientJar(version);
+        if (validJar(uploaded)) {
+            control.log("INFO", "使用用户上传的客户端 JAR：" + uploaded);
+            return new ClientJar(uploaded, "上传 JAR");
+        }
+        Map<String, Object> info = null;
+        for (Map<String, Object> row : store.versions()) {
+            if (version.equals(String.valueOf(row.get("id")))) {
+                info = row;
+                break;
+            }
+        }
+        if (info == null) throw new IllegalStateException("Minecraft 版本不存在，请先刷新版本清单：" + version);
+        control.progress("CLIENT_JAR", 0, 3, "正在获取官方版本详情");
+        JsonNode details = mojang.versionDetails(String.valueOf(info.get("url")), control);
+        String clientUrl = details.path("downloads").path("client").path("url").asText(null);
+        if (clientUrl == null || clientUrl.isBlank()) throw new IllegalStateException("版本详情没有客户端 JAR 下载地址");
+        control.progress("CLIENT_JAR", 1, 3, "正在通过镜像源下载客户端 JAR");
+        Path temp = local.resolveSibling(local.getFileName() + ".part");
+        java.nio.file.Files.createDirectories(local.getParent());
+        java.nio.file.Files.write(temp, mojang.download(clientUrl, control));
+        if (!validJar(temp)) {
+            java.nio.file.Files.deleteIfExists(temp);
+            throw new IllegalStateException("下载的客户端 JAR 无效");
+        }
+        java.nio.file.Files.move(temp, local, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        return new ClientJar(local, "镜像/官方下载");
+    }
+
+    private boolean validJar(Path path) {
+        if (path == null || !java.nio.file.Files.isRegularFile(path)) return false;
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(path.toFile())) {
+            return zip.size() > 0;
+        } catch (java.io.IOException ex) {
+            return false;
+        }
     }
 
     private static void deleteQuietly(Path path) {

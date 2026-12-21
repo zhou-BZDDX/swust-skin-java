@@ -44,8 +44,9 @@
 - **服务器状态**：Java 插件，真实 TCP 探测服务器在线状态与延迟，管理员可在页面内维护服务器地址。
 - **随机皮肤**：纯前端插件，从公开皮肤库随机抽 9 件作品。
 - **MC 百科**：Java 插件，从 Mojang 官方客户端 / 服务端 JAR 导入物品、方块、生物与合成配方，支持多版本发布、3D 物品图标与后台导入任务。
-- **社团活动**：Java 插件，活动发布与报名、参与核验、活动身份信息管理，支持 DOCX 证明模板与多活动联动导出。
-- **体素世界地图**：Java 插件，把 Minecraft 世界存档渲染为可自由浏览的三维地图，支持上传存档、后台渲染、任务进度与标注。
+- **MC 新闻推送**：Java 插件，轮询 Minecraft 官网新闻与反馈隧道版本文章，自动去重后推送到 Webhook，支持关键词模板、消息模板、AI 摘要与个人 Webhook 订阅。
+- **社团活动**：Java 插件，活动发布与报名、参与核验、按服务器在线时长校验参与资格，身份信息直接读取站点个人资料，支持 DOCX 证明模板与多活动联动导出。
+- **物料库**：Java 插件，统一管理图片、视频、文档与设计稿；支持组合物料与子物料独立版本链、版本回滚/删除、在线预览、文件夹导入、分享外链与多分类管理（可按分类设置可见范围）。
 
 ## 快速开始
 
@@ -151,7 +152,7 @@ sudo systemctl restart swust-skin
   - **MC 服务器实时播报（minecraft-server 插件）**：`minecraft.server.online`、`minecraft.server.offline`、`minecraft.player.join`、`minecraft.player.leave`，根据 MC 服务器心跳上报实时播报服务器上线 / 离线与玩家进入 / 离开。
   - **MC 新闻推送（mc-news 插件）**：`mc-news.published`，轮询发现并自动推送新文章时触发（首次建立基线或仅爬取不推送时不触发）；在插件设置中开启「推送时使用机器人通知」后，自动推送和动态页手动推送都会触发，且受平台「业务通知 → MC 新闻推送通知」总开关控制。
   - **问题反馈（feedback 插件）**：`feedback.created`（新反馈提交）、`feedback.assignee.added`（新增处理人）、`feedback.assignee.removed`（移除处理人）、`feedback.concluded`（状态变更为已解决或不予处理）。
-  - **社团活动（activity 插件）**：`activity.published`（活动开放报名或重新开放）、`activity.proof.info_check`（参与核验通过后提醒核对证明身份信息）、`activity.proof.issued`（盖章活动证明上传后通知名单内成员下载）；受平台「业务通知 → 社团活动通知」总开关控制。
+  - **社团活动（activity 插件）**：`activity.published`（活动开放报名或重新开放）、`activity.proof.info_check`（管理员生成活动证明时提醒核对证明身份信息）、`activity.proof.issued`（盖章活动证明上传后通知名单内成员下载）；受平台「业务通知 → 社团活动通知」总开关控制。
 - **通知记录**：只展示平台对外发送邮件的记录，包括注册 / 找回密码 / 修改密码 / 更换邮箱验证码邮件、插件通过 `ctx.sendMail` 发送的邮件与通知管理测试邮件；记录类型、邮件主题（`mail.verify.register`、`mail.verify.reset`、`mail.verify.change_password`、`mail.verify.change_email`、`mail.test`、`mail.send`）、发送说明、收件人（脱敏）、发送结果、耗时与错误信息，不记录验证码明文。支持按仅失败与关键词筛选、分页查看详情和清空记录，最多保留最近 1000 条平台外发邮件记录。管理员订阅事件的历史投递与机器人发送记录不再显示在该页。
 - **权限**：`system:notification:view`、`system:notification:edit`、`system:notification:test`。升级后自动授予内置管理员角色并添加「系统 → 通知管理」菜单；可在角色管理中按需分配给其他角色。测试发送权限与编辑权限独立，可只授予值班管理员测试权限。
 
@@ -406,9 +407,10 @@ plugin-src/mc-news/build.sh      # Windows: plugin-src\mc-news\build.bat
 - 服务器玩家明细：核验页会列出所选服务器上所有已上报玩家的在线时长，包括未绑定站点账号的玩家，并标出达标 / 进入状态，便于核对自动加入名单。未选择统计服务器时不显示该板块。
 - 自动绑定：打开核验页或执行在线时长核验时，会按服务器玩家的 UUID / 角色名匹配站点角色，自动补齐 `player_stats.site_user_id`；匹配到的玩家才能进入自动加入名单。未匹配到的玩家可在列表中点击「绑定」手动选择站点账号，已绑定的可以「改绑」；手动绑定窗口支持搜索和分页浏览全部账号。
 - 有效时长：累计在线减去挂机时间（活跃时长）。活动可以设置「最低服务器活跃时长（分钟）」，0 表示不限制；设置后必须勾选参与统计的服务器，支持多选，只汇总勾选服务器上的活跃时长。最低时长为 0 但勾选了服务器时，仍会校验玩家是否进入过所选服务器。
-- 报名校验：设置了时长要求的活动会校验累计活跃时长；仅勾选服务器、最低时长为 0 的活动会校验玩家是否进入过所选服务器。未满足要求时会直接提示原因，通过后才允许报名。
+- 报名限制：用户报名时不校验在线时长，也不要求进入过服务器；所有满足活动报名开放状态的社员均可直接报名。在线时长与服务器进入情况仅在管理员核验阶段使用。
+- 取消限制：活动结束后（状态为已结束或已超过活动结束时间）或报名时间结束后，用户不能再取消报名；后端拒绝并返回对应提示，活动卡片、详情与「我的活动」中同步隐藏取消入口。
 - 核验辅助：「参与核验」列表展示每名参与者的活跃时长、达标或进入状态；「按在线时长核验」会对待核验参与者批量标记通过，并把所有达到要求但尚未报名的站点用户自动加入活动报名并核验通过。管理员仍可手动通过或拒绝。
-- 前提：需要启用内置 `minecraft-server` 插件并配置好游戏端上报；统计库不可用时，设置了时长要求的活动会拒绝报名并给出提示。
+- 前提：需要启用内置 `minecraft-server` 插件并配置好游戏端上报；统计库不可用时，按在线时长核验会给出提示，但不影响用户报名。
 
 **固定参与人员**
 
@@ -424,7 +426,8 @@ plugin-src/mc-news/build.sh      # Windows: plugin-src\mc-news\build.bat
 **模板与预览**
 
 - 管理员可以上传任意 `.docx` 模板，并可在「在线编辑模板」中直接修改正文段落文字，表格中的参与者名单由系统自动重建（每行两人：姓名 / 专业班级 / 学号），并统一为宋体五号。
-- 「预览并生成」会展示可编辑的证明编号、签发日期、签发单位、挂靠单位、正文活动名称和参与者表格；可以增删人员、修改姓名/班级/学号后再生成。
+- 「预览并生成」会展示可编辑的证明编号、签发日期、签发单位、挂靠单位、正文活动名称和参与者表格；可以增删人员、修改姓名/班级/学号后再生成。若所选活动启用了服务器校验（最低活跃时长或选择了统计服务器），打开预览和实际生成证明前都会先自动执行一次在线时长核验。
+- 「证明导出」页按「生成证明 / 固定人员 / 导出记录 / 已盖章 PDF」分组切换，避免所有面板堆叠在同一长页面；各分组保留原操作能力与数量提示。
 - 生成的证明文件名格式为 `MM.DD活动名称活动证明.docx`（例如 `12.05星空社秋季建筑大赛活动证明.docx`）；多活动使用最早开始日期的月.日，活动名称用顿号连接。个人下载与管理员导出一致。
 - 模板正文支持以下占位符，渲染时会合并被 Word 拆分的文本片段后替换：
 
@@ -443,17 +446,31 @@ plugin-src/mc-news/build.sh      # Windows: plugin-src\mc-news\build.bat
 管理员在「证明导出 → 已盖章 PDF」上传盖章扫描件，有两种方式：
 
 - 根据某次导出记录上传：自动使用该记录的参与者名单匹配，名单内用户均可下载。
-- 独立上传：上传时从个人资料中已填写学号的用户中手动勾选参与名单。
+- 独立上传：上传时从个人资料中已填写学号的用户中手动勾选参与名单；**未选择参与名单时视为公开证明，向全体登录用户公开展示并可下载**。
 
-参与者在「我的活动 → 已盖章证明」中下载对应的盖章 PDF；下载权限按用户 ID 或个人资料学号匹配，未在名单内的用户无法下载。管理员可下载或删除已上传的盖章文件。
+参与者在「我的活动 → 已盖章证明」中下载对应的盖章 PDF；下载权限按用户 ID 或个人资料学号匹配，公开证明对所有登录用户可见，未在名单内的用户无法下载普通证明。管理员可下载、编辑或删除已上传的盖章文件：编辑时可修改证明标题、匹配方式与参与名单，并可选择新 PDF 直接替换原文件（不选文件则保留原 PDF）。
 
 **机器人通知**
 
 插件清单声明了 `notification` 通知能力「社团活动通知」，可通过平台「通知管理 → 机器人通知」的订阅渠道发送以下事件（受「业务通知 → 社团活动通知」总开关控制）：
 
 - `activity.published`：活动从草稿或已结束状态变为「开放报名」时触发，广播活动名称、简介、时间、地点、报名截止与活动广场链接。
-- `activity.proof.info_check`：管理员手动核验或按在线时长核验把参与者标记为「已通过」时触发，仅通过 `notifyUserIds` 通知新通过的参与者核对用于活动证明的姓名、学号、班级及参与设置。
+- `activity.proof.info_check`：管理员在「证明导出」生成活动证明时触发，通知所选活动的参与成员核对证明信息。通知正文的成员列表展示用户名及所选活动的核验状态（已通过 / 待核验 / 未通过），并仅通过 `notifyUserIds` @ 提醒身份信息尚未填写完整且未退出证明生成的成员填写；信息已完整、非本校/已毕业或明确不参与证明生成的成员不会被 @。
 - `activity.proof.issued`：管理员上传已盖章 PDF 后触发，仅通知该证明名单内的站点用户前往「我的活动 → 活动证明」下载。
+
+以上三类通知在发送前均会弹窗确认（取消操作 / 不发送通知 / 发送通知）；平台通知能力未启用时会跳过发送并提示。活动插件未启用或平台业务通知总开关关闭时，对应接口不再发送通知。
+
+除自动触发外，管理端还提供三个独立的手动通知按钮：活动管理列表的「发送发布通知」、导出记录列表的「发送核对通知」、已盖章 PDF 列表的「发送发放通知」，点击后同样先弹窗确认再发送。
+
+`activity.proof.info_check` 与 `activity.proof.issued` 通知会同步附带对应文件的安全下载链接（平台机器人当前以 Markdown 文本发送）：信息核对通知附带刚生成的活动证明 DOCX，发放通知附带已上传的盖章 PDF。链接使用随机 `token` 访问 `GET /api/plugins/activity/proof/page?token=...`，打开后进入文件下载与预览页面：PDF 直接内嵌预览，DOCX 解析正文与表格生成网页预览，均可点击下载原文件（下载地址为 `GET /api/plugins/activity/proof/file?token=...`）；删除对应导出记录或盖章文件后链接自动失效。事件载荷同时提供 `filename` 与 `fileUrl`，可在平台消息模板中使用。
+
+**自定义通知模板**：管理后台「社团活动 → 通知模板」（`#/plugin/activity?tab=admin&sub=notifications`，插件通知能力卡片的管理入口也指向该页）可分别编辑三类通知的标题模板与正文模板，支持 `{{变量名}}` 占位符（同时兼容平台风格 `{变量名}`），点击变量按钮可插入到当前输入框；标题或正文留空保存会恢复内置默认模板，配置保存在 `settings.json` 的 `notifyTemplates` 中。正文支持 Markdown，渲染后自动压缩多余空行。常用变量包括：
+
+- 活动发布：`activityTitle`、`summary`、`startTime`、`endTime`、`activityTime`、`location`、`signupEnd`、`details`、`activityUrl`、`url`
+- 证明信息核对：`activityTitle`、`filename`、`fileUrl`、`members`、`memberCount`、`mentionUsers`、`mentionCount`、`fileInfo`、`url`
+- 证明发放：`activityTitle`、`proofTitle`、`filename`、`fileUrl`、`participantCount`、`fileInfo`、`url`
+
+三项通知默认模板均已移除指向个人页面（如「我的活动」）的链接与指引；只保留活动广场、文件下载/预览等公共链接。
 
 数据位置：
 
@@ -538,42 +555,6 @@ data/plugin-data/launcher-domain/launcher-domain.db
 
 一个皮肤站只维护一个域；插件首次启用时会导入 `minecraft-server` 中已有的服务器。
 
-## 体素世界地图插件
-
-`voxelith-map` 是「体素世界地图」的移植版，保留了原插件的渲染编排、产物发布、任务进度与标注能力，渲染与二维预览仍由随插件打包的 Voxelith 引擎子进程完成。
-
-- 公开页「世界地图」：浏览已发布地图，支持三维自由飞行 / 环绕 / 第一人称 / 俯视、瓦片层级切换、Y 切片、维度切换与标注显示；
-- 管理后台「地图管理」：上传世界存档 zip 建图、选择维度或按包内目录一次建出全部维度、维护渲染参数与框选范围、归档 / 恢复 / 删除；
-- 管理后台「渲染任务」：任务列表、阶段、百分比、瓦片计数、日志尾部与完整日志、取消任务；
-- 客户端 jar 库：预上传各版本 client jar，建图时直接选用；不选时渲染会尝试按存档版本自动下载；
-- 引擎自检：管理页展示内置引擎资源、运行根、渲染堆、边车与模型缓存状态。
-
-构建插件（先构建宿主）：
-
-```bash
-mvn -DskipTests package
-cd plugin-src/voxelith-map
-sh build.sh          # Windows: build.bat
-```
-
-产物为 `plugins/voxelith-map/`（可直接运行）和 `plugin-src/voxelith-map/voxelith-map.jar`（可在「插件管理」上传安装）。插件目录包含约 25 MB 的 Voxelith 引擎 jar，安装包接近 24 MB，仍在宿主 32 MB 的插件上传上限内。
-
-运行数据保存在：
-
-```text
-data/plugin-data/voxelith-map/documents/   地图与任务文档（JSON）
-data/plugin-data/voxelith-map/files/       上传的存档、client jar、渲染产物与标注
-data/plugin-data/voxelith-map/voxelith-map/ 引擎解出、任务临时目录、日志、边车与模型缓存
-```
-
-渲染相关参数在 `plugin-src/voxelith-map/plugin.json` 的 `config` 中（例如 `swustmc.voxelith-map.heap-mib`、`timeout-minutes`、`sidecar-enabled`、`harvest-models`）。修改后重新构建插件即可生效。
-
-移植差异：
-
-- 原插件依赖外部宿主文件接口上传存档；本移植版由插件自带 `POST /api/plugins/voxelith-map/admin/upload` 接收原始字节并返回 `fileId`，页面上的上传流程无需宿主文件服务；
-- 上游可选集成 mcpanel 实例导入；本平台没有该契约，管理页的「从实例导入」自动降级为不可用，手动上传存档建图完全不受影响；
-- 渲染进度在宿主上以轮询 `GET /api/plugins/voxelith-map/admin/tasks` 获取（宿主插件响应不支持长连接 SSE）。
-
 ## 插件权限
 
 每个已安装插件会自动注册一个权限码：
@@ -586,7 +567,7 @@ plugin:<插件 id>:use
 
 ### 后台侧栏分类
 
-管理后台左侧栏按「工作台 / 用户与权限 / 皮肤站 / 插件与扩展 / 系统」分类；已启用插件会自动出现在「插件页面」分类，也可以由插件清单声明自己的后台入口与分类：
+管理后台左侧栏默认按「工作台 / 用户与权限 / 皮肤站 / 插件与扩展 / 系统」分类，可在「系统 → 菜单管理」中统一调整分组、图标、排序、权限与显隐；已启用插件会自动出现在「插件页面」分类，也可以由插件清单声明自己的后台入口与分类：
 
 ```json
 {
@@ -655,13 +636,15 @@ public final class MyPlugin implements SkinPlugin {
 
 - `ctx.registerRoute(method, path, handler)`：注册 `/api/plugins/<id><path>`。
 - `ctx.registerAdminRoute(...)`：仅管理员可访问。
-- 路由返回 `PluginResponse.download(filename, contentType, bytes)` 时直接输出文件下载，适合导出的 DOCX / ZIP 等二进制内容。
-- `ctx.on(event, handler)`：监听 `texture.uploaded`、`player.created`、`player.equipped` 等事件。
+- 路由返回 `PluginResponse.file(path, contentType, filename, etag, cacheControl)` 时直接输出文件下载，适合导出的 DOCX / ZIP 等二进制内容。
+- `ctx.on(event, handler)`：监听 `user.registered`、`user.password_reset`、`user.email.changed`、`texture.uploaded`、`player.created`、`player.equipped` 等事件。
 - `ctx.sendMail(to, subject, html)` / `ctx.mailService()`：使用宿主 SMTP 配置发送 HTML 邮件或获取共享邮件服务；后台「通知管理」中保存的 SMTP 配置会同步作用于插件发信。
 - `ctx.notificationCapabilityEnabled()`：读取平台「通知管理 → 业务通知」中该插件的通知能力总开关（未声明 `notification` 的插件始终返回 `true`）。声明了通知能力的插件应在发送前检查该值，关闭后停止自动通知与测试发送。
 - `ctx.getConfig()` / `ctx.setConfig(patch)`：读取与保存插件配置。
 - `ctx.getData(key)` / `ctx.setData(key, value)`：插件私有持久化数据。
+- `ctx.dataDir()`：插件私有数据目录，适合独立 SQLite 或导出文件。
 - `ctx.stats()` / `ctx.settings()` / `ctx.listPublicTextures(query)`：只读访问站点数据。
+- `ctx.findUserProfile(userId)` / `ctx.listUserProfiles()`：读取站点用户资料，包含 `id`、`username`、`nickname`、`updateTime` 以及 `school`、`college`、`major`、`className`、`realName`、`studentId` 学籍字段；已过滤迁移数据等私有字段。
 
 构建 JAR：
 
