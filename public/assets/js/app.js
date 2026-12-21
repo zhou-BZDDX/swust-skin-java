@@ -24,6 +24,7 @@ const state = {
   settings: {
     site_name: '西南科技大学 Minecraft 星空社',
     site_short_name: '星空社',
+    site_theme: 'gray',
     tagline: '在方块宇宙里，留下你的名字',
     announcement: '',
     footer_text: '西南科技大学 Minecraft 星空社 · 由社团技术组维护',
@@ -680,12 +681,20 @@ async function refreshPlugins() {
   }
 }
 
+const SITE_THEMES = new Set(['gray', 'green', 'blue', 'red', 'purple']);
+
+function applySiteTheme(settings) {
+  const requested = String(settings?.site_theme || '').toLowerCase();
+  document.body.dataset.theme = SITE_THEMES.has(requested) ? requested : 'gray';
+}
+
 async function refreshSite() {
   try {
     const home = await api.get('/home');
     state.home = home;
     state.settings = home.settings;
     state.menus = Array.isArray(home.menus) ? home.menus : [];
+    applySiteTheme(state.settings);
     renderHeader();
     renderAnnouncement();
     renderFooter();
@@ -917,6 +926,7 @@ async function bootstrap() {
     state.settings = home.settings;
     state.menus = Array.isArray(home.menus) ? home.menus : [];
     state.plugins = pluginData.items;
+    applySiteTheme(state.settings);
     if (state.user?.isAdmin) await refreshAdminMenus();
 
     document.title = `${state.settings.site_name} · 皮肤站`;

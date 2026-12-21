@@ -8,6 +8,7 @@ public final class Settings {
     public static final Map<String, String> DEFAULTS = Map.ofEntries(
             Map.entry("site_name", "西南科技大学 Minecraft 星空社"),
             Map.entry("site_short_name", "星空社"),
+            Map.entry("site_theme", "gray"),
             Map.entry("tagline", "让每一块方块，都映出你的星图"),
             Map.entry("announcement", ""),
             Map.entry("footer_text", "西南科技大学 Minecraft 星空社 · 由社团技术组维护"),
@@ -24,10 +25,17 @@ public final class Settings {
     );
 
     public static final List<String> PUBLIC_KEYS = List.of(
-            "site_name", "site_short_name", "tagline", "announcement", "footer_text",
+            "site_name", "site_short_name", "site_theme", "tagline", "announcement", "footer_text",
             "icp_number", "police_number", "registration_open", "yggdrasil_enabled",
             "home_hero_background_opacity", "home_hero_background_blur", "home_hero_background_overlay"
     );
+
+    private static final List<String> THEMES = List.of("gray", "green", "blue", "red", "purple");
+
+    public static String normalizeTheme(String value) {
+        String theme = value == null ? "" : value.trim().toLowerCase();
+        return THEMES.contains(theme) ? theme : "gray";
+    }
 
     private Settings() {
     }
@@ -64,6 +72,7 @@ public final class Settings {
         Map<String, String> values = all(db);
         Map<String, Object> map = new LinkedHashMap<>();
         for (String key : PUBLIC_KEYS) map.put(key, values.get(key));
+        map.put("site_theme", normalizeTheme(values.get("site_theme")));
         map.put("registrationOpen", "1".equals(values.get("registration_open")));
         map.put("yggdrasilEnabled", "1".equals(values.get("yggdrasil_enabled")));
         java.util.List<String> banners = Branding.list(db);
@@ -91,6 +100,7 @@ public final class Settings {
             if (!patch.containsKey(key)) continue;
             Object value = patch.get(key);
             String text = value instanceof Boolean b ? (b ? "1" : "0") : String.valueOf(value);
+            if ("site_theme".equals(key)) text = normalizeTheme(text);
             set(db, key, text);
         }
     }
