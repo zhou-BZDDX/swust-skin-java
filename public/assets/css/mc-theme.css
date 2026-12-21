@@ -134,11 +134,11 @@ body.is-auth .site-header {
 
 body.is-home .site-header .brand-badge,
 body.is-auth .site-header .brand-badge {
-  border-radius: 8px;
-  border: 3px solid #f0e3b8;
-  background: #355226;
-  box-shadow: 3px 3px 0 #111a0d;
-  image-rendering: pixelated;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.04);
+  image-rendering: auto;
 }
 
 body.is-home .site-header .brand-copy strong,
@@ -315,7 +315,7 @@ body.is-home .hero-banner.is-placeholder {
 body.is-home .hero-banner.is-placeholder img {
   width: 46%;
   filter: drop-shadow(5px 6px 0 rgba(26, 41, 18, 0.35));
-  image-rendering: pixelated;
+  image-rendering: auto;
 }
 
 body.is-home .hero-carousel-arrow {
@@ -477,16 +477,19 @@ body.is-home .domain-invite-card::after {
 }
 
 body.is-home .domain-invite-icon {
-  width: 62px;
-  height: 62px;
-  border: 3px solid #f0e2b6;
-  border-radius: 2px;
-  background: #4a6639;
-  box-shadow: 3px 3px 0 #111a0d;
+  width: 60px;
+  height: 60px;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 body.is-home .domain-invite-icon img {
-  image-rendering: pixelated;
+  border-radius: 50%;
+  object-fit: contain;
+  image-rendering: auto;
 }
 
 body.is-home .domain-invite-main h3 {
@@ -927,13 +930,13 @@ body.is-auth .auth-badge-wrap {
 }
 
 body.is-auth .auth-badge {
-  width: 92px;
-  height: 92px;
-  border: 4px solid #f7efd1;
-  border-radius: 8px;
-  background: #4e7336;
-  box-shadow: 5px 5px 0 rgba(25, 39, 18, 0.32);
-  image-rendering: pixelated;
+  width: 96px;
+  height: 96px;
+  border: 3px solid rgba(255, 255, 255, 0.82);
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: 0 10px 26px rgba(30, 50, 22, 0.25);
+  image-rendering: auto;
 }
 
 body.is-auth .auth-quote {
