@@ -71,7 +71,7 @@ function homeTimelineHtml(events) {
   `;
 }
 
-function authCard(url) {
+function authCard(url, serverName) {
   return `
     <div class="hero-auth-card" data-auth-drag draggable="true" title="拖到 PCL2 / HMCL 窗口">
       <div class="hero-auth-top">
@@ -81,9 +81,16 @@ function authCard(url) {
         )}</button>
       </div>
       <code class="hero-auth-url">${ui.escapeHtml(url)}</code>
+      <div class="hero-auth-name-row">
+        <span>服务器名称</span>
+        <code class="hero-auth-name" title="${ui.escapeHtml(serverName)}">${ui.escapeHtml(serverName)}</code>
+        <button class="icon-btn" type="button" data-action="copy-server-name" aria-label="复制服务器名称">${icon(
+          'copy'
+        )}</button>
+      </div>
       <div class="hero-auth-hint">
         ${icon('external')}
-        <span>拖到 PCL2 / HMCL 窗口即可添加</span>
+        <span>拖到 PCL2 / HMCL 窗口即可添加；PCL2 请填入服务器名称</span>
       </div>
     </div>
   `;
@@ -387,6 +394,9 @@ export async function render(root, ctx) {
   const heroLead = tagline
     ? `${ui.escapeHtml(tagline)}${/[。！？.!?]$/.test(tagline) ? '' : '。'}`
     : '上传皮肤与披风，在游戏中展示你的专属外观。';
+  const serverName =
+    String(settings.site_name || ctx.settings?.site_name || '西南科技大学 Minecraft 星空社').trim() ||
+    '西南科技大学 Minecraft 星空社';
   const signedIn = Boolean(ctx.user);
   const primaryHref = signedIn ? '#/players' : '#/login';
   const primaryLabel = signedIn ? '进入我的角色' : '登录';
@@ -433,7 +443,7 @@ export async function render(root, ctx) {
             <a class="btn btn-primary btn-lg" href="${primaryHref}">${icon(primaryIcon)}${primaryLabel}</a>
             ${secondaryAction}
           </div>
-          ${signedIn ? authCard(yggdrasilUrl) : ''}
+          ${signedIn ? authCard(yggdrasilUrl, serverName) : ''}
         </div>
         <div class="hero-visual">
           ${heroBannerHtml(homeBannerUrls)}
@@ -512,9 +522,16 @@ export async function render(root, ctx) {
                 )}</button>
               </div>
               <code class="code-block">${ui.escapeHtml(yggdrasilUrl)}</code>
+              <div class="code-name-row">
+                <span>服务器名称</span>
+                <code title="${ui.escapeHtml(serverName)}">${ui.escapeHtml(serverName)}</code>
+                <button class="icon-btn" type="button" data-action="copy-server-name" aria-label="复制服务器名称">${icon(
+                  'copy'
+                )}</button>
+              </div>
               <p class="code-hint">
-                HMCL：账户 → 添加认证服务器<br />
-                PCL2：设置 → 登录方式 → 第三方登录
+                HMCL：账户 → 添加认证服务器（自动读取名称）<br />
+                PCL2：设置 → 登录方式 → 第三方登录（请复制上方名称）
               </p>
             </div>`
       }
@@ -523,6 +540,9 @@ export async function render(root, ctx) {
 
   root.querySelectorAll('[data-action="copy-yggdrasil"]').forEach((button) => {
     button.addEventListener('click', () => ui.copyText(yggdrasilUrl, '认证服务器地址已复制'));
+  });
+  root.querySelectorAll('[data-action="copy-server-name"]').forEach((button) => {
+    button.addEventListener('click', () => ui.copyText(serverName, '服务器名称已复制'));
   });
   if (signedIn) bindAuthDrag(root, yggdrasilUrl);
   bindDomainInvite(root);

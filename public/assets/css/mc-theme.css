@@ -395,6 +395,62 @@ body:not(.is-admin) .hero-auth-url {
   font-size: 12px;
 }
 
+body:not(.is-admin) .hero-auth-name-row,
+body:not(.is-admin) .code-name-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+body:not(.is-admin) .hero-auth-name-row {
+  margin: 0 0 9px;
+  color: #35472a;
+}
+
+body:not(.is-admin) .hero-auth-name-row > span,
+body:not(.is-admin) .code-name-row > span {
+  white-space: nowrap;
+}
+
+body:not(.is-admin) .hero-auth-name,
+body:not(.is-admin) .code-name-row code {
+  min-width: 0;
+  overflow: hidden;
+  padding: 5px 7px;
+  border: 2px solid #c9b98f;
+  border-radius: 2px;
+  background: #f2e8ca;
+  color: #684714;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body:not(.is-admin) .hero-auth-name-row .icon-btn {
+  width: 26px;
+  height: 26px;
+  border: 2px solid #c9b98f;
+  border-radius: 2px;
+  background: #f2e8ca;
+  color: #35472a;
+}
+
+body:not(.is-admin) .hero-auth-name-row .icon-btn:hover {
+  background: #fff8e4;
+  color: #1f2f16;
+}
+
+body:not(.is-admin) .hero-auth-name-row .icon-btn .icon {
+  width: 13px;
+  height: 13px;
+}
+
 body:not(.is-admin) .hero-auth-hint {
   border-top: 2px dashed #d1c29b;
   padding-top: 8px;
@@ -836,6 +892,38 @@ body:not(.is-admin) .code-block {
   background: #10170f;
   color: #f5d98c;
   font-size: 13px;
+}
+
+body:not(.is-admin) .code-name-row {
+  padding: 10px 18px;
+  border-bottom: 2px solid #3c5032;
+  background: #1a2417;
+  color: #b8c7a7;
+}
+
+body:not(.is-admin) .code-name-row code {
+  border-color: #3c5032;
+  background: #10170f;
+  color: #f5d98c;
+}
+
+body:not(.is-admin) .code-name-row .icon-btn {
+  width: 28px;
+  height: 28px;
+  border: 2px solid #455c38;
+  border-radius: 2px;
+  background: #2b3926;
+  color: #eadfbd;
+}
+
+body:not(.is-admin) .code-name-row .icon-btn:hover {
+  background: #405836;
+  color: #fff;
+}
+
+body:not(.is-admin) .code-name-row .icon-btn .icon {
+  width: 14px;
+  height: 14px;
 }
 
 body:not(.is-admin) .code-hint {
