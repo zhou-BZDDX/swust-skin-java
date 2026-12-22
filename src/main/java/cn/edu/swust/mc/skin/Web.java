@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -451,11 +452,30 @@ public final class Web {
             ctx.exchange.close();
             return true;
         }
-        byte[] data = Files.readAllBytes(file);
-        Map<String, String> headers = new LinkedHashMap<>();
-        headers.put("ETag", etag);
-        headers.put("Last-Modified", HTTP_DATE.format(modified));
-        ctx.sendBytes(200, data, contentType(file), cacheControl, headers);
+        Headers response = ctx.exchange.getResponseHeaders();
+        response.set("Content-Type", contentType(file));
+        if (cacheControl != null) response.set("Cache-Control", cacheControl);
+        response.set("ETag", etag);
+        response.set("Last-Modified", HTTP_DATE.format(modified));
+        boolean head = "HEAD".equals(ctx.method);
+        ctx.exchange.sendResponseHeaders(200, head ? -1 : size);
+        if (head) {
+            ctx.exchange.close();
+            return true;
+        }
+        // 大字体 / 背景图等静态文件直接分块写出，避免 Files.readAllBytes 通过 NIO
+        // 临时 DirectByteBuffer 读取导致线程池缓存占满 1GB 直接内存而 OOM。
+        try (InputStream input = new FileInputStream(file.toFile());
+             OutputStream output = ctx.exchange.getResponseBody()) {
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = input.read(buffer)) >= 0) {
+                if (read > 0) output.write(buffer, 0, read);
+            }
+        } catch (IOException e) {
+            ctx.exchange.close();
+            throw e;
+        }
         return true;
     }
 
