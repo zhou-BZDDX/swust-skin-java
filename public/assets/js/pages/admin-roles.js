@@ -257,6 +257,7 @@ export async function renderRoles(main, ctx) {
               : permissionGroups(role?.permissions || [])
           }
         </div>
+        <p class="field-hint">用户拥有多个角色时权限取并集；如需关闭某项权限，需要同时从该用户的所有角色中取消。</p>
         <p class="field-hint">系统角色的编码不可修改且不可停用；角色仍需被用户使用时不能停用。</p>
       </form>
     `;

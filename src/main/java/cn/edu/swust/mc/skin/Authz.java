@@ -266,7 +266,8 @@ public final class Authz {
         return "plugin:" + pluginId + ":use";
     }
 
-    public static void ensurePluginPermission(Database db, Config config, String pluginId, String pluginName) {
+    public static void ensurePluginPermission(Database db, Config config, String pluginId, String pluginName,
+                                              boolean publicPlugin) {
         String code = pluginPermissionCode(pluginId);
         if (db.one("SELECT id FROM permissions WHERE code = ?", code) != null) return;
         String now = Security.isoNow();
@@ -276,10 +277,12 @@ public final class Authz {
                 VALUES (?, ?, ?, '插件权限', ?, 'ACTIVE', 'PLUGIN', ?, ?)
                 """, Security.nextId(config.snowflakeDataCenter, config.snowflakeMachine),
                 code, "使用 " + pluginName, "访问插件 " + pluginName + " 的页面与接口", now, now);
-        // 默认授予系统角色，保持插件安装后立即可用；管理员可在角色管理中收回。
+        // 管理专用插件只默认授予管理员角色；带公开导航的插件才默认授予普通用户与访客。
         appendRolePermission(db, ADMIN_ID, code, now);
-        appendRolePermission(db, USER_ID, code, now);
-        appendRolePermission(db, GUEST_ID, code, now);
+        if (publicPlugin) {
+            appendRolePermission(db, USER_ID, code, now);
+            appendRolePermission(db, GUEST_ID, code, now);
+        }
     }
 
     public static void removePluginPermission(Database db, String pluginId) {

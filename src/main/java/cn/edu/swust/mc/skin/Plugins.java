@@ -223,7 +223,10 @@ public final class Plugins {
 
     private void syncPermissions() {
         for (Record record : records.values()) {
-            Authz.ensurePluginPermission(db, config, record.id, string(record.manifest.get("name")));
+            Object nav = record.manifest.get("nav");
+            boolean publicPlugin = nav instanceof Map<?, ?> map && !map.isEmpty();
+            Authz.ensurePluginPermission(db, config, record.id,
+                    string(record.manifest.get("name")), publicPlugin);
         }
     }
 
