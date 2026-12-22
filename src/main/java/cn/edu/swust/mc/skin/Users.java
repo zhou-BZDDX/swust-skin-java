@@ -220,7 +220,7 @@ public final class Users {
             boolean keepsAdminDept = !user.admin;
             if (user.admin) {
                 for (Map<String, Object> role : user.roles) {
-                    if (Authz.ADMIN_TYPES.contains(Authz.str(role.get("systemType")))
+                    if (Authz.isAdminRole(role)
                             && nextDeptIds.contains(Authz.str(role.get("deptId")))) {
                         keepsAdminDept = true;
                     }
@@ -239,7 +239,7 @@ public final class Users {
                 for (Map<String, Object> role : db.query("SELECT * FROM roles WHERE id IN (" + placeholders + ")",
                         nextRoles.toArray())) {
                     if ("ACTIVE".equals(Authz.str(role.get("status")))
-                            && Authz.ADMIN_TYPES.contains(Authz.str(role.get("system_type")))) {
+                            && Authz.isAdminRole(role)) {
                         nextIsAdmin = true;
                     }
                 }

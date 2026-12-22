@@ -194,7 +194,7 @@ public final class Authz {
             if ("SUPER_ADMIN".equals(systemType) || ((List<?>) role.get("permissions")).contains("*")) {
                 wildcard = true;
             }
-            if (ADMIN_TYPES.contains(systemType)) admin = true;
+            if (isAdminRole(role)) admin = true;
             level = Math.max(level, (Integer) role.get("levelWeight"));
             for (Object permission : (List<?>) role.get("permissions")) user.rolePermissions.add(str(permission));
         }
@@ -337,6 +337,16 @@ public final class Authz {
                 Json.stringify(permissions), now, roleId);
     }
 
+    /** 管理员角色：内置管理员类型，或角色等级设置为管理员及以上。 */
+    public static boolean isAdminRole(Map<String, Object> role) {
+        if (role == null) return false;
+        String type = str(role.get("systemType")).toUpperCase(Locale.ROOT);
+        if (type.isEmpty()) type = str(role.get("system_type")).toUpperCase(Locale.ROOT);
+        if (ADMIN_TYPES.contains(type)) return true;
+        String level = str(role.get("level")).toUpperCase(Locale.ROOT);
+        return "ADMIN".equals(level) || "SUPER_ADMIN".equals(level);
+    }
+
     public static int activeAdminCount(Database db, String excludeId) {
         String sql = """
                 SELECT COUNT(DISTINCT u.id) AS count
@@ -344,7 +354,8 @@ public final class Authz {
                 JOIN user_roles ur ON ur.user_id = u.id
                 JOIN roles r ON r.id = ur.role_id
                 WHERE u.status = 'ACTIVE' AND r.status = 'ACTIVE'
-                  AND r.system_type IN ('SUPER_ADMIN', 'ADMIN')
+                  AND (r.system_type IN ('SUPER_ADMIN', 'ADMIN')
+                       OR UPPER(r.level) IN ('SUPER_ADMIN', 'ADMIN'))
                 """ + (excludeId == null ? "" : " AND u.id <> ?");
         Map<String, Object> row = excludeId == null ? db.one(sql) : db.one(sql, excludeId);
         return row == null ? 0 : num(row.get("count"));
