@@ -1,6 +1,21 @@
+export function permissionAllows(permissions, code) {
+  const codes = new Set((permissions || []).map(String));
+  if (codes.has('*') || codes.has(code)) return true;
+  if (typeof code !== 'string' || !code.startsWith('plugin:')) return false;
+  const split = code.lastIndexOf(':');
+  if (split <= 'plugin:'.length) return false;
+  const pluginId = code.slice('plugin:'.length, split);
+  const action = code.slice(split + 1);
+  if (action === 'view') {
+    return codes.has(`plugin:${pluginId}:use`) || codes.has(`plugin:${pluginId}:manage`);
+  }
+  if (action === 'use') return codes.has(`plugin:${pluginId}:manage`);
+  return false;
+}
+
 export function can(user, code) {
   if (!user?.isAdmin) return false;
-  return Boolean(user.wildcard || user.permissions?.includes('*') || user.permissions?.includes(code));
+  return Boolean(user.wildcard || permissionAllows(user.permissions, code));
 }
 
 export function displayName(user) {

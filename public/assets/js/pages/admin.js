@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { permissionAllows } from '../authz-client.js';
 import { bindPager, pagerHtml } from '../admin-pagination.js';
 import {
   bindTextureCards,
@@ -22,7 +23,7 @@ const SIDEBAR_GROUPS_KEY = 'swust.admin.sidebar.groups';
 
 function can(user, code) {
   if (!user?.isAdmin) return false;
-  return Boolean(user.wildcard || user.permissions?.includes('*') || user.permissions?.includes(code));
+  return Boolean(user.wildcard || permissionAllows(user.permissions, code));
 }
 
 function pathMatches(itemPath, currentPath, currentQuery) {

@@ -228,6 +228,8 @@ public final class Plugins {
             Authz.ensurePluginPermission(db, config, record.id,
                     string(record.manifest.get("name")), publicPlugin);
         }
+        // 面板进程只加载部分插件，不能据此完成全量角色迁移；由扫描全部插件的主服务执行。
+        if (config.pluginsOnly.isEmpty()) Authz.migratePluginRoles(db, records.keySet());
     }
 
     public synchronized Record load(String id) {
@@ -507,12 +509,23 @@ public final class Plugins {
         boolean publicLauncherRoute = ("launcher-domain".equals(id) || "launcher-update".equals(id))
                 && "GET".equals(ctx.method)
                 && "/manifest".equals(path);
-        if (!publicLauncherRoute && !canUse(ctx.user, id)) throw Web.forbidden("没有权限使用该插件");
+        if (!publicLauncherRoute && !can(ctx.user, id, "view")) {
+            throw Web.forbidden("没有权限查看该插件（需要 " + Authz.pluginPermissionCode(id, "view") + "）");
+        }
         for (PluginRoute route : routes) {
             if (!route.method.equals(ctx.method)) continue;
             if (!route.path.equals(path)) continue;
             if (route.admin && ctx.user == null) throw Web.unauthorized("请先登录");
             if (route.admin && !ctx.user.admin) throw Web.forbidden("没有权限执行此操作");
+            String requiredAction = requiredAction(id, route, ctx.method);
+            if (!publicLauncherRoute && !can(ctx.user, id, requiredAction)) {
+                String message = switch (requiredAction) {
+                    case "view" -> "没有权限查看该插件";
+                    case "use" -> "没有权限使用该插件的此功能";
+                    default -> "没有权限管理或编辑该插件";
+                };
+                throw Web.forbidden(message + "（需要 " + Authz.pluginPermissionCode(id, requiredAction) + "）");
+            }
             try {
                 Object result = route.handler.handle(new PluginRequest(ctx, manifest));
                 if (result instanceof cn.edu.swust.mc.skin.plugin.PluginResponse response) {
@@ -537,7 +550,7 @@ public final class Plugins {
     public boolean serveAsset(Web.Ctx ctx, String pluginId, String relative) throws IOException {
         Record record = records.get(pluginId);
         if (record == null) return false;
-        if (!canUse(ctx.user, pluginId)) return false;
+        if (!can(ctx.user, pluginId, "view")) return false;
         if (!record.enabled && (ctx.user == null || !ctx.user.admin)) return false;
         String decoded = Web.decode(relative);
         Path target = Web.resolveInside(record.dir, decoded);
@@ -624,7 +637,7 @@ public final class Plugins {
             boolean hasPublicNav = record.manifest.get("nav") != null;
             boolean hasAdminNav = record.manifest.get("adminNav") instanceof List<?> list && !list.isEmpty();
             if (!record.enabled || !record.loaded || (!hasPublicNav && !hasAdminNav)) continue;
-            if (!canUse(user, record.id)) continue;
+            if (!can(user, record.id, "view")) continue;
             items.add(publicPlugin(record));
         }
         items.sort(Comparator
@@ -661,8 +674,34 @@ public final class Plugins {
         return result;
     }
 
-    private boolean canUse(AuthUser user, String pluginId) {
-        String code = Authz.pluginPermissionCode(pluginId);
+    /** 插件权限：GET/HEAD 只读路由使用 view，公开写操作使用 use，后台写操作使用 manage。 */
+    private static String requiredAction(String pluginId, PluginRoute route, String method) {
+        boolean read = "GET".equals(method) || "HEAD".equals(method);
+        if (!route.admin) return read ? "view" : "use";
+        if (read) return "view";
+        if (isOperationalUseRoute(pluginId, route.path)) return "use";
+        return "manage";
+    }
+
+    private static boolean isOperationalUseRoute(String pluginId, String path) {
+        if ("mc-server-panel".equals(pluginId)) {
+            return Set.of(
+                    "/admin/instance/start",
+                    "/admin/instance/stop",
+                    "/admin/instance/restart",
+                    "/admin/instance/kill",
+                    "/admin/console",
+                    "/admin/backup/run",
+                    "/admin/schedules/run"
+            ).contains(path);
+        }
+        if ("port-manager".equals(pluginId)) return "/admin/ports/firewall".equals(path);
+        if ("launcher-update".equals(pluginId)) return "/admin/rollback".equals(path);
+        return false;
+    }
+
+    private boolean can(AuthUser user, String pluginId, String action) {
+        String code = Authz.pluginPermissionCode(pluginId, action);
         if (user == null) return Authz.guestCan(db, code);
         return user.can(code);
     }
@@ -674,7 +713,7 @@ public final class Plugins {
         map.put("version", string(record.manifest.get("version")));
         map.put("description", string(record.manifest.get("description")));
         map.put("author", string(record.manifest.get("author")));
-        map.put("permission", Authz.pluginPermissionCode(record.id));
+        map.put("permission", Authz.pluginPermissionCode(record.id, "view"));
         map.put("nav", record.manifest.get("nav"));
         map.put("adminNav", record.manifest.get("adminNav"));
         String client = string(record.manifest.get("client"));

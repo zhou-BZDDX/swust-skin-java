@@ -39,7 +39,7 @@ public final class AuthUser {
     public int levelWeight;
 
     public boolean can(String code) {
-        return wildcard || permissions.contains("*") || permissions.contains(code);
+        return wildcard || Authz.permissionAllows(permissions, code);
     }
 
     public Map<String, Object> toMap() {

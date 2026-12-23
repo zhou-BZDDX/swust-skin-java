@@ -159,10 +159,23 @@ export async function renderRoles(main, ctx) {
     }
     const known = new Set(permissions.map((permission) => permission.code));
     const unknown = selected.filter((code) => !known.has(code));
+    const actionRank = { view: 0, use: 1, manage: 2 };
     return `
       ${[...groups.entries()]
         .map(
-          ([module, items]) => `
+          ([module, items]) => {
+            if (module === '插件权限') {
+              items = [...items].sort((a, b) => {
+                const matchA = /^plugin:([^:]+):(view|use|manage)$/.exec(a.code);
+                const matchB = /^plugin:([^:]+):(view|use|manage)$/.exec(b.code);
+                if (!matchA || !matchB) return a.code.localeCompare(b.code);
+                return (
+                  matchA[1].localeCompare(matchB[1]) ||
+                  actionRank[matchA[2]] - actionRank[matchB[2]]
+                );
+              });
+            }
+            return `
           <section class="permission-group">
             <h4>${ui.escapeHtml(module)}</h4>
             <div class="permission-grid">
@@ -182,7 +195,8 @@ export async function renderRoles(main, ctx) {
                 .join('')}
             </div>
           </section>
-        `
+        `;
+          }
         )
         .join('')}
       ${
@@ -257,10 +271,34 @@ export async function renderRoles(main, ctx) {
               : permissionGroups(role?.permissions || [])
           }
         </div>
+        <p class="field-hint">插件权限从低到高为“查看 → 使用 → 管理编辑”，勾选高一级会自动包含低一级权限。</p>
         <p class="field-hint">用户拥有多个角色时权限取并集；如需关闭某项权限，需要同时从该用户的所有角色中取消。</p>
         <p class="field-hint">系统角色的编码不可修改且不可停用；角色仍需被用户使用时不能停用。</p>
       </form>
     `;
+    content.addEventListener('change', (event) => {
+      const input = event.target.closest('input[name="permissions"]');
+      if (!input || input.disabled) return;
+      const match = /^plugin:([^:]+):(view|use|manage)$/.exec(input.value);
+      if (!match) return;
+      const [, pluginId, action] = match;
+      const find = (targetAction) =>
+        content.querySelector(
+          `input[name="permissions"][value="plugin:${pluginId}:${targetAction}"]`
+        );
+      if (input.checked) {
+        if (action === 'use') find('view') && (find('view').checked = true);
+        if (action === 'manage') {
+          if (find('view')) find('view').checked = true;
+          if (find('use')) find('use').checked = true;
+        }
+      } else if (action === 'view') {
+        if (find('use')) find('use').checked = false;
+        if (find('manage')) find('manage').checked = false;
+      } else if (action === 'use') {
+        if (find('manage')) find('manage').checked = false;
+      }
+    });
     const modal = ui.openModal({
       title: isEdit ? `编辑角色 · ${role.name}` : '新建角色',
       content,

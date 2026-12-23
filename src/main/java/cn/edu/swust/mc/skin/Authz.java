@@ -3,6 +3,7 @@ package cn.edu.swust.mc.skin;
 import com.fasterxml.jackson.core.type.TypeReference;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -183,6 +184,7 @@ public final class Authz {
         }).toList();
         user.depts = new ArrayList<>(depts);
 
+        Set<String> rawRolePermissions = new LinkedHashSet<>();
         Set<String> permissions = new LinkedHashSet<>();
         boolean wildcard = false;
         boolean admin = false;
@@ -196,8 +198,9 @@ public final class Authz {
             }
             if (isAdminRole(role)) admin = true;
             level = Math.max(level, (Integer) role.get("levelWeight"));
-            for (Object permission : (List<?>) role.get("permissions")) user.rolePermissions.add(str(permission));
+            for (Object permission : (List<?>) role.get("permissions")) rawRolePermissions.add(str(permission));
         }
+        user.rolePermissions = expandPluginPermissions(rawRolePermissions);
         permissions.addAll(user.rolePermissions);
         for (Map<String, Object> rowPermission : db.query(
                 "SELECT permission FROM user_permissions WHERE user_id = ? ORDER BY permission", user.id)) {
@@ -207,6 +210,7 @@ public final class Authz {
                 permissions.add(permission);
             }
         }
+        permissions = expandPluginPermissions(permissions);
         for (Map<String, Object> dept : depts) {
             user.deptIds.add(str(dept.get("id")));
             user.deptNames.add(str(dept.get("name")));
@@ -262,39 +266,159 @@ public final class Authz {
         }
     }
 
+    public static final List<String> PLUGIN_ACTIONS = List.of("view", "use", "manage");
+
     public static String pluginPermissionCode(String pluginId) {
-        return "plugin:" + pluginId + ":use";
+        return pluginPermissionCode(pluginId, "use");
     }
 
+    public static String pluginPermissionCode(String pluginId, String action) {
+        return "plugin:" + pluginId + ":" + (action == null || action.isBlank() ? "use" : action);
+    }
+
+    /** 插件权限层级：管理编辑 > 使用 > 查看；其他权限保持精确匹配。 */
+    public static boolean permissionAllows(Collection<String> permissions, String code) {
+        if (permissions == null || code == null || code.isEmpty()) return false;
+        if (permissions.contains("*") || permissions.contains(code)) return true;
+        if (!code.startsWith("plugin:")) return false;
+        int split = code.lastIndexOf(':');
+        if (split <= "plugin:".length()) return false;
+        String pluginId = code.substring("plugin:".length(), split);
+        String action = code.substring(split + 1);
+        if ("view".equals(action)) {
+            return permissions.contains(pluginPermissionCode(pluginId, "use"))
+                    || permissions.contains(pluginPermissionCode(pluginId, "manage"));
+        }
+        if ("use".equals(action)) return permissions.contains(pluginPermissionCode(pluginId, "manage"));
+        return false;
+    }
+
+    /** 将已授予的插件权限展开为实际可用的权限码，保证 API、前端菜单和权限选择一致。 */
+    public static Set<String> expandPluginPermissions(Collection<String> permissions) {
+        Set<String> expanded = new LinkedHashSet<>();
+        if (permissions == null) return expanded;
+        expanded.addAll(permissions);
+        if (expanded.contains("*")) return expanded;
+        List<String> snapshot = new ArrayList<>(expanded);
+        for (String code : snapshot) {
+            if (code == null || !code.startsWith("plugin:")) continue;
+            int split = code.lastIndexOf(':');
+            if (split <= "plugin:".length()) continue;
+            String pluginId = code.substring("plugin:".length(), split);
+            String action = code.substring(split + 1);
+            if ("manage".equals(action)) {
+                expanded.add(pluginPermissionCode(pluginId, "use"));
+                expanded.add(pluginPermissionCode(pluginId, "view"));
+            } else if ("use".equals(action)) {
+                expanded.add(pluginPermissionCode(pluginId, "view"));
+            }
+        }
+        return expanded;
+    }
+
+    /**
+     * 补齐插件的查看 / 使用 / 管理编辑三项权限。
+     * 新安装插件自动给管理员全部三项、公开插件给普通用户与访客查看和使用；
+     * 旧数据升级时只补权限目录，角色授权由 migratePluginRoles 依据旧 use 权限迁移。
+     */
     public static void ensurePluginPermission(Database db, Config config, String pluginId, String pluginName,
                                               boolean publicPlugin) {
-        String code = pluginPermissionCode(pluginId);
-        if (db.one("SELECT id FROM permissions WHERE code = ?", code) != null) return;
+        String useCode = pluginPermissionCode(pluginId, "use");
+        boolean legacyExisting = db.one("SELECT id FROM permissions WHERE code = ?", useCode) != null;
         String now = Security.isoNow();
-        db.update("""
-                INSERT OR IGNORE INTO permissions
-                (id, code, name, module, description, status, source, create_time, update_time)
-                VALUES (?, ?, ?, '插件权限', ?, 'ACTIVE', 'PLUGIN', ?, ?)
-                """, Security.nextId(config.snowflakeDataCenter, config.snowflakeMachine),
-                code, "使用 " + pluginName, "访问插件 " + pluginName + " 的页面与接口", now, now);
-        // 管理专用插件只默认授予管理员角色；带公开导航的插件才默认授予普通用户与访客。
-        appendRolePermission(db, ADMIN_ID, code, now);
-        if (publicPlugin) {
-            appendRolePermission(db, USER_ID, code, now);
-            appendRolePermission(db, GUEST_ID, code, now);
+        for (String action : PLUGIN_ACTIONS) {
+            String code = pluginPermissionCode(pluginId, action);
+            String name = switch (action) {
+                case "view" -> "查看 " + pluginName;
+                case "use" -> "使用 " + pluginName;
+                default -> "管理编辑 " + pluginName;
+            };
+            String description = switch (action) {
+                case "view" -> "查看插件 " + pluginName + " 的页面、列表与只读数据";
+                case "use" -> "使用插件 " + pluginName + " 的常规功能与操作";
+                default -> "管理、编辑、发布或删除插件 " + pluginName + " 的数据与设置";
+            };
+            boolean exists = db.one("SELECT id FROM permissions WHERE code = ?", code) != null;
+            if (!exists) {
+                db.update("""
+                        INSERT OR IGNORE INTO permissions
+                        (id, code, name, module, description, status, source, create_time, update_time)
+                        VALUES (?, ?, ?, '插件权限', ?, 'ACTIVE', 'PLUGIN', ?, ?)
+                        """, Security.nextId(config.snowflakeDataCenter, config.snowflakeMachine),
+                        code, name, description, now, now);
+            } else {
+                db.update("""
+                        UPDATE permissions SET name = ?, module = '插件权限', description = ?, update_time = ?
+                        WHERE code = ?
+                        """, name, description, now, code);
+            }
+            if (exists || legacyExisting) continue;
+            appendRolePermission(db, ADMIN_ID, code, now);
+            if (publicPlugin && ("view".equals(action) || "use".equals(action))) {
+                appendRolePermission(db, USER_ID, code, now);
+                appendRolePermission(db, GUEST_ID, code, now);
+            }
         }
     }
 
-    public static void removePluginPermission(Database db, String pluginId) {
-        String code = pluginPermissionCode(pluginId);
-        db.update("DELETE FROM permissions WHERE code = ?", code);
-        db.update("DELETE FROM user_permissions WHERE permission = ?", code);
+    /**
+     * 一次性把旧的角色 plugin:*:use 授权迁移为三档权限：
+     * 所有仍拥有旧 use 的角色补 view；管理员级别角色再补 manage。
+     * 原本被手动取消的插件权限不会重新授予。
+     */
+    public static void migratePluginRoles(Database db, Collection<String> pluginIds) {
+        if ("1".equals(Settings.get(db, "plugin_permissions_split_v1"))) return;
+        if (pluginIds == null || pluginIds.isEmpty()) {
+            Settings.set(db, "plugin_permissions_split_v1", "1");
+            return;
+        }
+        Set<String> ids = new LinkedHashSet<>(pluginIds);
         String now = Security.isoNow();
-        for (Map<String, Object> role : db.query("SELECT id, permissions FROM roles")) {
+        for (Map<String, Object> role : db.query("SELECT id, level, system_type, permissions FROM roles")) {
             List<String> permissions = stringList(parseJson(role.get("permissions"), List.of()));
-            if (!permissions.remove(code)) continue;
+            if (permissions.contains("*")) continue;
+            Set<String> additions = new LinkedHashSet<>();
+            boolean adminRole = isAdminRole(role);
+            for (String code : permissions) {
+                if (!code.startsWith("plugin:")) continue;
+                int split = code.lastIndexOf(':');
+                if (split <= "plugin:".length() || !"use".equals(code.substring(split + 1))) continue;
+                String pluginId = code.substring("plugin:".length(), split);
+                if (!ids.contains(pluginId)) continue;
+                additions.add(pluginPermissionCode(pluginId, "view"));
+                if (adminRole) additions.add(pluginPermissionCode(pluginId, "manage"));
+            }
+            // 内置管理员角色默认拥有全部插件的三档权限（含被手动取消过的旧数据）。
+            if (ADMIN_ID.equals(str(role.get("id")))) {
+                for (String pluginId : ids) {
+                    for (String action : PLUGIN_ACTIONS) additions.add(pluginPermissionCode(pluginId, action));
+                }
+            }
+            boolean changed = false;
+            for (String code : additions) {
+                if (permissions.contains(code)) continue;
+                permissions.add(code);
+                changed = true;
+            }
+            if (!changed) continue;
             db.update("UPDATE roles SET permissions = ?, update_time = ?, version = version + 1 WHERE id = ?",
                     Json.stringify(permissions), now, str(role.get("id")));
+        }
+        Settings.set(db, "plugin_permissions_split_v1", "1");
+    }
+
+    public static void removePluginPermission(Database db, String pluginId) {
+        String now = Security.isoNow();
+        for (String action : PLUGIN_ACTIONS) {
+            String code = pluginPermissionCode(pluginId, action);
+            db.update("DELETE FROM permissions WHERE code = ?", code);
+            db.update("DELETE FROM user_permissions WHERE permission = ?", code);
+            for (Map<String, Object> role : db.query("SELECT id, permissions FROM roles")) {
+                List<String> permissions = stringList(parseJson(role.get("permissions"), List.of()));
+                if (!permissions.remove(code)) continue;
+                db.update("UPDATE roles SET permissions = ?, update_time = ?, version = version + 1 WHERE id = ?",
+                        Json.stringify(permissions), now, str(role.get("id")));
+            }
         }
     }
 
@@ -327,7 +451,7 @@ public final class Authz {
         Map<String, Object> row = db.one("SELECT permissions FROM roles WHERE id = ? AND status = 'ACTIVE'", GUEST_ID);
         if (row == null) return false;
         List<String> permissions = stringList(parseJson(row.get("permissions"), List.of()));
-        return permissions.contains("*") || permissions.contains(code);
+        return permissionAllows(permissions, code);
     }
 
     private static void appendRolePermission(Database db, String roleId, String code, String now) {

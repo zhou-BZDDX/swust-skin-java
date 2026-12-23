@@ -55,6 +55,15 @@ public final class Menus {
                     """, now, now);
             Settings.set(db, "notifications_menu_v1", "1");
         }
+        // 插件权限拆分为查看/使用/管理编辑后，页面菜单改为只需要查看权限。
+        if (!"1".equals(Settings.get(db, "menus_plugin_view_permission_v1"))) {
+            db.update("""
+                    UPDATE menus
+                    SET permission = substr(permission, 1, length(permission) - 4) || ':view'
+                    WHERE permission LIKE 'plugin:%:use'
+                    """);
+            Settings.set(db, "menus_plugin_view_permission_v1", "1");
+        }
         // 后台一级菜单是分组标题，不展示图标；旧数据统一清空。
         if (!"1".equals(Settings.get(db, "menus_admin_top_no_icon_v1"))) {
             db.update("UPDATE menus SET icon = '' WHERE scope = 'admin' AND parent_id IS NULL");
@@ -92,7 +101,7 @@ public final class Menus {
         seedItem(db, "menu-admin-textures", SCOPE_ADMIN, "menu-admin-group-skin", "材质管理", "image", "/admin/textures", "skin:texture:view", false, 20);
 
         seedGroup(db, "menu-admin-group-services", "社团服务", 40);
-        seedItem(db, "menu-admin-mc-servers", SCOPE_ADMIN, "menu-admin-group-services", "MC 服务器", "server", "/admin/minecraft-servers", "plugin:minecraft-server:use", false, 10);
+        seedItem(db, "menu-admin-mc-servers", SCOPE_ADMIN, "menu-admin-group-services", "MC 服务器", "server", "/admin/minecraft-servers", "plugin:minecraft-server:view", false, 10);
 
         seedGroup(db, "menu-admin-group-extensions", "插件与扩展", 50);
         seedItem(db, "menu-admin-plugins", SCOPE_ADMIN, "menu-admin-group-extensions", "插件管理", "plugin", "/admin/plugins", "skin:plugin:view", false, 10);
@@ -270,7 +279,7 @@ public final class Menus {
                     String icon = pluginIcon(Authz.str(nav.get("icon")), "sparkles");
                     int order = intValue(nav.get("order"), 50);
                     upsertPluginMenu(db, id, SCOPE_SITE, null, label, icon, path,
-                            Authz.pluginPermissionCode(pluginId), 100 + order, pluginId, "site", now);
+                            Authz.pluginPermissionCode(pluginId, "view"), 100 + order, pluginId, "site", now);
                 }
             }
 
@@ -308,7 +317,7 @@ public final class Menus {
                     String parentId = ensurePluginCategoryGroup(db, category, now);
                     keep.add(id);
                     upsertPluginMenu(db, id, SCOPE_ADMIN, parentId, title, icon, routePath,
-                            Authz.pluginPermissionCode(pluginId), 100 + order, pluginId, "admin:" + index, now);
+                            Authz.pluginPermissionCode(pluginId, "view"), 100 + order, pluginId, "admin:" + index, now);
                 }
                 index += 1;
             }
