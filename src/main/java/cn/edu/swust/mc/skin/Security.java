@@ -56,6 +56,7 @@ public final class Security {
 
     public static String validatePassword(String password) {
         String value = password == null ? "" : password;
+        if (!value.equals(value.strip())) return "密码首尾不能包含空格或换行";
         if (value.length() < 6) return "密码长度不能少于 6 位";
         boolean lower = value.matches(".*[a-z].*");
         boolean upper = value.matches(".*[A-Z].*");

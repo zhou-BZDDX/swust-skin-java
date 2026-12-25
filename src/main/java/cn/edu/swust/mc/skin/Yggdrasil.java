@@ -203,22 +203,85 @@ public final class Yggdrasil {
         String username = Authz.str(body.get("username")).trim();
         String password = Authz.str(body.get("password"));
         if (username.isEmpty() || password.isEmpty()) throw badCredentials();
-        Auth.Credentials credentials = Auth.authenticate(db, username, password);
-        if (credentials == null) throw badCredentials();
+        Auth.Credentials credentials = authenticateCredentials(username, password);
+        if (credentials == null) {
+            logAuthenticateFailure(username, password);
+            throw badCredentials();
+        }
         if (Authz.num(credentials.row().get("must_change_password")) != 0) {
             throw passwordResetRequired();
         }
         String userId = Authz.str(credentials.row().get("id"));
         List<Map<String, Object>> players = playersForUser(userId);
-        Map<String, Object> player = null;
+        String playerId = null;
         if (body.get("selectedProfile") != null) {
-            player = selectedPlayer(userId, body.get("selectedProfile"));
+            playerId = Authz.str(selectedPlayer(userId, body.get("selectedProfile")).get("id"));
         } else if (players.size() == 1) {
-            player = players.get(0);
+            playerId = Authz.str(players.get(0).get("id"));
         }
-        Token token = createToken(userId, player == null ? null : player.get("id"),
+        Token token = createToken(userId, playerId == null ? null : playerId,
                 body.get("clientToken") == null ? null : Authz.str(body.get("clientToken")));
         return tokenResponse(token, userId);
+    }
+
+    /**
+     * PCL2 在发送第三方登录请求前会对密码执行 Replace("¨", "").Trim()。
+     * 若账号密码首尾带空格/换行（网页端仍可原样登录），启动器提交的密码会丢失首尾空白；
+     * 这里仅在精确匹配失败且账号存在时，按常见空白组合重试，兼容这类账号。
+     */
+    private Auth.Credentials authenticateCredentials(String username, String password) {
+        Auth.Credentials credentials = Auth.authenticate(db, username, password);
+        if (credentials != null) return credentials;
+        if (password.isEmpty() || !activeAccountExists(username)) return null;
+        Set<String> candidates = new LinkedHashSet<>();
+        candidates.add(password + " ");
+        candidates.add(" " + password);
+        candidates.add(" " + password + " ");
+        candidates.add(password + "\n");
+        candidates.add(password + "\r\n");
+        candidates.add(password + "\t");
+        candidates.add("\t" + password);
+        for (String candidate : candidates) {
+            Auth.Credentials matched = Auth.authenticate(db, username, candidate);
+            if (matched != null) {
+                Log.info("Yggdrasil 登录兼容：按 PCL 去除首尾空白后的密码验证通过，账号 " + matched.row().get("id"));
+                return matched;
+            }
+        }
+        return null;
+    }
+
+    private boolean activeAccountExists(String username) {
+        if (username.contains("@")) {
+            return db.one("SELECT id FROM users WHERE email = ? COLLATE NOCASE AND status = 'ACTIVE' LIMIT 1",
+                    username) != null;
+        }
+        return db.one("""
+                SELECT id FROM users
+                WHERE username = ? COLLATE NOCASE AND status = 'ACTIVE'
+                LIMIT 1
+                """, username) != null;
+    }
+
+    private void logAuthenticateFailure(String username, String password) {
+        List<Map<String, Object>> rows = username.contains("@")
+                ? db.query("""
+                        SELECT id, status, must_change_password FROM users
+                        WHERE email = ? COLLATE NOCASE LIMIT 1
+                        """, username)
+                : db.query("""
+                        SELECT id, status, must_change_password FROM users
+                        WHERE username = ? COLLATE NOCASE LIMIT 2
+                        """, username);
+        if (rows.isEmpty()) {
+            Log.warn("Yggdrasil 登录失败：账号不存在（含@=" + username.contains("@")
+                    + "，密码长度=" + password.length() + "）");
+            return;
+        }
+        Map<String, Object> row = rows.get(0);
+        Log.warn("Yggdrasil 登录失败：账号 " + row.get("id") + " 状态=" + row.get("status")
+                + " 需改密=" + row.get("must_change_password") + " 匹配账号数=" + rows.size()
+                + "，密码不匹配（密码长度=" + password.length() + "）");
     }
 
     /**
@@ -284,7 +347,7 @@ public final class Yggdrasil {
     }
 
     public void signout(String username, String password) {
-        Auth.Credentials credentials = Auth.authenticate(db, username == null ? "" : username.trim(),
+        Auth.Credentials credentials = authenticateCredentials(username == null ? "" : username.trim(),
                 password == null ? "" : password);
         if (credentials == null) throw badCredentials();
         db.update("DELETE FROM yggdrasil_tokens WHERE user_id = ?", credentials.row().get("id"));
