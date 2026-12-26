@@ -917,8 +917,11 @@ public final class LauncherDomainPlugin implements SkinPlugin {
         }
         if (!POLICIES.contains(policy)) throw Web.badRequest("绑定方式不合法");
         if (!MIN_JAVA_VALUES.contains(minJava)) throw Web.badRequest("最低 Java 版本不合法");
+        // 已撤回全部版本的空壳整合包（latest_version <= 0）不会出现在公开清单里，
+        // 不能继续占用服务器，否则启动器会当成未绑定而重新发布，却一直报服务器已绑定。
         Map<String, Object> occupied = one(
-                "SELECT id, name FROM packs WHERE server_id = ? AND id <> ?", serverId, excludePackId);
+                "SELECT id, name FROM packs WHERE server_id = ? AND id <> ? AND latest_version > 0",
+                serverId, excludePackId);
         if (occupied != null) throw Web.conflict("该服务器已绑定整合包：" + Authz.str(occupied.get("name")));
     }
 
@@ -1020,7 +1023,10 @@ public final class LauncherDomainPlugin implements SkinPlugin {
         Map<String, Object> pack = null;
         if (!packId.isEmpty()) {
             pack = one("SELECT * FROM packs WHERE id = ?", packId);
-            if (pack == null) throw Web.notFound("整合包不存在");
+            // 空壳包（已撤回全部版本）按不存在处理，让启动器换新 ID 重新发布并清理旧壳。
+            if (pack == null || Authz.num(pack.get("latest_version")) <= 0) {
+                throw Web.notFound("整合包不存在或尚未发布");
+            }
         }
         validatePackMeta(serverId, policy, minJava, pack == null ? "" : packId);
         String oldManifest = "[]";
@@ -1089,6 +1095,11 @@ public final class LauncherDomainPlugin implements SkinPlugin {
         String policy = text(body.get("policy"), 20);
         int minJava = (int) longValue(body.getOrDefault("minJava", 0));
         String packId = text(body.get("packId"), 80);
+        if (!packId.isEmpty()) {
+            Map<String, Object> requested = one("SELECT latest_version FROM packs WHERE id = ?", packId);
+            // 已撤回全部版本的空壳不能直接复用，换新 ID 并清理，避免旧客户端版本号倒挂。
+            if (requested != null && Authz.num(requested.get("latest_version")) <= 0) packId = "";
+        }
         if (packId.isEmpty()) packId = "pack_" + Security.randomHex(6);
         Map<String, Object> pack = one("SELECT * FROM packs WHERE id = ?", packId);
         String name = text(body.get("name"), 80);
@@ -1113,6 +1124,15 @@ public final class LauncherDomainPlugin implements SkinPlugin {
         }
         String now = Security.isoNow();
         String createdBy = Authz.str(token.get("name"));
+        // 清理该服务器上残留的空壳包（例如历史上撤回全部版本留下的记录）。
+        List<Map<String, Object>> staleShells = all(
+                "SELECT id FROM packs WHERE server_id = ? AND id <> ? AND latest_version <= 0",
+                serverId, packId);
+        for (Map<String, Object> stale : staleShells) {
+            String staleId = Authz.str(stale.get("id"));
+            update("DELETE FROM pack_versions WHERE pack_id = ?", staleId);
+            update("DELETE FROM packs WHERE id = ?", staleId);
+        }
         int latest = pack == null ? 0 : Authz.num(pack.get("latest_version"));
         String oldManifest = "[]";
         String oldInstance = "{}";
