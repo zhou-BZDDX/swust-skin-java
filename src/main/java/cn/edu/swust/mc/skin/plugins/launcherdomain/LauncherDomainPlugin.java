@@ -94,12 +94,14 @@ public final class LauncherDomainPlugin implements SkinPlugin {
         syncMinecraftServers();
         context.registerRoute("GET", "/manifest", this::manifest);
         context.registerRoute("GET", "/curseforge", this::curseforgeRelay);
+        context.registerRoute("POST", "/curseforge/files", this::curseforgeFilesRelay);
         context.registerRoute("GET", "/pack", this::publicPack);
         context.registerRoute("GET", "/blob", this::publicBlob);
         context.registerRoute("GET", "/publish/pack/versions", this::publishPackVersions);
         context.registerRoute("POST", "/publish/pack/withdraw", this::publishPackWithdraw);
         context.registerRoute("POST", "/admin/pack/prepare", this::adminPreparePack);
         context.registerRoute("PUT", "/admin/pack/blob", this::adminUploadBlob);
+        context.registerRoute("PUT", "/admin/pack/blob-batch", this::adminUploadBlobBatch);
         context.registerRoute("POST", "/admin/pack/commit", this::adminCommitPack);
         context.registerAdminRoute("GET", "/admin/packs", this::adminPacks);
         context.registerAdminRoute("GET", "/admin/pack/versions", this::adminPackVersions);
@@ -1044,6 +1046,56 @@ public final class LauncherDomainPlugin implements SkinPlugin {
         return out;
     }
 
+    private Object adminUploadBlobBatch(PluginRequest request) throws Exception {
+        requirePublishToken(request);
+        byte[] body = request.body(16 * 1024 * 1024);
+        if (body.length < 8 || body[0] != 'S' || body[1] != 'M' || body[2] != 'B' || body[3] != 'L') {
+            throw Web.badRequest("批量上传格式不正确");
+        }
+        long count = ((body[4] & 0xffL) << 24) | ((body[5] & 0xffL) << 16)
+                | ((body[6] & 0xffL) << 8) | (body[7] & 0xffL);
+        if (count <= 0 || count > 1000) throw Web.badRequest("批量文件数量不合法");
+        int pos = 8;
+        int stored = 0;
+        for (int i = 0; i < count; i++) {
+            if (pos + 68 > body.length) throw Web.badRequest("批量上传数据不完整");
+            String hash = new String(body, pos, 64, StandardCharsets.US_ASCII).toLowerCase(Locale.ROOT);
+            pos += 64;
+            if (!validHash(hash)) throw Web.badRequest("文件 hash 不合法");
+            long size = ((body[pos] & 0xffL) << 24) | ((body[pos + 1] & 0xffL) << 16)
+                    | ((body[pos + 2] & 0xffL) << 8) | (body[pos + 3] & 0xffL);
+            pos += 4;
+            if (size < 0 || size > body.length - pos) throw Web.badRequest("批量上传文件大小不合法");
+            int len = (int) size;
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(body, pos, len);
+            String actual = HexFormat.of().formatHex(digest.digest());
+            if (!actual.equals(hash)) throw Web.badRequest("文件校验失败，请重试");
+            Path target = blobPath(hash);
+            Object lock = BLOB_LOCKS.computeIfAbsent(hash, key -> new Object());
+            synchronized (lock) {
+                if (Files.isRegularFile(target)) {
+                    if (Files.size(target) != len) throw Web.conflict("已存在同名文件但大小不一致");
+                } else {
+                    Files.createDirectories(target.getParent());
+                    Path temp = tempBlobPath(hash);
+                    Files.createDirectories(temp.getParent());
+                    try {
+                        Files.write(temp, java.util.Arrays.copyOfRange(body, pos, pos + len));
+                        Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+                    } catch (IOException e) {
+                        try { Files.deleteIfExists(temp); } catch (IOException ignored) {}
+                        throw e;
+                    }
+                }
+            }
+            pos += len;
+            stored += 1;
+        }
+        if (pos != body.length) throw Web.badRequest("批量上传包含多余数据");
+        return Map.of("done", true, "stored", stored, "count", count);
+    }
+
     private Object adminUploadBlob(PluginRequest request) throws Exception {
         requirePublishToken(request);
         String hash = text(request.query("hash"), 64).toLowerCase(Locale.ROOT);
@@ -1383,6 +1435,61 @@ public final class LauncherDomainPlugin implements SkinPlugin {
         if (!text(System.getenv("CURSEFORGE_API_KEY"), 200).isEmpty()) return "environment";
         if (!text(System.getenv("CF_API_KEY"), 200).isEmpty()) return "environment";
         return "";
+    }
+
+    /** 启动器导入整合包时批量查询 CurseForge 文件信息：代理上游 POST /mods/files。 */
+    private Object curseforgeFilesRelay(PluginRequest request) throws Exception {
+        String key = curseforgeKey();
+        if (key.isEmpty()) {
+            throw new Web.HttpError(503, "curseforge_not_configured", "站点尚未配置 CurseForge API Key");
+        }
+        Map<String, Object> body = request.json();
+        Object raw = body.get("fileIds");
+        if (!(raw instanceof List<?> list) || list.isEmpty() || list.size() > 200) {
+            throw Web.badRequest("CurseForge 文件 ID 列表不合法");
+        }
+        List<Long> ids = new ArrayList<>();
+        for (Object item : list) {
+            long id = longValue(item);
+            if (id <= 0) throw Web.badRequest("CurseForge 文件 ID 不合法");
+            ids.add(id);
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("fileIds", ids);
+        HttpRequest upstream = HttpRequest.newBuilder(URI.create(CURSEFORGE_API + "/mods/files"))
+                .timeout(Duration.ofSeconds(25))
+                .header("x-api-key", key)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .header("User-Agent", "SWUSTMCL-Domain/1.0")
+                .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(payload), StandardCharsets.UTF_8))
+                .build();
+        HttpResponse<String> response;
+        try {
+            response = HTTP.send(upstream, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            throw new Web.HttpError(504, "curseforge_timeout", "CurseForge 请求超时，请稍后再试");
+        }
+        int statusCode = response.statusCode();
+        if (statusCode != 200) {
+            int status = switch (statusCode) {
+                case 400 -> 400;
+                case 404 -> 404;
+                case 429 -> 429;
+                default -> 502;
+            };
+            String message = statusCode == 429
+                    ? "CurseForge 请求过于频繁，请稍后再试"
+                    : (statusCode == 401 || statusCode == 403)
+                    ? "站点的 CurseForge API Key 无效或没有访问权限"
+                    : "CurseForge 上游返回 HTTP " + statusCode;
+            throw new Web.HttpError(status, "curseforge_error", message);
+        }
+        try {
+            return Json.MAPPER.readValue(response.body(), Object.class);
+        } catch (Exception e) {
+            throw new Web.HttpError(502, "curseforge_bad_response", "CurseForge 返回了无法解析的数据");
+        }
     }
 
     /**
