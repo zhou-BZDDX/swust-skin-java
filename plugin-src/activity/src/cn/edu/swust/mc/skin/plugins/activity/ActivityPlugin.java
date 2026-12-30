@@ -131,6 +131,7 @@ public final class ActivityPlugin implements SkinPlugin {
             String type = filename.toLowerCase(java.util.Locale.ROOT).endsWith(".docx") ? DOCX : ZIP;
             return fileResponse(service.exportPath(id), type, filename, "no-store");
         });
+        ctx.registerAdminRoute("GET", "/admin/template/preview", request -> service.templatePreview());
         ctx.registerAdminRoute("GET", "/admin/template/paragraphs", request -> service.templateParagraphs());
         ctx.registerAdminRoute("POST", "/admin/template/paragraphs", request -> {
             Object paragraphs = request.json().get("paragraphs");
@@ -151,7 +152,17 @@ public final class ActivityPlugin implements SkinPlugin {
             List<Map<String, Object>> rows = service.fixedParticipants();
             result.put("items", rows);
             result.put("total", rows.size());
+            Object groups = service.fixedGroupsView().get("items");
+            result.put("groups", groups == null ? List.of() : groups);
             return result;
+        });
+        ctx.registerAdminRoute("GET", "/admin/fixed/groups/options", request ->
+                service.fixedGroupOptions());
+        ctx.registerAdminRoute("POST", "/admin/fixed/groups/save", request ->
+                service.saveFixedGroup(request.json()));
+        ctx.registerAdminRoute("POST", "/admin/fixed/groups/delete", request -> {
+            service.deleteFixedGroup(required(text(request.json().get("id")), "id"));
+            return Map.of("deleted", true);
         });
         ctx.registerAdminRoute("POST", "/admin/fixed/save", request ->
                 service.saveFixedParticipant(request.json()));

@@ -124,6 +124,17 @@ const STYLE = `
 .acv-paragraphs textarea { min-height: 58px; font-size: 12.5px; line-height: 1.6; }
 .acv-template { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); font-size: 12px; color: var(--muted); }
 .acv-template strong { color: var(--navy); }
+.acv-template-preview { margin-top: 12px; max-height: 440px; overflow: auto; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: #eef1f4; }
+.acv-template-preview .doc-preview { max-width: 760px; margin: 0 auto; padding: 38px 48px; background: #fff; border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(11,42,68,.09); font-family: "SimSun","Songti SC",serif; font-size: 13px; line-height: 1.95; color: #111; }
+.acv-template-preview .doc-preview p { margin: 0 0 8px; text-indent: 2em; }
+.acv-template-preview .doc-preview p.align-center { text-align: center; text-indent: 0; }
+.acv-template-preview .doc-preview p.align-right { text-align: right; text-indent: 0; }
+.acv-template-preview .doc-preview p.align-justify { text-align: justify; }
+.acv-template-preview .doc-preview p.is-empty { text-indent: 0; line-height: 1.2; }
+.acv-template-preview .doc-table { width: 100%; margin-top: 16px; border-collapse: collapse; font-family: "SimSun","Songti SC",serif; font-size: 12px; line-height: 1.6; }
+.acv-template-preview .doc-table td { border: 1px solid #333; padding: 7px 8px; text-align: center; vertical-align: middle; word-break: break-all; }
+.acv-template-preview .preview-empty { margin: 24px 0; text-align: center; color: var(--muted); }
+@media (max-width: 720px) { .acv-template-preview { padding: 10px; } .acv-template-preview .doc-preview { padding: 24px 18px; } }
 @media (max-width: 860px) {
   .acv-form-grid, .acv-preview-grid, .acv-detail-meta { grid-template-columns: 1fr; }
   .acv-profile-grid, .acv-playtime { grid-template-columns: 1fr; }
@@ -153,9 +164,9 @@ export async function mount(root, ctx) {
     sub: adminSub,
     activities: { keyword: '', status: '', page: 1, size: 20, data: null },
     verify: { activityId: '', keyword: '', verify: '', page: 1, data: null, selected: new Set(), options: [] },
-    proof: { sub: 'generate', settings: null, exports: null, fixed: [], stamped: [], selected: new Set(), mode: 'any', preview: null, activities: [] },
+    proof: { sub: 'generate', settings: null, templatePreview: '', exports: null, fixed: [], fixedGroups: [], stamped: [], selected: new Set(), mode: 'any', preview: null, activities: [] },
     identities: { keyword: '', eligibility: '', page: 1, data: null },
-    notifications: { data: null },
+    notifications: { data: null, sub: '' },
   };
 
   injectStyle();
@@ -180,11 +191,13 @@ export async function mount(root, ctx) {
   const view = root.querySelector('[data-view]');
 
   function injectStyle() {
-    if (document.getElementById('acv-style')) return;
-    const style = document.createElement('style');
-    style.id = 'acv-style';
+    let style = document.getElementById('acv-style');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'acv-style';
+      document.head.append(style);
+    }
     style.textContent = STYLE;
-    document.head.append(style);
   }
 
   function timeText(value) {
@@ -2020,6 +2033,8 @@ export async function mount(root, ctx) {
         <td><input type="checkbox" data-check-user="${esc(row.userId)}" /></td>
         <td><strong>${esc(row.nickname || row.username)}</strong><br /><span class="acv-note">@${esc(
           row.username
+        )}</span><br /><span class="acv-note">角色：${esc(
+          (Array.isArray(row.playerNames) && row.playerNames.length ? row.playerNames.join('、') : '—')
         )}</span></td>
         <td>${esc(row.realName || '—')}<br /><span class="acv-note">${esc(row.studentNo || '未填写学号')}</span></td>
         <td>${esc(playtimeText)}<br /><span class="acv-note">${playtimeState}</span></td>
@@ -2066,7 +2081,17 @@ export async function mount(root, ctx) {
       admin.proof.exports = exportsData;
       admin.proof.activities = activities.records || [];
       admin.proof.fixed = fixed.items || [];
+      admin.proof.fixedGroups = fixed.groups || [];
       admin.proof.stamped = stamped.items || [];
+      admin.proof.templatePreview = '';
+      if (settings.templateUploaded) {
+        try {
+          const templatePreview = await api.get(`${base}/admin/template/preview`);
+          admin.proof.templatePreview = templatePreview.html || '';
+        } catch {
+          admin.proof.templatePreview = '';
+        }
+      }
       if (!admin.proof.selected.size) {
         admin.proof.activities
           .filter((item) => item.stats?.passed > 0)
@@ -2084,6 +2109,8 @@ export async function mount(root, ctx) {
     const exportsData = admin.proof.exports || { items: [] };
     const activities = admin.proof.activities || [];
     const fixed = admin.proof.fixed || [];
+    const fixedGroups = admin.proof.fixedGroups || [];
+    const templatePreview = admin.proof.templatePreview || '';
     host.innerHTML = `
       <div class="acv-subtabs">
         ${[
@@ -2099,7 +2126,7 @@ export async function mount(root, ctx) {
           .join('')}
       </div>
       ${admin.proof.sub === 'generate' ? `
-      <section class="acv-panel">
+      <section class="acv-panel" data-section="generate-template">
         <div class="acv-panel-head">
           <div><h2>证明模板</h2></div>
           <div class="acv-row-actions">
@@ -2121,16 +2148,23 @@ export async function mount(root, ctx) {
                 ).toFixed(0)} KB · ${esc(formatDate(settings.templateUploadedAt, { time: true }))}`
               : '尚未上传模板，请先上传活动证明 DOCX。'
           }</span>
-          <span class="acv-note">占位符：{{proofNo}} {{issueDate}} {{issuer}} {{activities}} {{activityCount}} {{generatedAt}} {{name}} {{studentNo}} {{college}} {{className}} {{major}} {{enrollmentYear}} {{graduationYear}} {{活动年份}} {{活动月份}} {{活动日期}} {{活动名称}} {{挂靠单位}} {{签发单位}} {{编号前缀}}</span>
+          <span class="acv-note">当前模板在线预览（占位符保留原样）</span>
         </div>
+        ${
+          settings.templateUploaded
+            ? `<div class="acv-template-preview"><div class="doc-preview">${
+                templatePreview || '<p class="preview-empty">模板预览读取失败</p>'
+              }</div></div>`
+            : ''
+        }
       </section>
 
       <section class="acv-panel">
         <div class="acv-panel-head"><div><h2>导出设置</h2></div></div>
-        <div class="acv-form-grid acv-form-grid-three">
-          <label class="acv-field"><span>默认签发单位</span><input type="text" data-setting="defaultIssuer" maxlength="60" value="${esc(
+        <div class="acv-form-grid">
+          <label class="acv-field is-wide"><span>默认签发单位（支持换行，导出时按最长一行居中）</span><textarea data-setting="defaultIssuer" maxlength="300" rows="2" style="min-height:64px" placeholder="例如 共青团西南科技大学&#10;计算机科学与技术学院分委员会">${esc(
             settings.defaultIssuer || ''
-          )}" placeholder="例如 共青团西南科技大学计算机科学与技术学院分委员会" /></label>
+          )}</textarea></label>
           <label class="acv-field"><span>默认编号前缀</span><input type="text" data-setting="defaultProofPrefix" maxlength="30" value="${esc(
             settings.defaultProofPrefix || 'CS'
           )}" /></label>
@@ -2144,12 +2178,32 @@ export async function mount(root, ctx) {
       ${admin.proof.sub === 'fixed' ? `
       <section class="acv-panel">
         <div class="acv-panel-head">
-          <div><h2>固定参与人员</h2><p>会随每次导出加入证明名单。</p></div>
+          <div><h2>固定参与人员</h2><p>不通过网站报名、但需要出现在证明名单中的人员（如工作人员、外校同学），会随每次导出加入；按部门 / 角色添加的成员会随平台成员增减自动同步。</p></div>
           <div class="acv-row-actions">
+            <button class="btn btn-ghost" data-add-fixed-dept>按部门添加</button>
+            <button class="btn btn-ghost" data-add-fixed-role>按角色添加</button>
             <button class="btn btn-ghost" data-import-fixed>从现有用户导入</button>
             <button class="btn btn-primary" data-add-fixed>添加固定人员</button>
           </div>
         </div>
+        ${
+          fixedGroups.length
+            ? `<div class="acv-template" style="margin-bottom:12px;align-items:flex-start">
+                <div class="filter-chips" style="gap:8px">
+                  ${fixedGroups
+                    .map(
+                      (group) => `
+                    <span class="acv-picker-row" style="min-height:34px;padding:4px 8px;gap:8px;width:auto">
+                      <span><strong>${esc(group.typeLabel || '分组')}：${esc(group.name || group.targetId)}</strong>
+                        <span class="acv-note">${group.memberCount || 0} 人</span></span>
+                      <button type="button" class="btn btn-ghost btn-sm" data-delete-fixed-group="${esc(group.id)}">移除</button>
+                    </span>`
+                    )
+                    .join('')}
+                </div>
+              </div>`
+            : ''
+        }
         ${
           fixed.length
             ? `<div class="acv-table-wrap"><table class="acv-table" style="min-width:0">
@@ -2158,13 +2212,21 @@ export async function mount(root, ctx) {
                   .map(
                     (row) => `
                   <tr>
-                    <td>${esc(row.name)}</td>
-                    <td>${esc(row.className)}</td>
-                    <td><code>${esc(row.studentNo)}</code></td>
+                    <td>${esc(row.name || row.username || '—')}${
+                      row.source === 'GROUP'
+                        ? `<br /><span class="acv-note">${esc(row.groupLabel || '部门 / 角色同步')}</span>`
+                        : ''
+                    }</td>
+                    <td>${esc(row.className || '—')}</td>
+                    <td><code>${esc(row.studentNo || '—')}</code></td>
                     <td>${esc(row.graduationYear || '—')}</td>
                     <td><div class="acv-row-actions">
-                      <button class="btn btn-ghost btn-sm" data-edit-fixed="${esc(row.id)}">编辑</button>
-                      <button class="btn btn-ghost btn-sm" data-delete-fixed="${esc(row.id)}">删除</button>
+                      ${
+                        row.source === 'GROUP'
+                          ? '<span class="acv-note">随部门 / 角色同步</span>'
+                          : `<button class="btn btn-ghost btn-sm" data-edit-fixed="${esc(row.id)}">编辑</button>
+                             <button class="btn btn-ghost btn-sm" data-delete-fixed="${esc(row.id)}">删除</button>`
+                      }
                     </div></td>
                   </tr>`
                   )
@@ -2175,7 +2237,7 @@ export async function mount(root, ctx) {
       </section>
       ` : ''}
       ${admin.proof.sub === 'generate' ? `
-      <section class="acv-panel">
+      <section class="acv-panel" data-section="generate-activity">
         <div class="acv-panel-head">
           <div><h2>生成活动证明</h2><p>可在生成前手动修改人员与正文信息。</p></div>
           <button class="btn btn-primary" data-preview-proof>预览并生成</button>
@@ -2275,6 +2337,11 @@ export async function mount(root, ctx) {
       </section>
       ` : ''}
     `;
+    const generateActivity = host.querySelector('[data-section="generate-activity"]');
+    const generateTemplate = host.querySelector('[data-section="generate-template"]');
+    if (generateActivity && generateTemplate) {
+      generateTemplate.parentNode.insertBefore(generateActivity, generateTemplate);
+    }
     host.querySelectorAll('[data-proof-tab]').forEach((button) => {
       button.addEventListener('click', () => {
         admin.proof.sub = button.dataset.proofTab;
@@ -2328,6 +2395,26 @@ export async function mount(root, ctx) {
       }
     });
     host.querySelector('[data-add-fixed]')?.addEventListener('click', () => openFixedEditor(null));
+    host.querySelector('[data-add-fixed-dept]')?.addEventListener('click', () => openFixedGroupPicker('DEPT'));
+    host.querySelector('[data-add-fixed-role]')?.addEventListener('click', () => openFixedGroupPicker('ROLE'));
+    host.querySelectorAll('[data-delete-fixed-group]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const ok = await confirm({
+          title: '移除固定分组',
+          message: '移除后该部门 / 角色的成员将不再自动加入固定参与人员名单。',
+          confirmText: '移除',
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          await api.post(`${base}/admin/fixed/groups/delete`, { id: button.dataset.deleteFixedGroup });
+          toast('固定分组已移除', 'success');
+          await renderAdminProof();
+        } catch (error) {
+          toast(error.message || '移除失败', 'error');
+        }
+      });
+    });
     host.querySelector('[data-upload-stamped]')?.addEventListener('click', () => openStampedUpload());
     host.querySelectorAll('[data-download-stamped-admin]').forEach((button) => {
       button.addEventListener('click', async () => {
@@ -2544,6 +2631,95 @@ export async function mount(root, ctx) {
   }
 
   // ---------------- 固定参与人员编辑 ----------------
+
+  async function openFixedGroupPicker(type) {
+    const isRole = type === 'ROLE';
+    let data;
+    try {
+      data = await api.get(`${base}/admin/fixed/groups/options`);
+    } catch (error) {
+      toast(error.message || '读取部门 / 角色失败', 'error');
+      return;
+    }
+    const items = isRole ? data.roles || [] : data.departments || [];
+    const selected = new Set();
+    const body = `
+      <p class="acv-note">${
+        isRole
+          ? '选择平台角色后，当前及后续加入该角色的成员会自动加入固定参与人员名单；成员移出角色时同步移除。'
+          : '选择平台部门后，当前及后续加入该部门的成员会自动加入固定参与人员名单；成员移出部门时同步移除。'
+      }</p>
+      <label class="search-box" style="width:100%;max-width:none;margin-bottom:10px">
+        <input type="search" data-group-search placeholder="搜索${isRole ? '角色' : '部门'}名称" />
+      </label>
+      <div data-group-list style="max-height:360px;overflow:auto"></div>
+    `;
+    const dialog = openModal({
+      title: isRole ? '按角色添加固定人员' : '按部门添加固定人员',
+      subtitle: '可多选，添加后名单会随平台成员增减自动同步',
+      body,
+      wide: true,
+      actions: [
+        {
+          label: '添加所选',
+          className: 'btn-primary',
+          onClick: async (close) => {
+            if (!selected.size) {
+              toast(`请选择要添加的${isRole ? '角色' : '部门'}`, 'info');
+              return;
+            }
+            try {
+              for (const targetId of selected) {
+                await api.post(`${base}/admin/fixed/groups/save`, { type, targetId });
+              }
+              toast(`已添加 ${selected.size} 个${isRole ? '角色' : '部门'}分组`, 'success');
+              close();
+              await renderAdminProof();
+            } catch (error) {
+              toast(error.message || '添加失败', 'error');
+            }
+          },
+        },
+      ],
+    });
+    const listHost = dialog.overlay.querySelector('[data-group-list]');
+    const search = dialog.overlay.querySelector('[data-group-search]');
+    const paint = () => {
+      const keyword = search.value.trim().toLowerCase();
+      const filtered = items.filter((item) =>
+        !keyword
+          ? true
+          : `${item.name || ''} ${item.code || ''} ${item.id || ''}`.toLowerCase().includes(keyword)
+      );
+      listHost.innerHTML = filtered.length
+        ? filtered
+            .map(
+              (item) => `
+            <label class="acv-check-row" style="margin-bottom:6px;${
+              item.added ? 'opacity:.65;cursor:not-allowed' : 'cursor:pointer'
+            }">
+              <input type="checkbox" data-fixed-group-option="${esc(item.id)}" ${
+                selected.has(String(item.id)) ? 'checked' : ''
+              } ${item.added ? 'disabled' : ''} />
+              <span><strong>${esc(item.name || item.id)}</strong>
+                <span class="acv-note">${item.memberCount || 0} 人${
+                  item.code ? ` · ${esc(item.code)}` : ''
+                }</span>
+                ${item.added ? '<span class="acv-badge is-passed">已添加</span>' : ''}</span>
+            </label>`
+            )
+            .join('')
+        : `<p class="acv-note">没有匹配的${isRole ? '角色' : '部门'}。</p>`;
+      listHost.querySelectorAll('[data-fixed-group-option]').forEach((input) => {
+        input.addEventListener('change', () => {
+          if (input.checked) selected.add(input.dataset.fixedGroupOption);
+          else selected.delete(input.dataset.fixedGroupOption);
+        });
+      });
+    };
+    search.addEventListener('input', paint);
+    paint();
+  }
 
   function openFixedEditor(row) {
     const value = (key) => esc(row?.[key] ?? '');
@@ -2915,6 +3091,53 @@ export async function mount(root, ctx) {
 
   // ---------------- 证明预览与手动修改 ----------------
 
+  function parseProofDateInput(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return { error: 'empty' };
+    const match = text.match(/^(\d{4})\s*(?:年|[-/.])\s*(\d{1,2})\s*(?:月|[-/.])\s*(\d{1,2})\s*日?$/);
+    if (!match) return { error: 'format' };
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const date = new Date(year, month - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+      return { error: 'invalid' };
+    }
+    return {
+      value: `${String(year).padStart(4, '0')}年${String(month).padStart(2, '0')}月${String(day).padStart(2, '0')}日`,
+      date,
+    };
+  }
+
+  function normalizeProofEditorDates(doc) {
+    const issueDate = parseProofDateInput(doc.issueDate);
+    if (issueDate.error) {
+      return issueDate.error === 'empty'
+        ? '请填写签发日期'
+        : '签发日期格式不正确，请使用 YYYY年MM月DD日';
+    }
+    doc.issueDate = issueDate.value;
+    if (doc.dateMode === 'range') {
+      const start = parseProofDateInput(doc.activityDateStart);
+      const end = parseProofDateInput(doc.activityDateEnd);
+      if (start.error || end.error) {
+        return '正文日期范围格式不正确，请使用 YYYY年MM月DD日';
+      }
+      if (end.date < start.date) {
+        return '正文日期范围的开始日期不能晚于结束日期';
+      }
+      doc.activityDateStart = start.value;
+      doc.activityDateEnd = end.value;
+    } else {
+      const single = parseProofDateInput(doc.activityDateSingle);
+      if (single.error) {
+        return '正文日期格式不正确，请使用 YYYY年MM月DD日';
+      }
+      doc.activityDateSingle = single.value;
+    }
+    return '';
+  }
+
   function openProofEditor(preview) {
     const defaults = preview.defaults || {};
     const rows = (preview.eligible || []).map((row) => ({
@@ -2934,9 +3157,37 @@ export async function mount(root, ctx) {
         <label class="acv-field"><span>签发日期</span><input type="text" data-doc="issueDate" maxlength="30" value="${esc(
           defaults.issueDate || ''
         )}" /></label>
-        <label class="acv-field is-wide"><span>签发单位</span><input type="text" data-doc="issuer" maxlength="60" value="${esc(
+        <label class="acv-field is-wide"><span>正文活动日期方式</span>
+          <select data-doc="dateMode">
+            <option value="single" ${
+              (defaults.dateMode || 'single') === 'single' ? 'selected' : ''
+            }>单日期（于XXXX年XX月XX日）</option>
+            <option value="range" ${
+              defaults.dateMode === 'range' ? 'selected' : ''
+            }>日期范围（于XXXX年XX月XX日 至 XXXX年XX月XX日）</option>
+          </select>
+        </label>
+        <div class="acv-field is-wide" data-date-single>
+          <span>正文日期（单日期，默认读取活动日期，可自定义）</span>
+          <input type="text" data-doc="activityDateSingle" maxlength="80" value="${esc(
+            defaults.activityDateSingle || ''
+          )}" placeholder="例如 2026年12月05日" />
+        </div>
+        <div class="acv-field is-wide" data-date-range hidden>
+          <span>正文日期范围（默认读取活动日期，可自定义）</span>
+          <div class="acv-time-pair">
+            <input type="text" data-doc="activityDateStart" maxlength="80" value="${esc(
+              defaults.activityDateStart || defaults.activityDateSingle || ''
+            )}" placeholder="开始日期，例如 2026年12月05日" />
+            <span style="color:var(--muted);flex:0 0 auto">至</span>
+            <input type="text" data-doc="activityDateEnd" maxlength="80" value="${esc(
+              defaults.activityDateEnd || ''
+            )}" placeholder="结束日期，例如 2026年12月06日" />
+          </div>
+        </div>
+        <label class="acv-field is-wide"><span>签发单位（支持换行，导出时按最长一行居中）</span><textarea data-doc="issuer" maxlength="300" rows="3" style="min-height:78px">${esc(
           defaults.issuer || ''
-        )}" /></label>
+        )}</textarea></label>
         <label class="acv-field is-wide"><span>挂靠单位</span><input type="text" data-doc="affiliatedUnit" maxlength="80" value="${esc(
           defaults.affiliatedUnit || ''
         )}" placeholder="例如 计算机科学与技术学院" /></label>
@@ -2977,6 +3228,11 @@ export async function mount(root, ctx) {
             dialog.overlay.querySelectorAll('[data-doc]').forEach((input) => {
               doc[input.dataset.doc] = input.value.trim();
             });
+            const dateError = normalizeProofEditorDates(doc);
+            if (dateError) {
+              toast(dateError, 'error');
+              return;
+            }
             const editedRows = [...dialog.overlay.querySelectorAll('[data-proof-row]')].map((tr) => ({
               userId: tr.dataset.userId || '',
               realName: tr.querySelector('[data-row-field="realName"]').value.trim(),
@@ -3006,6 +3262,10 @@ export async function mount(root, ctx) {
                 issuer: doc.issuer,
                 issueDate: doc.issueDate,
                 proofNo: doc.proofNo,
+                dateMode: doc.dateMode || 'single',
+                activityDateSingle: doc.activityDateSingle,
+                activityDateStart: doc.activityDateStart,
+                activityDateEnd: doc.activityDateEnd,
                 affiliatedUnit: doc.affiliatedUnit,
                 activityText: doc.activityText,
                 rows: editedRows,
@@ -3022,6 +3282,16 @@ export async function mount(root, ctx) {
         },
       ],
     });
+    const dateModeSelect = dialog.overlay.querySelector('[data-doc="dateMode"]');
+    const singleDateBox = dialog.overlay.querySelector('[data-date-single]');
+    const rangeDateBox = dialog.overlay.querySelector('[data-date-range]');
+    const syncDateMode = () => {
+      const range = dateModeSelect.value === 'range';
+      singleDateBox.hidden = range;
+      rangeDateBox.hidden = !range;
+    };
+    dateModeSelect.addEventListener('change', syncDateMode);
+    syncDateMode();
     const rowsHost = dialog.overlay.querySelector('[data-proof-rows]');
     dialog.overlay.querySelector('[data-add-proof-row]').addEventListener('click', () => {
       const wrapper = document.createElement('tbody');
@@ -3066,12 +3336,16 @@ export async function mount(root, ctx) {
     const host = view.querySelector('[data-admin-view]');
     const data = admin.notifications.data || {};
     const events = data.events || [];
+    if (!events.some((item) => item.key === admin.notifications.sub)) {
+      admin.notifications.sub = events[0]?.key || '';
+    }
+    const active = events.find((item) => item.key === admin.notifications.sub) || null;
     host.innerHTML = `
       <section class="acv-panel">
         <div class="acv-panel-head">
           <div>
             <h2>通知模板</h2>
-            <p>标题或正文留空保存会恢复内置默认模板；正文支持 Markdown。</p>
+            <p>各通知模板独立保存；标题或正文留空保存会恢复内置默认模板，正文支持 Markdown。</p>
           </div>
           <div class="acv-panel-head-actions">
             <a class="btn btn-ghost btn-sm" href="${esc(data.platformPath || '#/admin/notifications?tab=bots')}">前往平台机器人通知</a>
@@ -3082,34 +3356,43 @@ export async function mount(root, ctx) {
             ? '<div class="acv-elig is-warn" style="margin-bottom:12px">平台已在「通知管理 → 业务通知」中停用社团活动通知能力；模板仍可保存，启用后生效。</div>'
             : ''
         }
-        <p class="acv-note">点击下方变量按钮会插入到当前聚焦的标题或正文输入框。</p>
+        <div class="acv-subtabs" style="margin-bottom:0">
+          ${events
+            .map(
+              (item) => `
+            <button type="button" class="chip ${admin.notifications.sub === item.key ? 'is-active' : ''}" data-notify-template-tab="${esc(
+              item.key
+            )}">${esc(item.label)}${item.customized ? ' · 已自定义' : ''}</button>`
+            )
+            .join('')}
+        </div>
       </section>
-      ${events
-        .map(
-          (item) => `
-      <section class="acv-panel" data-notify-template="${esc(item.key)}">
+      ${
+        active
+          ? `
+      <section class="acv-panel" data-notify-template="${esc(active.key)}">
         <div class="acv-panel-head">
-          <div><h2>${esc(item.label)}</h2></div>
+          <div><h2>${esc(active.label)}</h2><p>${esc(active.description || '')}</p></div>
           ${
-            item.customized
+            active.customized
               ? '<span class="acv-badge is-passed">已自定义</span>'
               : '<span class="acv-badge">内置默认</span>'
           }
         </div>
         <label class="acv-field"><span>标题模板</span>
-          <input type="text" data-notify-title maxlength="200" value="${esc(item.title || '')}" placeholder="${esc(
-            item.defaultTitle || ''
+          <input type="text" data-notify-title maxlength="200" value="${esc(active.title || '')}" placeholder="${esc(
+            active.defaultTitle || ''
           )}" />
         </label>
         <label class="acv-field" style="margin-top:12px"><span>正文模板（支持 Markdown）</span>
-          <textarea data-notify-content maxlength="8000" style="min-height:220px;font-family:var(--font-mono);font-size:12px;line-height:1.75">${esc(
-            item.content || ''
+          <textarea data-notify-content maxlength="8000" style="min-height:240px;font-family:var(--font-mono);font-size:12px;line-height:1.75">${esc(
+            active.content || ''
           )}</textarea>
         </label>
         <div style="margin-top:12px">
-          <span class="acv-note">可用变量（点击插入）：</span>
+          <span class="acv-note">可用变量（点击插入到当前聚焦的标题或正文输入框）：</span>
           <div class="filter-chips" style="gap:6px;margin-top:6px">
-            ${(item.variables || [])
+            ${(active.variables || [])
               .map(
                 (variable) =>
                   `<button type="button" class="chip" data-insert-notify-var="{{${esc(
@@ -3121,20 +3404,24 @@ export async function mount(root, ctx) {
               .join('')}
           </div>
         </div>
-        <div class="acv-row-actions" style="margin-top:12px">
+        <div class="acv-row-actions" style="margin-top:14px;justify-content:space-between">
           <button type="button" class="btn btn-ghost btn-sm" data-reset-notify-template>恢复默认内容</button>
+          <button type="button" class="btn btn-primary" data-save-notify-template="${esc(active.key)}">保存此通知模板</button>
         </div>
       </section>`
-        )
-        .join('')}
-      <div class="acv-row-actions" style="margin-top:16px;justify-content:flex-end">
-        <button type="button" class="btn btn-primary" data-save-notify-templates>保存全部通知模板</button>
-      </div>`;
+          : '<section class="acv-panel"><p class="acv-note">没有可配置的通知事件。</p></section>'
+      }`;
     bindAdminNotifications();
   }
 
   function bindAdminNotifications() {
     const host = view.querySelector('[data-admin-view]');
+    host.querySelectorAll('[data-notify-template-tab]').forEach((button) => {
+      button.addEventListener('click', () => {
+        admin.notifications.sub = button.dataset.notifyTemplateTab;
+        paintAdminNotifications();
+      });
+    });
     host.querySelectorAll('[data-notify-template]').forEach((card) => {
       const titleInput = card.querySelector('[data-notify-title]');
       const contentArea = card.querySelector('[data-notify-content]');
@@ -3163,25 +3450,32 @@ export async function mount(root, ctx) {
         if (!item) return;
         titleInput.value = item.defaultTitle || '';
         contentArea.value = item.defaultContent || '';
-        toast('已填入默认模板，保存后生效', 'info');
+        toast('已填入默认模板，点击保存后生效', 'info');
       });
     });
-    host.querySelector('[data-save-notify-templates]').addEventListener('click', async () => {
-      const templates = {};
-      host.querySelectorAll('[data-notify-template]').forEach((card) => {
-        templates[card.dataset.notifyTemplate] = {
-          title: card.querySelector('[data-notify-title]').value.trim(),
-          content: card.querySelector('[data-notify-content]').value.trim(),
-        };
+    host.querySelectorAll('[data-save-notify-template]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const key = button.dataset.saveNotifyTemplate;
+        const card = host.querySelector(`[data-notify-template="${CSS.escape(key)}"]`);
+        if (!card) return;
+        const active = (admin.notifications.data?.events || []).find((event) => event.key === key);
+        try {
+          const saved = await api.post(`${base}/admin/notify/templates`, {
+            templates: {
+              [key]: {
+                title: card.querySelector('[data-notify-title]').value.trim(),
+                content: card.querySelector('[data-notify-content]').value.trim(),
+              },
+            },
+          });
+          admin.notifications.data = saved;
+          admin.notifications.sub = key;
+          toast(`${active?.label || '通知'}模板已保存`, 'success');
+          paintAdminNotifications();
+        } catch (error) {
+          toast(error.message || '保存失败', 'error');
+        }
       });
-      try {
-        const saved = await api.post(`${base}/admin/notify/templates`, { templates });
-        admin.notifications.data = saved;
-        toast('通知模板已保存', 'success');
-        paintAdminNotifications();
-      } catch (error) {
-        toast(error.message || '保存失败', 'error');
-      }
     });
   }
 
@@ -3261,7 +3555,9 @@ export async function mount(root, ctx) {
                 .map(
                   (row) => `
               <tr>
-                <td>@${esc(row.username)}</td>
+                <td>@${esc(row.username)}<br /><span class="acv-note">角色：${esc(
+                  (Array.isArray(row.playerNames) && row.playerNames.length ? row.playerNames.join('、') : '—')
+                )}</span></td>
                 <td>${esc(row.realName || '—')}</td>
                 <td>${esc(row.studentNo || '—')}</td>
                 <td>${esc(row.college || '—')}<br /><span class="acv-note">${esc(row.className || '')}</span></td>

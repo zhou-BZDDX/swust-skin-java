@@ -30,7 +30,7 @@ final class ActivityService {
     static final String VERIFY_PASSED = "PASSED";
     static final String VERIFY_REJECTED = "REJECTED";
 
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy年M月d日");
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy年MM月dd日");
     private static final DateTimeFormatter FILE_DATE = DateTimeFormatter.ofPattern("MM.dd");
     private static final String NON_STUDENT_CLASS = "非本校/已毕业";
 
@@ -271,6 +271,7 @@ final class ActivityService {
         Map<String, Object> activity = requireActivity(id);
         Map<String, Map<String, Object>> profiles = platformProfiles();
         Map<String, Map<String, Object>> preferences = store.identities();
+        Map<String, List<String>> playerNames = platformDirectory.playerNamesByUser();
         int minPlaytimeMinutes = number(activity.get("minPlaytimeMinutes"), 0);
         List<String> playtimeServerIds = stringList(activity.get("playtimeServerIds"));
         bindServerPlayers(playtimeServerIds);
@@ -299,6 +300,7 @@ final class ActivityService {
             view.put("major", str(identity.get("major")));
             view.put("nonStudent", bool(identity.get("nonStudent"), false));
             view.put("proofOptIn", bool(identity.get("proofOptIn"), false));
+            view.put("playerNames", playerNames.getOrDefault(userId, List.of()));
             view.put("playtimeRequiredMinutes", minPlaytimeMinutes);
             rows.add(view);
         }
@@ -536,6 +538,7 @@ final class ActivityService {
         String query = lower(keyword);
         Map<String, Map<String, Object>> profiles = platformProfiles();
         Map<String, Map<String, Object>> preferences = store.identities();
+        Map<String, List<String>> playerNames = platformDirectory.playerNamesByUser();
         Set<String> userIds = new LinkedHashSet<>(profiles.keySet());
         userIds.addAll(preferences.keySet());
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -546,10 +549,13 @@ final class ActivityService {
                     || bool(preference.get("continueParticipate"), false));
             if (!hasIdentity(identity) && !optedIn) continue;
             Map<String, Object> view = identityView(identity);
+            List<String> names = playerNames.getOrDefault(userId, List.of());
+            view.put("playerNames", names);
             if (!query.isEmpty()) {
                 String haystack = (str(view.get("username")) + " " + str(view.get("nickname")) + " "
                         + str(view.get("realName")) + " " + str(view.get("studentNo")) + " "
-                        + str(view.get("college")) + " " + str(view.get("className")))
+                        + str(view.get("college")) + " " + str(view.get("className")) + " "
+                        + String.join(" ", names))
                         .toLowerCase(Locale.ROOT);
                 if (!haystack.contains(query)) continue;
             }
@@ -580,7 +586,7 @@ final class ActivityService {
 
     synchronized Map<String, Object> saveSettings(Map<String, Object> body) {
         Map<String, Object> settings = store.settings();
-        settings.put("defaultIssuer", optional(body.get("defaultIssuer"), 60));
+        settings.put("defaultIssuer", optional(body.get("defaultIssuer"), 300));
         settings.put("defaultCollege", optional(body.get("defaultCollege"), 60));
         settings.put("defaultAffiliatedUnit", optional(body.get("defaultAffiliatedUnit"), 80));
         settings.put("defaultProofPrefix", optional(body.get("defaultProofPrefix"), 30));
@@ -701,7 +707,11 @@ final class ActivityService {
         String prefix = str(settings.get("defaultProofPrefix"));
         if (prefix.isBlank()) prefix = "CS";
         List<String> titles = activities.stream().map(activity -> str(activity.get("title"))).toList();
-        LocalDate firstActivityDate = activityDate(activities);
+        LocalDate[] dateRange = activityDateRange(activities);
+        LocalDate firstActivityDate = dateRange[0];
+        LocalDate lastActivityDate = dateRange[1];
+        String singleDateText = formatActivityDate(firstActivityDate);
+        String rangeDateText = singleDateText + " 至 " + formatActivityDate(lastActivityDate);
         Map<String, Object> defaults = new LinkedHashMap<>();
         defaults.put("proofNo", firstActivityDate.getYear() + prefix + "XXXX");
         defaults.put("issueDate", LocalDate.now().format(DATE));
@@ -711,9 +721,20 @@ final class ActivityService {
         defaults.put("affiliatedUnit", affiliatedUnit);
         defaults.put("activityText", String.join("、", titles));
         defaults.put("proofNoPrefix", prefix);
+        defaults.put("dateMode", "single");
+        defaults.put("activityDateSingle", singleDateText);
+        defaults.put("activityDateStart", singleDateText);
+        defaults.put("activityDateEnd", formatActivityDate(lastActivityDate));
+        defaults.put("activityDateRange", rangeDateText);
         defaults.put("activityYear", firstActivityDate.getYear());
         defaults.put("activityMonth", firstActivityDate.getMonthValue());
         defaults.put("activityDay", firstActivityDate.getDayOfMonth());
+        defaults.put("activityStartYear", firstActivityDate.getYear());
+        defaults.put("activityStartMonth", firstActivityDate.getMonthValue());
+        defaults.put("activityStartDay", firstActivityDate.getDayOfMonth());
+        defaults.put("activityEndYear", lastActivityDate.getYear());
+        defaults.put("activityEndMonth", lastActivityDate.getMonthValue());
+        defaults.put("activityEndDay", lastActivityDate.getDayOfMonth());
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("mode", effectiveMode);
         result.put("activityIds", activities.stream().map(activity -> str(activity.get("id"))).toList());
@@ -776,16 +797,18 @@ final class ActivityService {
         Map<String, Object> settings = store.settings();
         @SuppressWarnings("unchecked")
         Map<String, Object> defaults = (Map<String, Object>) preview.getOrDefault("defaults", Map.of());
-        String issuer = optional(body.get("issuer"), 60);
+        String issuer = optional(body.get("issuer"), 300);
         if (issuer.isBlank()) issuer = str(defaults.get("issuer"));
         String issueDate = optional(body.get("issueDate"), 30);
         if (issueDate.isBlank()) issueDate = str(defaults.get("issueDate"));
+        issueDate = formatActivityDate(parseProofDate(issueDate, "签发日期"));
         String proofNo = optional(body.get("proofNo"), 40);
         if (proofNo.isBlank()) proofNo = str(defaults.get("proofNo"));
         String activityText = optional(body.get("activityText"), 300);
         if (activityText.isBlank()) activityText = str(defaults.get("activityText"));
         String affiliatedUnit = optional(body.get("affiliatedUnit"), 80);
         if (affiliatedUnit.isBlank()) affiliatedUnit = str(defaults.get("affiliatedUnit"));
+        String dateMode = "range".equalsIgnoreCase(str(body.get("dateMode"))) ? "range" : "single";
 
         List<Map<String, Object>> rows = new ArrayList<>();
         int excluded = 0;
@@ -848,9 +871,31 @@ final class ActivityService {
         put(values, "issuer", issuer);
         put(values, "activities", activityText);
         put(values, "activityCount", String.valueOf(activityIds.size()));
-        put(values, "活动年份", str(defaults.get("activityYear")));
-        put(values, "活动月份", str(defaults.get("activityMonth")));
-        put(values, "活动日期", str(defaults.get("activityDay")));
+        List<Map<String, Object>> exportActivities = selectedActivities(activityIds);
+        putActivityDates(values, exportActivities, dateMode);
+        LocalDate[] exportDateRange = activityDateRange(exportActivities);
+        String defaultStartText = formatActivityDate(exportDateRange[0]);
+        String defaultEndText = formatActivityDate(exportDateRange[1]);
+        String activityDateText;
+        if ("range".equals(dateMode)) {
+            String startText = optional(body.get("activityDateStart"), 80);
+            String endText = optional(body.get("activityDateEnd"), 80);
+            LocalDate startDate = startText.isBlank()
+                    ? exportDateRange[0] : parseProofDate(startText, "正文日期开始日期");
+            LocalDate endDate = endText.isBlank()
+                    ? exportDateRange[1] : parseProofDate(endText, "正文日期结束日期");
+            if (endDate.isBefore(startDate)) {
+                throw Web.badRequest("正文日期结束日期不能早于开始日期");
+            }
+            activityDateText = formatActivityDate(startDate) + " 至 " + formatActivityDate(endDate);
+        } else {
+            String singleText = optional(body.get("activityDateSingle"), 80);
+            LocalDate singleDate = singleText.isBlank()
+                    ? exportDateRange[0] : parseProofDate(singleText, "正文日期");
+            activityDateText = formatActivityDate(singleDate);
+        }
+        put(values, "活动日期文本", activityDateText);
+        put(values, "activityDateText", activityDateText);
         put(values, "活动名称", activityText);
         put(values, "挂靠单位", affiliatedUnit);
         put(values, "affiliatedUnit", affiliatedUnit);
@@ -882,6 +927,7 @@ final class ActivityService {
         record.put("issuer", issuer);
         record.put("issueDate", issueDate);
         record.put("proofNo", proofNo);
+        record.put("dateMode", dateMode);
         record.put("createdAt", Instant.now().toString());
         record.put("createdBy", admin.username);
         record.put("snapshots", rows);
@@ -904,15 +950,173 @@ final class ActivityService {
 
     // ---------------------------------------------------------------- 固定参与人员
 
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> fixedParticipants() {
-        Object value = store.settings().get("fixedParticipants");
+    private static List<Map<String, Object>> manualFixedParticipants(Map<String, Object> settings) {
+        Object value = settings == null ? null : settings.get("fixedParticipants");
         if (!(value instanceof List<?> list)) return List.of();
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Object item : list) {
-            if (item instanceof Map<?, ?> map) rows.add((Map<String, Object>) map);
+            if (!(item instanceof Map<?, ?> map)) continue;
+            Map<String, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) copy.put(String.valueOf(entry.getKey()), entry.getValue());
+            rows.add(copy);
         }
         return rows;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> fixedGroups(Map<String, Object> settings) {
+        Object value = settings == null ? null : settings.get("fixedGroups");
+        if (!(value instanceof List<?> list)) return new ArrayList<>();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> map)) continue;
+            rows.add(new LinkedHashMap<>((Map<String, Object>) map));
+        }
+        return rows;
+    }
+
+    /** 固定参与人员 = 手动维护的固定人员 + 当前部门/角色成员（实时同步成员增减）。 */
+    List<Map<String, Object>> fixedParticipants() {
+        Map<String, Object> settings = store.settings();
+        List<Map<String, Object>> rows = new ArrayList<>(manualFixedParticipants(settings));
+        List<Map<String, Object>> groups = fixedGroups(settings);
+        if (groups.isEmpty()) return rows;
+        Set<String> seenStudentNos = new LinkedHashSet<>();
+        for (Map<String, Object> row : rows) {
+            String no = str(row.get("studentNo")).trim();
+            if (!no.isEmpty()) seenStudentNos.add(no);
+        }
+        Map<String, Map<String, Object>> profiles = platformProfiles();
+        Map<String, List<String>> deptMembers = platformDirectory.deptMembers();
+        Map<String, List<String>> roleMembers = platformDirectory.roleMembers();
+        Set<String> seenUsers = new LinkedHashSet<>();
+        for (Map<String, Object> group : groups) {
+            String type = "ROLE".equalsIgnoreCase(str(group.get("type"))) ? "ROLE" : "DEPT";
+            String targetId = str(group.get("targetId")).trim();
+            if (targetId.isEmpty()) continue;
+            String groupName = str(group.get("name")).trim();
+            if (groupName.isEmpty()) groupName = targetId;
+            List<String> members = ("ROLE".equals(type) ? roleMembers : deptMembers)
+                    .getOrDefault(targetId, List.of());
+            for (String userId : members) {
+                if (!seenUsers.add(userId)) continue;
+                Map<String, Object> profile = profiles.get(userId);
+                if (profile == null || !"ACTIVE".equals(str(profile.get("status")))) continue;
+                Map<String, Object> fields = profileFields(profile);
+                String studentNo = str(fields.get("studentId")).trim();
+                if (!studentNo.isEmpty() && !seenStudentNos.add(studentNo)) continue;
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("id", "group_" + type.toLowerCase(Locale.ROOT) + "_" + targetId + ":" + userId);
+                row.put("name", str(fields.get("realName")).trim());
+                row.put("username", str(profile.get("username")));
+                row.put("className", str(fields.get("className")).trim());
+                row.put("studentNo", studentNo);
+                row.put("college", str(fields.get("college")).trim());
+                row.put("major", str(fields.get("major")).trim());
+                row.put("graduationYear", null);
+                row.put("source", "GROUP");
+                row.put("groupType", type);
+                row.put("groupTargetId", targetId);
+                row.put("groupName", groupName);
+                row.put("groupLabel", ("ROLE".equals(type) ? "角色" : "部门") + "：" + groupName);
+                rows.add(row);
+            }
+        }
+        return rows;
+    }
+
+    Map<String, Object> fixedGroupsView() {
+        List<Map<String, Object>> groups = fixedGroups(store.settings());
+        Map<String, List<String>> deptMembers = platformDirectory.deptMembers();
+        Map<String, List<String>> roleMembers = platformDirectory.roleMembers();
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map<String, Object> group : groups) {
+            String type = "ROLE".equalsIgnoreCase(str(group.get("type"))) ? "ROLE" : "DEPT";
+            String targetId = str(group.get("targetId")).trim();
+            List<String> members = ("ROLE".equals(type) ? roleMembers : deptMembers)
+                    .getOrDefault(targetId, List.of());
+            Map<String, Object> row = new LinkedHashMap<>(group);
+            row.put("type", type);
+            row.put("typeLabel", "ROLE".equals(type) ? "角色" : "部门");
+            row.put("memberCount", members.size());
+            items.add(row);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("items", items);
+        result.put("total", items.size());
+        return result;
+    }
+
+    Map<String, Object> fixedGroupOptions() {
+        Set<String> added = new LinkedHashSet<>();
+        for (Map<String, Object> group : fixedGroups(store.settings())) {
+            String type = "ROLE".equalsIgnoreCase(str(group.get("type"))) ? "ROLE" : "DEPT";
+            added.add(type + ":" + str(group.get("targetId")));
+        }
+        Map<String, List<String>> deptMembers = platformDirectory.deptMembers();
+        Map<String, List<String>> roleMembers = platformDirectory.roleMembers();
+        List<Map<String, Object>> departments = new ArrayList<>();
+        for (Map<String, Object> dept : platformDirectory.departments()) {
+            String id = str(dept.get("id"));
+            Map<String, Object> row = new LinkedHashMap<>(dept);
+            row.put("memberCount", deptMembers.getOrDefault(id, List.of()).size());
+            row.put("added", added.contains("DEPT:" + id));
+            departments.add(row);
+        }
+        List<Map<String, Object>> roles = new ArrayList<>();
+        for (Map<String, Object> role : platformDirectory.roles()) {
+            String id = str(role.get("id"));
+            Map<String, Object> row = new LinkedHashMap<>(role);
+            row.put("memberCount", roleMembers.getOrDefault(id, List.of()).size());
+            row.put("added", added.contains("ROLE:" + id));
+            roles.add(row);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("departments", departments);
+        result.put("roles", roles);
+        return result;
+    }
+
+    synchronized Map<String, Object> saveFixedGroup(Map<String, Object> body) {
+        String type = "ROLE".equalsIgnoreCase(str(body.get("type"))) ? "ROLE" : "DEPT";
+        String targetId = str(body.get("targetId")).trim();
+        if (targetId.isEmpty()) throw Web.badRequest("缺少部门或角色 ID");
+        String name = "";
+        List<Map<String, Object>> targets = "ROLE".equals(type)
+                ? platformDirectory.roles() : platformDirectory.departments();
+        for (Map<String, Object> target : targets) {
+            if (targetId.equals(str(target.get("id")))) {
+                name = str(target.get("name")).trim();
+                break;
+            }
+        }
+        if (name.isEmpty()) throw Web.badRequest("所选部门或角色不存在或已停用");
+        Map<String, Object> settings = store.settings();
+        List<Map<String, Object>> groups = fixedGroups(settings);
+        String id = "fg_" + type.toLowerCase(Locale.ROOT) + "_" + targetId;
+        boolean exists = groups.stream().anyMatch(group -> id.equals(str(group.get("id"))));
+        if (!exists) {
+            Map<String, Object> group = new LinkedHashMap<>();
+            group.put("id", id);
+            group.put("type", type);
+            group.put("targetId", targetId);
+            group.put("name", name);
+            group.put("createdAt", Instant.now().toString());
+            groups.add(group);
+            settings.put("fixedGroups", groups);
+            store.writeSettings(settings);
+        }
+        return fixedGroupsView();
+    }
+
+    synchronized Map<String, Object> deleteFixedGroup(String id) {
+        Map<String, Object> settings = store.settings();
+        List<Map<String, Object>> groups = fixedGroups(settings);
+        boolean removed = groups.removeIf(group -> id.equals(str(group.get("id"))));
+        if (!removed) throw Web.notFound("固定人员分组不存在");
+        settings.put("fixedGroups", groups);
+        store.writeSettings(settings);
+        return fixedGroupsView();
     }
 
     Map<String, Object> fixedCandidates(String keyword) {
@@ -964,7 +1168,7 @@ final class ActivityService {
         row.put("major", optional(body.get("major"), 80));
         row.put("graduationYear", graduationYear);
         Map<String, Object> settings = store.settings();
-        List<Map<String, Object>> rows = new ArrayList<>(fixedParticipants());
+        List<Map<String, Object>> rows = new ArrayList<>(manualFixedParticipants(settings));
         rows.removeIf(item -> str(row.get("id")).equals(str(item.get("id"))));
         rows.add(row);
         settings.put("fixedParticipants", rows);
@@ -974,13 +1178,20 @@ final class ActivityService {
 
     synchronized void deleteFixedParticipant(String id) {
         Map<String, Object> settings = store.settings();
-        List<Map<String, Object>> rows = new ArrayList<>(fixedParticipants());
+        List<Map<String, Object>> rows = new ArrayList<>(manualFixedParticipants(settings));
         rows.removeIf(item -> id.equals(str(item.get("id"))));
         settings.put("fixedParticipants", rows);
         store.writeSettings(settings);
     }
 
     // ---------------------------------------------------------------- 在线模板编辑
+
+    Map<String, Object> templatePreview() throws IOException {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("filename", store.hasTemplate() ? templateName() : "");
+        result.put("html", store.hasTemplate() ? ProofService.previewHtml(store.template()) : "");
+        return result;
+    }
 
     List<Map<String, Object>> templateParagraphs() throws IOException {
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -1079,8 +1290,8 @@ final class ActivityService {
         boolean pdf = filename.toLowerCase(Locale.ROOT).endsWith(".pdf");
         String preview;
         if (pdf) {
-            preview = "<iframe class=\"pdf-frame\" src=\"" + escapeHtml(inlineUrl)
-                    + "\" title=\"PDF 文件预览\"></iframe>";
+            preview = "<div class=\"pdf-preview\" id=\"pdf-preview\" data-pdf-url=\"" + escapeHtml(fileUrl)
+                    + "\"><div class=\"pdf-loading\">正在加载 PDF 预览…</div></div>";
         } else {
             String content;
             try {
@@ -1094,7 +1305,7 @@ final class ActivityService {
         String escapedName = escapeHtml(filename);
         String kindLabel = pdf ? "已盖章 PDF" : "活动证明 DOCX";
         String extraAction = pdf
-                ? "<a class=\"btn\" href=\"" + escapeHtml(inlineUrl)
+                ? "<a class=\"btn desktop-only\" href=\"" + escapeHtml(inlineUrl)
                         + "\" target=\"_blank\" rel=\"noopener\">新窗口打开</a>"
                 : "";
         String css = """
@@ -1115,16 +1326,24 @@ final class ActivityService {
                 .preview-head h2 { margin:0; font-size:16px; color:var(--navy); }
                 .preview-head span { font-size:11px; color:var(--muted); }
                 .preview-body { padding:20px; background:#eef1f4; }
-                .pdf-frame { display:block; width:100%; height:72vh; min-height:520px; border:1px solid var(--line); border-radius:12px; background:#fff; }
+                .pdf-preview { display:flex; flex-direction:column; align-items:center; gap:12px; padding:10px; background:#eef1f4; border-radius:12px; overflow:auto; }
+                .pdf-preview canvas { width:100%; max-width:820px; height:auto; background:#fff; box-shadow:0 2px 10px rgba(0,0,0,.08); border-radius:4px; display:block; }
+                .pdf-loading, .pdf-error { padding:36px 16px; text-align:center; color:var(--muted); font-size:13px; line-height:1.8; }
                 .doc-preview { max-width:820px; margin:0 auto; padding:56px 64px; background:#fff; border:1px solid var(--line); box-shadow:0 10px 30px rgba(11,42,68,.09); font-family:"SimSun","Songti SC",serif; font-size:15px; line-height:2; color:#111; }
                 .doc-preview p { margin:0 0 10px; text-indent:2em; }
+                .doc-preview p.align-center { text-align:center; text-indent:0; }
+                .doc-preview p.align-right { text-align:right; text-indent:0; }
+                .doc-preview p.align-justify { text-align:justify; }
                 .doc-preview p.is-empty { text-indent:0; line-height:1.2; }
                 .doc-table { width:100%; margin-top:20px; border-collapse:collapse; font-family:"SimSun","Songti SC",serif; font-size:12px; line-height:1.6; }
                 .doc-table td { border:1px solid #333; padding:7px 8px; text-align:center; vertical-align:middle; word-break:break-all; }
                 .preview-empty { margin:24px 0; text-align:center; color:var(--muted); }
                 .footnote { margin:16px 4px 0; font-size:11px; line-height:1.8; color:var(--muted); text-align:center; }
-                @media (max-width:720px) { body { padding:16px 10px; } .proof-header { padding:20px; } .preview-body { padding:10px; } .doc-preview { padding:28px 20px; } .pdf-frame { min-height:65vh; } }
+                @media (max-width:720px) { body { padding:16px 10px; } .proof-header { padding:20px; } .preview-body { padding:10px; } .doc-preview { padding:28px 20px; } .desktop-only { display:none !important; } }
                 """;
+        String scriptTag = pdf
+                ? "<script type=\"module\" src=\"/plugin-assets/activity/assets/proof-preview.js\"></script>"
+                : "";
         return "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
                 + "<title>" + escapedName + " · 文件预览</title><style>" + css + "</style></head><body>"
@@ -1137,7 +1356,7 @@ final class ActivityService {
                 + "<section class=\"preview-card\"><div class=\"preview-head\"><h2>文件预览</h2><span>"
                 + escapedName + "</span></div><div class=\"preview-body\">" + preview + "</div></section>"
                 + "<p class=\"footnote\">该下载链接来自活动通知，请勿转发给无关人员；文件删除后链接将自动失效。</p>"
-                + "</main></body></html>";
+                + "</main>" + scriptTag + "</body></html>";
     }
 
     private static String escapeHtml(String value) {
@@ -1203,7 +1422,7 @@ final class ActivityService {
         put(values, "挂靠单位", affiliatedUnit);
         put(values, "affiliatedUnit", affiliatedUnit);
         put(values, "编号前缀", prefix);
-        putActivityDate(values, activities);
+        putActivityDates(values, activities, "single");
         List<Map<String, String>> tableRows = new ArrayList<>();
         Map<String, String> tableRow = new LinkedHashMap<>();
         tableRow.put("name", str(identity.get("realName")));
@@ -1895,25 +2114,93 @@ final class ActivityService {
         return values;
     }
 
-    private static void putActivityDate(Map<String, String> values, List<Map<String, Object>> activities) {
-        LocalDate date = activityDate(activities);
-        put(values, "活动年份", String.valueOf(date.getYear()));
-        put(values, "活动月份", String.valueOf(date.getMonthValue()));
-        put(values, "活动日期", String.valueOf(date.getDayOfMonth()));
+    private static void putActivityDates(Map<String, String> values, List<Map<String, Object>> activities,
+                                         String dateMode) {
+        LocalDate[] range = activityDateRange(activities);
+        LocalDate start = range[0];
+        LocalDate end = range[1];
+        boolean rangeMode = "range".equalsIgnoreCase(dateMode);
+        String startYear = padDatePart(start.getYear(), 4);
+        String startMonth = padDatePart(start.getMonthValue(), 2);
+        String startDay = padDatePart(start.getDayOfMonth(), 2);
+        String endYear = padDatePart(end.getYear(), 4);
+        String endMonth = padDatePart(end.getMonthValue(), 2);
+        String endDay = padDatePart(end.getDayOfMonth(), 2);
+        put(values, "活动年份", startYear);
+        put(values, "活动月份", startMonth);
+        put(values, "活动日期", startDay);
+        put(values, "活动开始年份", startYear);
+        put(values, "活动开始月份", startMonth);
+        put(values, "活动开始日期", startDay);
+        put(values, "活动结束年份", endYear);
+        put(values, "活动结束月份", endMonth);
+        put(values, "活动结束日期", endDay);
+        put(values, "activityStartYear", startYear);
+        put(values, "activityStartMonth", startMonth);
+        put(values, "activityStartDay", startDay);
+        put(values, "activityEndYear", endYear);
+        put(values, "activityEndMonth", endMonth);
+        put(values, "activityEndDay", endDay);
+        String dateText = formatActivityDate(start) + (rangeMode ? " 至 " + formatActivityDate(end) : "");
+        put(values, "活动日期文本", dateText);
+        put(values, "activityDateText", dateText);
+        values.put("_proofDateMode", rangeMode ? "range" : "single");
+    }
+
+    private static String padDatePart(int value, int width) {
+        return String.format(Locale.ROOT, "%0" + width + "d", value);
+    }
+
+    private static String formatActivityDate(LocalDate date) {
+        return padDatePart(date.getYear(), 4) + "年"
+                + padDatePart(date.getMonthValue(), 2) + "月"
+                + padDatePart(date.getDayOfMonth(), 2) + "日";
+    }
+
+    private static LocalDate parseProofDate(String raw, String label) {
+        String text = str(raw).trim();
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("^(\\d{4})\\s*(?:年|[-/.])\\s*(\\d{1,2})\\s*(?:月|[-/.])\\s*(\\d{1,2})\\s*日?$")
+                .matcher(text);
+        if (!matcher.matches()) {
+            throw Web.badRequest(label + "格式不正确，请使用 YYYY年MM月DD日");
+        }
+        try {
+            return LocalDate.of(Integer.parseInt(matcher.group(1)),
+                    Integer.parseInt(matcher.group(2)), Integer.parseInt(matcher.group(3)));
+        } catch (Exception e) {
+            throw Web.badRequest(label + "不是有效日期，请检查年月日");
+        }
+    }
+
+    private static LocalDate parseActivityDate(Object value) {
+        String raw = str(value).trim();
+        if (raw.length() < 10) return null;
+        try {
+            return LocalDate.parse(raw.substring(0, 10));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static LocalDate[] activityDateRange(List<Map<String, Object>> activities) {
+        LocalDate earliest = null;
+        LocalDate latest = null;
+        for (Map<String, Object> activity : activities) {
+            LocalDate start = parseActivityDate(activity.get("startTime"));
+            LocalDate end = parseActivityDate(activity.get("endTime"));
+            if (start == null) start = end;
+            if (end == null) end = start;
+            if (start != null && (earliest == null || start.isBefore(earliest))) earliest = start;
+            if (end != null && (latest == null || end.isAfter(latest))) latest = end;
+        }
+        if (earliest == null) earliest = LocalDate.now();
+        if (latest == null || latest.isBefore(earliest)) latest = earliest;
+        return new LocalDate[]{earliest, latest};
     }
 
     private static LocalDate activityDate(List<Map<String, Object>> activities) {
-        LocalDate earliest = null;
-        for (Map<String, Object> activity : activities) {
-            String start = str(activity.get("startTime"));
-            if (start.length() < 10) continue;
-            try {
-                LocalDate date = LocalDate.parse(start.substring(0, 10));
-                if (earliest == null || date.isBefore(earliest)) earliest = date;
-            } catch (Exception ignored) {
-            }
-        }
-        return earliest == null ? LocalDate.now() : earliest;
+        return activityDateRange(activities)[0];
     }
 
     private static void put(Map<String, String> values, String key, String value) {

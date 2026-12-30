@@ -8,9 +8,10 @@ if [ ! -f "$HOST_JAR" ]; then
 fi
 OUT="../../plugins/activity"
 mkdir -p "$OUT"
-rm -rf "$OUT/cn"
+rm -rf "$OUT/cn" "$OUT/assets"
 javac --release 21 -encoding UTF-8 -cp "$HOST_JAR" -d "$OUT" src/cn/edu/swust/mc/skin/plugins/activity/*.java
 cp plugin.json "$OUT/plugin.json"
 cp client.mjs "$OUT/client.mjs"
-(cd "$OUT" && jar --create --file "$OLDPWD/activity.jar" plugin.json client.mjs cn)
+cp -r assets "$OUT/assets"
+(cd "$OUT" && jar --create --file "$OLDPWD/activity.jar" plugin.json client.mjs assets cn)
 echo "已构建插件：plugins/activity 与 plugin-src/activity/activity.jar"

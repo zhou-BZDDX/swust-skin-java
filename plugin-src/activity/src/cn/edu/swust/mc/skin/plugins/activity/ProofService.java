@@ -20,6 +20,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
@@ -32,6 +34,8 @@ import java.util.zip.ZipOutputStream;
 final class ProofService {
     private static final String W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private static final String XML_NS = "http://www.w3.org/XML/1998/namespace";
+    private static final Pattern LEGACY_DATE_PATTERN = Pattern.compile(
+            "(于?)\\s*\\{\\{\\s*活动年份\\s*\\}\\}\\s*年\\s*\\{\\{\\s*活动月份\\s*\\}\\}\\s*月\\s*\\{\\{\\s*活动日期\\s*\\}\\}\\s*日");
 
     record Paragraph(int index, String text) {
     }
@@ -77,13 +81,25 @@ final class ProofService {
             if (!(node instanceof Element element)) continue;
             if ("p".equals(element.getLocalName())) {
                 String text = paragraphText(element);
-                if (text.isBlank()) html.append("<p class=\"is-empty\">&nbsp;</p>");
-                else html.append("<p>").append(escapeHtml(text)).append("</p>");
+                String align = paragraphAlign(element);
+                String alignClass = "center".equals(align) ? " align-center"
+                        : "right".equals(align) ? " align-right"
+                        : ("both".equals(align) || "distribute".equals(align)) ? " align-justify" : "";
+                if (text.isBlank()) html.append("<p class=\"is-empty").append(alignClass).append("\">&nbsp;</p>");
+                else html.append("<p class=\"").append(alignClass.isBlank() ? "align-left" : alignClass.trim())
+                        .append("\">").append(escapeHtml(text)).append("</p>");
             } else if ("tbl".equals(element.getLocalName())) {
                 appendTableHtml(html, element);
             }
         }
         return html.toString();
+    }
+
+    private static String paragraphAlign(Element paragraph) {
+        Element pPr = firstChild(paragraph, "pPr");
+        if (pPr == null) return "";
+        Element jc = firstChild(pPr, "jc");
+        return jc == null ? "" : jc.getAttributeNS(W_NS, "val");
     }
 
     private static void appendTableHtml(StringBuilder html, Element table) {
@@ -150,8 +166,8 @@ final class ProofService {
         byte[] documentBytes = entries.get("word/document.xml");
         if (documentBytes == null) throw Web.badRequest("模板中缺少 word/document.xml");
         Document document = parse(documentBytes);
-        replaceTextInDocument(document, values);
         if (participants != null) fillTable(document, participants);
+        replaceTextInDocument(document, values);
         entries.put("word/document.xml", serialize(document).getBytes(StandardCharsets.UTF_8));
         for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
             String name = entry.getKey();
@@ -196,12 +212,12 @@ final class ProofService {
             Element row = (Element) templateRow.cloneNode(true);
             List<Element> cells = directChildren(row, "tc");
             fillCell(cells, 0, participants.get(i).getOrDefault("name", ""));
-            fillCell(cells, 1, participants.get(i).getOrDefault("className", ""));
+            fillCell(cells, 1, stripClassSuffix(participants.get(i).getOrDefault("className", "")));
             fillCell(cells, 2, participants.get(i).getOrDefault("studentNo", ""));
             fillCell(cells, 3, "");
             if (i + 1 < participants.size()) {
                 fillCell(cells, 4, participants.get(i + 1).getOrDefault("name", ""));
-                fillCell(cells, 5, participants.get(i + 1).getOrDefault("className", ""));
+                fillCell(cells, 5, stripClassSuffix(participants.get(i + 1).getOrDefault("className", "")));
                 fillCell(cells, 6, participants.get(i + 1).getOrDefault("studentNo", ""));
             } else {
                 fillCell(cells, 4, "");
@@ -211,6 +227,12 @@ final class ProofService {
             table.appendChild(row);
         }
         applyTableFont(table);
+    }
+
+    /** 表格中班级统一去除末尾的“班”字。 */
+    private static String stripClassSuffix(String value) {
+        String text = value == null ? "" : value.trim();
+        return text.replaceFirst("\\s*班$", "").trim();
     }
 
     /** 附录表格统一使用宋体五号（10.5pt = 21 半磅）。 */
@@ -297,15 +319,230 @@ final class ProofService {
 
     private static void replaceTextInDocument(Document document, Map<String, String> values) {
         NodeList paragraphs = document.getElementsByTagNameNS(W_NS, "p");
+        List<Element> signatureParagraphs = new ArrayList<>();
         for (int i = 0; i < paragraphs.getLength(); i++) {
             Element paragraph = (Element) paragraphs.item(i);
             NodeList texts = paragraph.getElementsByTagNameNS(W_NS, "t");
             if (texts.getLength() == 0) continue;
             StringBuilder raw = new StringBuilder();
             for (int j = 0; j < texts.getLength(); j++) raw.append(texts.item(j).getTextContent());
-            if (raw.indexOf("{{") < 0) continue;
-            setParagraphText(paragraph, replace(raw.toString(), values));
+            String rawText = raw.toString();
+            if (rawText.indexOf("{{") < 0) continue;
+            String withDate = replaceLegacyDateExpression(rawText, values);
+            String output = replace(withDate, values);
+            boolean signature = rawText.contains("{{签发单位}}") || rawText.contains("{{issuer}}")
+                    || rawText.contains("{{issueDate}}") || rawText.contains("{{签发日期}}");
+            if (signature) {
+                output = output.replace("\r\n", "\n").replace('\r', '\n').trim();
+                setParagraphMultiLine(paragraph, output);
+                centerParagraph(paragraph);
+                signatureParagraphs.add(paragraph);
+            } else {
+                setParagraphText(paragraph, output);
+            }
         }
+        wrapSignatureBlock(signatureParagraphs);
+    }
+
+    /** 将模板中的“于{{活动年份}}年{{活动月份}}月{{活动日期}}日”整体替换为当前选择的日期文本。 */
+    private static String replaceLegacyDateExpression(String text, Map<String, String> values) {
+        String dateText = values.getOrDefault("活动日期文本", "");
+        if (dateText.isEmpty()) return text;
+        Matcher matcher = LEGACY_DATE_PATTERN.matcher(text);
+        StringBuffer buffer = new StringBuffer();
+        while (matcher.find()) {
+            String prefix = matcher.group(1);
+            matcher.appendReplacement(buffer, Matcher.quoteReplacement(prefix + dateText));
+        }
+        matcher.appendTail(buffer);
+        return buffer.toString();
+    }
+
+    /**
+     * 将签发单位与签发日期段落放入一个无边框、自动宽度、整体右对齐的表格中，
+     * 表格内各行居中对齐，从而形成“整体右对齐、相对最长行居中”的签章块。
+     */
+    private static void wrapSignatureBlock(List<Element> paragraphs) {
+        if (paragraphs == null || paragraphs.isEmpty()) return;
+        Element first = paragraphs.get(0);
+        Node parentNode = first.getParentNode();
+        if (!(parentNode instanceof Element parent) || !"body".equals(parent.getLocalName())) return;
+        for (Element paragraph : paragraphs) {
+            if (paragraph.getParentNode() != parent) return;
+        }
+        Document document = first.getOwnerDocument();
+        int blockWidth = signatureBlockWidth(paragraphs);
+        Element table = document.createElementNS(W_NS, "w:tbl");
+        Element tblPr = document.createElementNS(W_NS, "w:tblPr");
+        Element tblW = document.createElementNS(W_NS, "w:tblW");
+        tblW.setAttributeNS(W_NS, "w:w", String.valueOf(blockWidth));
+        tblW.setAttributeNS(W_NS, "w:type", "dxa");
+        tblPr.appendChild(tblW);
+        Element jc = document.createElementNS(W_NS, "w:jc");
+        jc.setAttributeNS(W_NS, "w:val", "right");
+        tblPr.appendChild(jc);
+        Element borders = document.createElementNS(W_NS, "w:tblBorders");
+        for (String side : List.of("top", "left", "bottom", "right", "insideH", "insideV")) {
+            Element border = document.createElementNS(W_NS, "w:" + side);
+            border.setAttributeNS(W_NS, "w:val", "nil");
+            borders.appendChild(border);
+        }
+        tblPr.appendChild(borders);
+        Element cellMar = document.createElementNS(W_NS, "w:tblCellMar");
+        for (String side : List.of("top", "left", "bottom", "right")) {
+            Element margin = document.createElementNS(W_NS, "w:" + side);
+            margin.setAttributeNS(W_NS, "w:w", "0");
+            margin.setAttributeNS(W_NS, "w:type", "dxa");
+            cellMar.appendChild(margin);
+        }
+        tblPr.appendChild(cellMar);
+        Element layout = document.createElementNS(W_NS, "w:tblLayout");
+        layout.setAttributeNS(W_NS, "w:type", "fixed");
+        tblPr.appendChild(layout);
+        table.appendChild(tblPr);
+        Element grid = document.createElementNS(W_NS, "w:tblGrid");
+        Element gridCol = document.createElementNS(W_NS, "w:gridCol");
+        gridCol.setAttributeNS(W_NS, "w:w", String.valueOf(blockWidth));
+        grid.appendChild(gridCol);
+        table.appendChild(grid);
+        Element tr = document.createElementNS(W_NS, "w:tr");
+        Element tc = document.createElementNS(W_NS, "w:tc");
+        Element tcPr = document.createElementNS(W_NS, "w:tcPr");
+        Element tcW = document.createElementNS(W_NS, "w:tcW");
+        tcW.setAttributeNS(W_NS, "w:w", String.valueOf(blockWidth));
+        tcW.setAttributeNS(W_NS, "w:type", "dxa");
+        tcPr.appendChild(tcW);
+        tc.appendChild(tcPr);
+        Node anchor = first.getPreviousSibling();
+        for (Element paragraph : new ArrayList<>(paragraphs)) {
+            removeParagraphIndent(paragraph);
+            centerParagraph(paragraph);
+            parent.removeChild(paragraph);
+            tc.appendChild(paragraph);
+        }
+        tr.appendChild(tc);
+        table.appendChild(tr);
+        if (anchor != null) parent.insertBefore(table, anchor.getNextSibling());
+        else parent.insertBefore(table, parent.getFirstChild());
+    }
+
+    /** 按签章各行的字体大小和字符宽度估算最长行宽度，作为右对齐签章块的固定宽度。 */
+    private static int signatureBlockWidth(List<Element> paragraphs) {
+        int maxWidth = 0;
+        for (Element paragraph : paragraphs) {
+            int fontSize = paragraphFontSize(paragraph);
+            List<String> lines = new ArrayList<>();
+            StringBuilder current = new StringBuilder();
+            collectParagraphLines(paragraph, current, lines);
+            lines.add(current.toString());
+            for (String line : lines) {
+                String text = line == null ? "" : line;
+                int units = 0;
+                for (int i = 0; i < text.length(); i++) {
+                    char ch = text.charAt(i);
+                    units += ch <= 0xFF ? 1 : 2;
+                }
+                int width = units * fontSize * 5 + 40;
+                if (width > maxWidth) maxWidth = width;
+            }
+        }
+        return Math.max(maxWidth, 900);
+    }
+
+    private static int paragraphFontSize(Element paragraph) {
+        NodeList runs = paragraph.getElementsByTagNameNS(W_NS, "r");
+        for (int i = 0; i < runs.getLength(); i++) {
+            if (!(runs.item(i) instanceof Element run)) continue;
+            Element rPr = firstChild(run, "rPr");
+            if (rPr == null) continue;
+            Element sz = firstChild(rPr, "sz");
+            if (sz == null) continue;
+            try {
+                return Integer.parseInt(sz.getAttributeNS(W_NS, "val"));
+            } catch (Exception ignored) {
+            }
+        }
+        Element pPr = firstChild(paragraph, "pPr");
+        if (pPr != null) {
+            Element rPr = firstChild(pPr, "rPr");
+            if (rPr != null) {
+                Element sz = firstChild(rPr, "sz");
+                if (sz != null) {
+                    try {
+                        return Integer.parseInt(sz.getAttributeNS(W_NS, "val"));
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
+        return 28;
+    }
+
+    private static void collectParagraphLines(Node node, StringBuilder current, List<String> lines) {
+        for (Node child = node.getFirstChild(); child != null; child = child.getNextSibling()) {
+            if (child instanceof Element element) {
+                String name = element.getLocalName();
+                if ("br".equals(name)) {
+                    lines.add(current.toString());
+                    current.setLength(0);
+                } else if ("t".equals(name)) {
+                    current.append(element.getTextContent());
+                } else {
+                    collectParagraphLines(element, current, lines);
+                }
+            }
+        }
+    }
+
+    private static void removeParagraphIndent(Element paragraph) {
+        Element pPr = firstChild(paragraph, "pPr");
+        if (pPr == null) return;
+        Element indent = firstChild(pPr, "ind");
+        if (indent != null) pPr.removeChild(indent);
+    }
+
+    private static void centerParagraph(Element paragraph) {
+        Element pPr = firstChild(paragraph, "pPr");
+        if (pPr == null) {
+            pPr = paragraph.getOwnerDocument().createElementNS(W_NS, "w:pPr");
+            paragraph.insertBefore(pPr, paragraph.getFirstChild());
+        }
+        Element jc = firstChild(pPr, "jc");
+        if (jc == null) {
+            jc = paragraph.getOwnerDocument().createElementNS(W_NS, "w:jc");
+            pPr.appendChild(jc);
+        }
+        jc.setAttributeNS(W_NS, "w:val", "center");
+    }
+
+    /** 支持把包含换行的文本写入同一段落（用 w:br 分隔并继承首个 run 的字体格式）。 */
+    private static void setParagraphMultiLine(Element paragraph, String text) {
+        String normalized = text == null ? "" : text.replace("\r\n", "\n").replace('\r', '\n');
+        if (!normalized.contains("\n")) {
+            setParagraphText(paragraph, normalized);
+            return;
+        }
+        Element sourceRun = null;
+        NodeList runs = paragraph.getElementsByTagNameNS(W_NS, "r");
+        if (runs.getLength() > 0 && runs.item(0) instanceof Element run) sourceRun = run;
+        Element rPr = sourceRun == null ? null : firstChild(sourceRun, "rPr");
+        List<Node> remove = new ArrayList<>();
+        for (Node child = paragraph.getFirstChild(); child != null; child = child.getNextSibling()) {
+            if (child instanceof Element element && "pPr".equals(element.getLocalName())) continue;
+            remove.add(child);
+        }
+        for (Node child : remove) paragraph.removeChild(child);
+        Element run = paragraph.getOwnerDocument().createElementNS(W_NS, "w:r");
+        if (rPr != null) run.appendChild(rPr.cloneNode(true));
+        String[] lines = normalized.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) run.appendChild(paragraph.getOwnerDocument().createElementNS(W_NS, "w:br"));
+            Element node = paragraph.getOwnerDocument().createElementNS(W_NS, "w:t");
+            node.setAttributeNS(XML_NS, "xml:space", "preserve");
+            node.setTextContent(lines[i]);
+            run.appendChild(node);
+        }
+        paragraph.appendChild(run);
     }
 
     private static String replace(String text, Map<String, String> values) {

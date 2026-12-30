@@ -69,6 +69,108 @@ final class PlatformDirectory {
         return result;
     }
 
+    /** 站点用户 ID → 游戏角色名列表（按创建时间排序）。 */
+    Map<String, List<String>> playerNamesByUser() {
+        Map<String, List<String>> result = new LinkedHashMap<>();
+        if (!available()) return result;
+        try (Connection connection = open();
+             Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("""
+                     SELECT user_id, name FROM players
+                     ORDER BY user_id ASC, created_at ASC, id ASC
+                     """)) {
+            while (rows.next()) {
+                String userId = safe(rows.getString("user_id")).trim();
+                String name = safe(rows.getString("name")).trim();
+                if (userId.isEmpty() || name.isEmpty()) continue;
+                result.computeIfAbsent(userId, key -> new ArrayList<>()).add(name);
+            }
+        } catch (SQLException ignored) {
+        }
+        return result;
+    }
+
+    List<Map<String, Object>> departments() {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (!available()) return result;
+        try (Connection connection = open();
+             Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("""
+                     SELECT id, name FROM departments
+                     WHERE status = 'ACTIVE'
+                     ORDER BY sort_order ASC, name COLLATE NOCASE ASC
+                     """)) {
+            while (rows.next()) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("id", safe(rows.getString("id")));
+                row.put("name", safe(rows.getString("name")));
+                result.add(row);
+            }
+        } catch (SQLException ignored) {
+        }
+        return result;
+    }
+
+    List<Map<String, Object>> roles() {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (!available()) return result;
+        try (Connection connection = open();
+             Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("""
+                     SELECT id, name, code FROM roles
+                     WHERE status = 'ACTIVE'
+                     ORDER BY system_role ASC, name COLLATE NOCASE ASC
+                     """)) {
+            while (rows.next()) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("id", safe(rows.getString("id")));
+                row.put("name", safe(rows.getString("name")));
+                row.put("code", safe(rows.getString("code")));
+                result.add(row);
+            }
+        } catch (SQLException ignored) {
+        }
+        return result;
+    }
+
+    Map<String, List<String>> deptMembers() {
+        return groupMembers("""
+                SELECT ud.dept_id AS target_id, ud.user_id
+                FROM user_depts ud
+                JOIN users u ON u.id = ud.user_id
+                WHERE u.status = 'ACTIVE'
+                ORDER BY ud.dept_id ASC, u.username COLLATE NOCASE ASC
+                """);
+    }
+
+    Map<String, List<String>> roleMembers() {
+        return groupMembers("""
+                SELECT ur.role_id AS target_id, ur.user_id
+                FROM user_roles ur
+                JOIN users u ON u.id = ur.user_id
+                WHERE u.status = 'ACTIVE'
+                ORDER BY ur.role_id ASC, u.username COLLATE NOCASE ASC
+                """);
+    }
+
+    private Map<String, List<String>> groupMembers(String sql) {
+        Map<String, List<String>> result = new LinkedHashMap<>();
+        if (!available()) return result;
+        try (Connection connection = open();
+             Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery(sql)) {
+            while (rows.next()) {
+                String targetId = safe(rows.getString("target_id")).trim();
+                String userId = safe(rows.getString("user_id")).trim();
+                if (targetId.isEmpty() || userId.isEmpty()) continue;
+                List<String> members = result.computeIfAbsent(targetId, key -> new ArrayList<>());
+                if (!members.contains(userId)) members.add(userId);
+            }
+        } catch (SQLException ignored) {
+        }
+        return result;
+    }
+
     private Connection open() throws SQLException {
         Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database.toAbsolutePath());
         try (Statement statement = connection.createStatement()) {
