@@ -1114,17 +1114,24 @@ public final class LauncherDomainPlugin implements SkinPlugin {
         if (data.length == 0 && offset < total) throw Web.badRequest("分片内容为空");
         Object lock = BLOB_LOCKS.computeIfAbsent(hash, key -> new Object());
         synchronized (lock) {
+            // 并发上传同一内容时，另一个请求可能已经完成并移走了完整文件，锁内必须再次检查。
+            if (Files.isRegularFile(target)) {
+                if (Files.size(target) != total) throw Web.conflict("已存在同名文件但大小不一致");
+                return Map.of("done", true, "size", total);
+            }
             Path temp = tempBlobPath(hash);
             Files.createDirectories(temp.getParent());
+            if (Files.isRegularFile(temp) && Files.size(temp) > total) Files.deleteIfExists(temp);
+            long written;
             try (RandomAccessFile raf = new RandomAccessFile(temp.toFile(), "rw")) {
                 long length = raf.length();
                 if (offset > length) throw new Web.HttpError(409, "upload_gap", "上传分片不连续，请重新上传");
-                if (offset == 0) raf.setLength(0);
-                else if (length > offset) raf.setLength(offset);
+                // 不截断已有临时文件：多个上传请求可能同时续传同一个内容寻址 blob，
+                // offset=0 只覆盖对应区间，避免把另一个上传已经写好的后续分片清掉。
                 raf.seek(offset);
                 raf.write(data);
+                written = Math.max(raf.length(), offset + data.length);
             }
-            long written = offset + data.length;
             if (written == total) {
                 String actual = fileSha256(temp);
                 if (!actual.equals(hash)) {
